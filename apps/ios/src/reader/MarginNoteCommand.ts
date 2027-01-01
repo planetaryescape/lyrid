@@ -40,6 +40,10 @@ export type MarginNoteFailureReason = typeof MarginNoteFailureReason.Type;
  * - While `DismissGuardChanged` reports `blocked: true`, disable interactive
  *   sheet or back-swipe dismissal and avoid abruptly unmounting the editor,
  *   because unmounting interrupts pending debounce timers and pre-commit saves.
+ * - Prefer gating target prop switches on `DismissGuardChanged.blocked === false`
+ *   (or remounting with a fresh `key` after `Closed`). When a host does switch
+ *   target props while blocked and the user chooses to stay on the current
+ *   paragraph, restore the host's selected target on `TargetSwitchCancelled`.
  * - Dismiss or unmount only after receiving `Closed`.
  * - Use `Saved` to refresh reader margin indicators and story generation
  *   without passing note text through route parameters.
@@ -55,6 +59,11 @@ export const MarginNoteEvents = UiSchema.TaggedEnum({
     storyId: StoryId,
     paragraphIndex: NonNegativeInt,
     blocked: Schema.Boolean,
+  },
+  TargetSwitchCancelled: {
+    storyId: StoryId,
+    paragraphIndex: NonNegativeInt,
+    rejectedTarget: MarginNoteTarget,
   },
   Closed: {
     storyId: StoryId,

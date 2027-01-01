@@ -8,7 +8,7 @@ import {
   SafeArea,
 } from "@effect/ui-native/kit";
 import { Effect, Match, Redacted, Schema, Stream } from "effect";
-import { Command, Subscription, UiSchema } from "effect/ui";
+import { Command, type Component, Subscription, UiSchema } from "effect/ui";
 import { StoryGeneration } from "../library/LibraryModels";
 import { StoreRevision } from "../library/LibraryPersistence";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
@@ -55,20 +55,18 @@ const announce = (announcement: string) =>
 
 const dismissKeyboard = () => Keyboard.Dismiss.make().pipe(Command.asNoop);
 
+const ExitIntent = UiSchema.TaggedEnum({
+  Close: {},
+  SwitchTarget: { target: MarginNoteTarget },
+});
+type ExitIntent = typeof ExitIntent.Type;
+
 const AfterSave = UiSchema.TaggedEnum({
   Idle: {},
   Flush: {},
-  Close: {},
-  SwitchTarget: { target: MarginNoteTarget },
+  Exit: { intent: ExitIntent },
 });
 type AfterSave = typeof AfterSave.Type;
-
-const PendingExit = UiSchema.TaggedEnum({
-  None: {},
-  Close: {},
-  SwitchTarget: { target: MarginNoteTarget },
-});
-type PendingExit = typeof PendingExit.Type;
 
 /** Explicit local persistence lifecycle for a guest paragraph margin note. */
 export const NoteWriteState = UiSchema.TaggedEnum({
@@ -89,11 +87,11 @@ export const NoteWriteState = UiSchema.TaggedEnum({
   SaveFailed: {
     reason: MarginNoteFailureReason,
     confirmingDiscard: Schema.Boolean,
-    pendingExit: PendingExit,
+    pendingExit: Schema.NullOr(ExitIntent),
   },
   Conflict: {
     confirmingDiscard: Schema.Boolean,
-    pendingExit: PendingExit,
+    pendingExit: Schema.NullOr(ExitIntent),
   },
 });
 export type NoteWriteState = typeof NoteWriteState.Type;
@@ -129,6 +127,7 @@ const Model = Schema.Struct({
   appActive: Schema.Boolean,
   phase: EditorPhase,
 });
+type EditorModel = typeof Model.Type;
 
 const Message = UiSchema.TaggedEnum({
   TargetChanged: { target: MarginNoteTarget },
@@ -137,8 +136,6 @@ const Message = UiSchema.TaggedEnum({
   AutosaveDue: { draftRevision: NonNegativeInt },
   InputBlurred: {},
   SaveRequested: {},
-  RetrySave: {},
-  KeepMyDraft: {},
   UseSavedVersion: {},
   CloseRequested: {},
   KeepEditing: {},
@@ -148,6 +145,23 @@ const Message = UiSchema.TaggedEnum({
   ...loadMarginNoteResultFields,
   ...saveMarginNoteResultFields,
 });
+type EditorMessage = typeof Message.Type;
+
+const EditorDefinition = Native.component({
+  name: "MarginNoteEditor",
+  props: MarginNoteTarget,
+  model: Model,
+  message: Message,
+  events: MarginNoteEvents,
+  restore: false,
+});
+
+type EditorUpdate = Component.Update<
+  EditorModel,
+  EditorMessage,
+  MarginNoteEvents,
+  MarginNoteTarget
+>;
 
 function sameTarget(a: MarginNoteTarget, b: MarginNoteTarget): boolean {
   return (
@@ -186,27 +200,14 @@ function isDismissBlocked(phase: EditorPhase): boolean {
   });
 }
 
-function pendingExitFrom(afterSave: AfterSave): PendingExit {
-  return AfterSave.match(afterSave, {
-    Idle: () => PendingExit.None(),
-    Flush: () => PendingExit.None(),
-    Close: () => PendingExit.Close(),
-    SwitchTarget: ({ target }) => PendingExit.SwitchTarget({ target }),
-  });
+function pendingExitOf(afterSave: AfterSave): ExitIntent | null {
+  return afterSave._tag === "Exit" ? afterSave.intent : null;
 }
 
-function afterSaveFrom(pendingExit: PendingExit): AfterSave {
-  return PendingExit.match(pendingExit, {
-    None: () => AfterSave.Idle(),
-    Close: () => AfterSave.Close(),
-    SwitchTarget: ({ target }) => AfterSave.SwitchTarget({ target }),
-  });
-}
-
-function discardPromptText(pendingExit: PendingExit): string {
-  return pendingExit._tag === "SwitchTarget"
-    ? DISCARD_SWITCH_PROMPT
-    : DISCARD_CLOSE_PROMPT;
+function afterSaveFor(pendingExit: ExitIntent | null): AfterSave {
+  return pendingExit === null
+    ? AfterSave.Idle()
+    : AfterSave.Exit({ intent: pendingExit });
 }
 
 function loadedStatusText(phase: LoadedEditorPhase): string {
@@ -225,47 +226,26 @@ function loadedStatusText(phase: LoadedEditorPhase): string {
   });
 }
 
-const EditorDefinition = Native.component({
-  name: "MarginNoteEditor",
-  props: MarginNoteTarget,
-  model: Model,
-  message: Message,
-  events: MarginNoteEvents,
-  restore: false,
-});
-
-type UpdateContext = Parameters<
-  Parameters<typeof EditorDefinition.make>[0]["update"] extends infer U
-    ? U extends { readonly SaveRequested: infer F }
-      ? F
-      : never
-    : never
->[0];
+type EditorStep<R = never> = Component.Step<
+  EditorModel,
+  EditorMessage,
+  MarginNoteEvents,
+  R
+>;
 
 function transitionPhase(
-  $: UpdateContext,
+  $: EditorUpdate,
   nextPhase: EditorPhase,
   updates?: {
     readonly loadAttemptId?: number;
     readonly nextSaveAttemptId?: number;
     readonly appActive?: boolean;
   },
-) {
+): EditorStep {
   const prevPhase = $.model.phase;
   const prevBlocked = isDismissBlocked(prevPhase);
   const nextBlocked = isDismissBlocked(nextPhase);
-  const step = $.evolve({
-    phase: nextPhase,
-    ...(updates?.loadAttemptId !== undefined
-      ? { loadAttemptId: updates.loadAttemptId }
-      : {}),
-    ...(updates?.nextSaveAttemptId !== undefined
-      ? { nextSaveAttemptId: updates.nextSaveAttemptId }
-      : {}),
-    ...(updates?.appActive !== undefined
-      ? { appActive: updates.appActive }
-      : {}),
-  });
+  const step = $.evolve({ ...updates, phase: nextPhase });
   if (prevBlocked === nextBlocked) return step;
   const guardTarget = nextBlocked ? nextPhase : prevPhase;
   return step.emit(
@@ -277,42 +257,50 @@ function transitionPhase(
   );
 }
 
-type EditorStep = ReturnType<typeof transitionPhase>;
-
-function announceIfActive(
-  step: EditorStep,
+function announceIfActive<R>(
+  step: EditorStep<R>,
   appActive: boolean,
   announcement: string,
-): EditorStep {
+): EditorStep<R> {
   return appActive ? step.run(announce(announcement)) : step;
 }
 
 function withWriteState(
-  $: UpdateContext,
+  $: EditorUpdate,
   phase: LoadedEditorPhase,
   writeState: NoteWriteState,
+  updates?: { readonly appActive?: boolean },
 ): EditorStep {
-  return transitionPhase($, EditorPhase.Loaded({ ...phase, writeState }));
-}
-
-function promptDiscard(
-  $: UpdateContext,
-  phase: LoadedEditorPhase,
-  writeState: NoteWriteState,
-  prompt: string,
-): EditorStep {
-  return announceIfActive(
-    withWriteState($, phase, writeState).run(dismissKeyboard()),
-    $.model.appActive,
-    prompt,
+  return transitionPhase(
+    $,
+    EditorPhase.Loaded({ ...phase, writeState }),
+    updates,
   );
 }
 
-function startLoad(
-  $: UpdateContext,
-  target: MarginNoteTarget,
-  reload: boolean,
-) {
+function cancelPendingSwitch<R>(
+  step: EditorStep<R>,
+  phase: LoadedEditorPhase,
+  pendingExit: ExitIntent | null,
+  replacingWith?: MarginNoteTarget,
+): EditorStep<R> {
+  if (pendingExit?._tag !== "SwitchTarget") return step;
+  if (
+    replacingWith !== undefined &&
+    sameTarget(pendingExit.target, replacingWith)
+  ) {
+    return step;
+  }
+  return step.emit(
+    MarginNoteEvents.TargetSwitchCancelled({
+      storyId: phase.storyId,
+      paragraphIndex: phase.paragraphIndex,
+      rejectedTarget: pendingExit.target,
+    }),
+  );
+}
+
+function startLoad($: EditorUpdate, target: MarginNoteTarget, reload: boolean) {
   const loadAttemptId = $.model.loadAttemptId + 1;
   return transitionPhase(
     $,
@@ -332,7 +320,7 @@ function startLoad(
 }
 
 function startSave(
-  $: UpdateContext,
+  $: EditorUpdate,
   phase: LoadedEditorPhase,
   afterSave: AfterSave,
   updates?: { readonly appActive?: boolean },
@@ -348,12 +336,7 @@ function startSave(
         afterSave,
       }),
     }),
-    {
-      nextSaveAttemptId: attemptId + 1,
-      ...(updates?.appActive !== undefined
-        ? { appActive: updates.appActive }
-        : {}),
-    },
+    { ...updates, nextSaveAttemptId: attemptId + 1 },
   ).run(
     SaveMarginNote.make({
       attemptId,
@@ -366,7 +349,7 @@ function startSave(
 }
 
 function startRefreshForSave(
-  $: UpdateContext,
+  $: EditorUpdate,
   phase: LoadedEditorPhase,
   afterSave: AfterSave,
 ) {
@@ -391,86 +374,346 @@ function startRefreshForSave(
   );
 }
 
-function flushIfEditing(
-  $: UpdateContext,
-  updates?: { readonly appActive?: boolean },
-) {
-  const keepOrUpdateApp = () =>
-    updates?.appActive !== undefined
-      ? $.evolve({ appActive: updates.appActive })
-      : $;
-  if ($.model.phase._tag !== "Loaded") {
-    return keepOrUpdateApp();
-  }
+function flushIfEditing($: EditorUpdate, deactivate = false) {
+  const appUpdate = deactivate ? { appActive: false } : undefined;
+  const keepState = () => (deactivate ? $.evolve({ appActive: false }) : $);
+  if ($.model.phase._tag !== "Loaded") return keepState();
   const phase = $.model.phase;
   return NoteWriteState.match(phase.writeState, {
-    SavingOnDevice: (saving) => {
-      if (!isDirtyDuringSave(phase) || saving.afterSave._tag !== "Idle") {
-        return keepOrUpdateApp();
-      }
-      return transitionPhase(
-        $,
-        EditorPhase.Loaded({
-          ...phase,
-          writeState: NoteWriteState.SavingOnDevice({
-            ...saving,
-            afterSave: AfterSave.Flush(),
-          }),
-        }),
-        updates,
-      );
-    },
+    SavingOnDevice: (saving) =>
+      isDirtyDuringSave(phase) && saving.afterSave._tag === "Idle"
+        ? withWriteState(
+            $,
+            phase,
+            NoteWriteState.SavingOnDevice({
+              ...saving,
+              afterSave: AfterSave.Flush(),
+            }),
+            appUpdate,
+          )
+        : keepState(),
     Editing: () =>
       hasUnsavedChanges(phase)
-        ? startSave($, phase, AfterSave.Idle(), updates)
-        : keepOrUpdateApp(),
-    RefreshingForSave: keepOrUpdateApp,
-    SavedOnDevice: keepOrUpdateApp,
-    SaveFailed: keepOrUpdateApp,
-    Conflict: keepOrUpdateApp,
+        ? startSave($, phase, AfterSave.Idle(), appUpdate)
+        : keepState(),
+    RefreshingForSave: keepState,
+    SavedOnDevice: keepState,
+    SaveFailed: keepState,
+    Conflict: keepState,
   });
 }
 
-function finishCleanTransition(
-  $: UpdateContext,
+function completeCleanExit(
+  $: EditorUpdate,
   phase: LoadedEditorPhase,
   afterSave: AfterSave,
   outcome: "clean" | "saved",
 ) {
+  const settleEditing = () =>
+    withWriteState($, phase, NoteWriteState.Editing());
   return AfterSave.match(afterSave, {
-    SwitchTarget: ({ target }) => startLoad($, target, false),
-    Close: () =>
-      transitionPhase(
-        $,
-        EditorPhase.Loaded({
-          ...phase,
-          writeState: NoteWriteState.Editing(),
-        }),
-      ).emit(
-        MarginNoteEvents.Closed({
-          storyId: phase.storyId,
-          paragraphIndex: phase.paragraphIndex,
-          outcome,
-        }),
+    Exit: ({ intent }) =>
+      ExitIntent.match(intent, {
+        SwitchTarget: ({ target }) => startLoad($, target, false),
+        Close: () =>
+          settleEditing().emit(
+            MarginNoteEvents.Closed({
+              storyId: phase.storyId,
+              paragraphIndex: phase.paragraphIndex,
+              outcome,
+            }),
+          ),
+      }),
+    Idle: settleEditing,
+    Flush: settleEditing,
+  });
+}
+
+function requestExit(
+  $: EditorUpdate,
+  phase: LoadedEditorPhase,
+  intent: ExitIntent,
+) {
+  const exitAfter = AfterSave.Exit({ intent });
+  const isClose = intent._tag === "Close";
+  const prompt = isClose ? DISCARD_CLOSE_PROMPT : DISCARD_SWITCH_PROMPT;
+  const finishNow = (outcome: "clean" | "saved") =>
+    ExitIntent.match(intent, {
+      SwitchTarget: ({ target }) => startLoad($, target, false),
+      Close: () =>
+        $.run(dismissKeyboard()).emit(
+          MarginNoteEvents.Closed({
+            storyId: phase.storyId,
+            paragraphIndex: phase.paragraphIndex,
+            outcome,
+          }),
+        ),
+    });
+  const maybeDismiss = <R>(step: EditorStep<R>) =>
+    isClose ? step.run(dismissKeyboard()) : step;
+  const replacingWith =
+    intent._tag === "SwitchTarget" ? intent.target : undefined;
+  const promptExit = (
+    nextState: NoteWriteState,
+    previousExit: ExitIntent | null,
+  ) =>
+    cancelPendingSwitch(
+      announceIfActive(
+        withWriteState($, phase, nextState).run(dismissKeyboard()),
+        $.model.appActive,
+        prompt,
       ),
-    Idle: () =>
-      transitionPhase(
-        $,
-        EditorPhase.Loaded({
-          ...phase,
-          writeState: NoteWriteState.Editing(),
-        }),
+      phase,
+      previousExit,
+      replacingWith,
+    );
+
+  return NoteWriteState.match(phase.writeState, {
+    SavedOnDevice: () => finishNow("saved"),
+    Editing: () =>
+      hasUnsavedChanges(phase)
+        ? maybeDismiss(startSave($, phase, exitAfter))
+        : finishNow(phase.hasSaved ? "saved" : "clean"),
+    SavingOnDevice: (saving) =>
+      cancelPendingSwitch(
+        maybeDismiss(
+          withWriteState(
+            $,
+            phase,
+            NoteWriteState.SavingOnDevice({ ...saving, afterSave: exitAfter }),
+          ),
+        ),
+        phase,
+        pendingExitOf(saving.afterSave),
+        replacingWith,
       ),
-    Flush: () =>
-      transitionPhase(
-        $,
-        EditorPhase.Loaded({
-          ...phase,
-          writeState: NoteWriteState.Editing(),
+    RefreshingForSave: (refreshing) =>
+      cancelPendingSwitch(
+        maybeDismiss(
+          withWriteState(
+            $,
+            phase,
+            NoteWriteState.RefreshingForSave({
+              ...refreshing,
+              afterSave: exitAfter,
+            }),
+          ),
+        ),
+        phase,
+        pendingExitOf(refreshing.afterSave),
+        replacingWith,
+      ),
+    SaveFailed: ({ reason, pendingExit }) =>
+      promptExit(
+        NoteWriteState.SaveFailed({
+          reason,
+          confirmingDiscard: true,
+          pendingExit: intent,
         }),
+        pendingExit,
+      ),
+    Conflict: ({ pendingExit }) =>
+      promptExit(
+        NoteWriteState.Conflict({
+          confirmingDiscard: true,
+          pendingExit: intent,
+        }),
+        pendingExit,
       ),
   });
 }
+
+const renderLoadedView = EditorDefinition.fragment(
+  (h, phase: LoadedEditorPhase) => {
+    const isSaving = phase.writeState._tag === "SavingOnDevice";
+    const isBusy = isSaving || phase.writeState._tag === "RefreshingForSave";
+    const isFailed = phase.writeState._tag === "SaveFailed";
+    const isConflict = phase.writeState._tag === "Conflict";
+    const isAlert = isFailed || isConflict;
+    const canSaveNow =
+      (phase.writeState._tag === "SavingOnDevice" &&
+        isDirtyDuringSave(phase) &&
+        phase.writeState.afterSave._tag === "Idle") ||
+      (phase.writeState._tag === "Editing" && hasUnsavedChanges(phase));
+    const isClosing =
+      (phase.writeState._tag === "SavingOnDevice" ||
+        phase.writeState._tag === "RefreshingForSave") &&
+      phase.writeState.afterSave._tag === "Exit" &&
+      phase.writeState.afterSave.intent._tag === "Close";
+
+    let saveLabel = "Save";
+    let saveA11yLabel = "Save margin note";
+    if (canSaveNow && isSaving) {
+      saveLabel = "Save changes";
+      saveA11yLabel = "Save changes to margin note";
+    } else if (!canSaveNow && isBusy) {
+      saveLabel = "Saving…";
+      saveA11yLabel = "Saving margin note";
+    }
+
+    const discardPromptFor = (
+      confirmingDiscard: boolean,
+      pendingExit: ExitIntent | null,
+    ) => {
+      if (!confirmingDiscard) return undefined;
+      return pendingExit?._tag === "SwitchTarget"
+        ? DISCARD_SWITCH_PROMPT
+        : DISCARD_CLOSE_PROMPT;
+    };
+    const discardPrompt = NoteWriteState.match(phase.writeState, {
+      SaveFailed: ({ confirmingDiscard, pendingExit }) =>
+        discardPromptFor(confirmingDiscard, pendingExit),
+      Conflict: ({ confirmingDiscard, pendingExit }) =>
+        discardPromptFor(confirmingDiscard, pendingExit),
+      Editing: () => undefined,
+      SavingOnDevice: () => undefined,
+      RefreshingForSave: () => undefined,
+      SavedOnDevice: () => undefined,
+    });
+    const savedVersionText = Redacted.value(phase.committedText);
+
+    return h.view.style({ gap: 16 }).children(
+      h.text
+        .prop("testID", "margin-note-passage")
+        .prop("numberOfLines", 3)
+        .prop("ellipsizeMode", "tail")
+        .style({ color: "#5e6659", fontSize: 15, lineHeight: 22 })
+        .children(Redacted.value(phase.passage)),
+      h.text.style({ color: "#252b22", fontSize: 14 }).children("Your note"),
+      h.input
+        .prop("testID", "margin-note-input")
+        .prop("accessibilityLabel", "Margin note")
+        .prop(
+          "accessibilityHint",
+          "Writes a note beside this paragraph on this device",
+        )
+        .prop("accessibilityState", { busy: isBusy })
+        .prop("value", Redacted.value(phase.draftText))
+        .prop("placeholder", "Write a margin note")
+        .prop("multiline", true)
+        .prop("autoCapitalize", "sentences")
+        .prop("autoCorrect", true)
+        .prop("editable", true)
+        .prop("submitBehavior", "newline")
+        .style(INPUT_STYLE)
+        .on("input", ({ value }) =>
+          Message.DraftChanged({ text: Redacted.make(value) }),
+        )
+        .on("blur", () => Message.InputBlurred()),
+      h.view
+        .style({ flexDirection: "row", alignItems: "center", gap: 10 })
+        .children(
+          isBusy &&
+            ActivityIndicator(h, {
+              props: { animating: true, color: "#252b22" },
+            }).prop("testID", "margin-note-busy"),
+          h.text
+            .prop("testID", "margin-note-status")
+            .prop("role", isAlert ? "alert" : "status")
+            .prop("accessibilityLiveRegion", "polite")
+            .style({
+              color: isAlert ? "#8c2d19" : "#252b22",
+              fontSize: 15,
+              lineHeight: 21,
+              flexShrink: 1,
+            })
+            .children(loadedStatusText(phase)),
+        ),
+      isConflict &&
+        h.view
+          .prop("testID", "margin-note-conflict")
+          .style({
+            gap: 8,
+            padding: 12,
+            borderWidth: 1,
+            borderColor: "#8c2d19",
+            borderRadius: 8,
+          })
+          .children(
+            h.text
+              .style({ color: "#5e6659", fontSize: 13 })
+              .children("Saved on this device"),
+            h.text
+              .prop("testID", "margin-note-conflict-saved")
+              .style({ color: "#252b22", fontSize: 15, lineHeight: 21 })
+              .children(
+                savedVersionText.length > 0
+                  ? savedVersionText
+                  : "The saved note was cleared.",
+              ),
+          ),
+      discardPrompt !== undefined &&
+        h.view
+          .prop("testID", "margin-note-discard-confirm")
+          .style({ gap: 12, paddingTop: 4 })
+          .children(
+            h.text
+              .prop("testID", "margin-note-discard-prompt")
+              .prop("role", "alert")
+              .style({ color: "#8c2d19", fontSize: 15, lineHeight: 21 })
+              .children(discardPrompt),
+            h.view.style(BUTTON_ROW_STYLE).children(
+              Button(h, {
+                props: { label: "Keep writing", bezel: "plain" },
+                onActivate: Message.KeepEditing(),
+              }).prop("testID", "margin-note-keep-editing"),
+              Button(h, {
+                props: { label: "Leave without saving", tint: "#8c2d19" },
+                onActivate: Message.ConfirmDiscardAndClose(),
+              }).prop("testID", "margin-note-discard-close"),
+            ),
+          ),
+      h.view.style(BUTTON_ROW_STYLE).children(
+        isConflict &&
+          Button(h, {
+            props: {
+              label: "Keep my draft",
+              accessibilityLabel: "Save my draft over the saved note",
+            },
+            onActivate: Message.SaveRequested(),
+          }).prop("testID", "margin-note-keep-draft"),
+        isConflict &&
+          Button(h, {
+            props: {
+              label: "Use saved version",
+              bezel: "plain",
+              accessibilityLabel: "Use saved version on device",
+            },
+            onActivate: Message.UseSavedVersion(),
+          }).prop("testID", "margin-note-use-saved"),
+        isFailed &&
+          Button(h, {
+            props: {
+              label: "Retry",
+              accessibilityLabel: "Retry saving margin note",
+            },
+            onActivate: Message.SaveRequested(),
+          }).prop("testID", "margin-note-retry"),
+        !isFailed &&
+          !isConflict &&
+          Button(h, {
+            props: {
+              label: saveLabel,
+              accessibilityLabel: saveA11yLabel,
+              disabled: !canSaveNow,
+            },
+            onActivate: Message.SaveRequested(),
+          }).prop("testID", "margin-note-save"),
+        Button(h, {
+          props: {
+            label: isClosing ? "Saving…" : "Close",
+            bezel: "plain",
+            accessibilityLabel: isClosing
+              ? "Saving margin note before closing"
+              : "Close margin note",
+            disabled: isClosing,
+          },
+          onActivate: Message.CloseRequested(),
+        }).prop("testID", "margin-note-close"),
+      ),
+    );
+  },
+);
 
 /**
  * Focused Effect UI margin note editor for a single guest story paragraph.
@@ -481,6 +724,10 @@ function finishCleanTransition(
  * - Honour `MarginNoteEvents.DismissGuardChanged`: block interactive sheet or
  *   back-swipe dismissal while `blocked` is `true`, and unmount only after
  *   `MarginNoteEvents.Closed`.
+ * - Prefer gating target prop changes while `blocked` is `true` (or remounting
+ *   after `Closed`). If target props change while blocked and the user chooses
+ *   to keep editing the current paragraph, handle `TargetSwitchCancelled` to
+ *   restore the host's active target.
  * - Pass only `{ storyId, paragraphIndex }` props; never pass passage or note
  *   text through route parameters.
  */
@@ -515,7 +762,7 @@ export const MarginNoteEditor = EditorDefinition.make({
           if (sameTarget(phase, target)) {
             return NoteWriteState.match(phase.writeState, {
               SavingOnDevice: (saving) =>
-                saving.afterSave._tag === "SwitchTarget"
+                pendingExitOf(saving.afterSave)?._tag === "SwitchTarget"
                   ? withWriteState(
                       $,
                       phase,
@@ -526,7 +773,7 @@ export const MarginNoteEditor = EditorDefinition.make({
                     )
                   : $,
               RefreshingForSave: (refreshing) =>
-                refreshing.afterSave._tag === "SwitchTarget"
+                pendingExitOf(refreshing.afterSave)?._tag === "SwitchTarget"
                   ? withWriteState(
                       $,
                       phase,
@@ -537,25 +784,25 @@ export const MarginNoteEditor = EditorDefinition.make({
                     )
                   : $,
               SaveFailed: (failed) =>
-                failed.pendingExit._tag === "SwitchTarget"
+                failed.pendingExit?._tag === "SwitchTarget"
                   ? withWriteState(
                       $,
                       phase,
                       NoteWriteState.SaveFailed({
                         ...failed,
                         confirmingDiscard: false,
-                        pendingExit: PendingExit.None(),
+                        pendingExit: null,
                       }),
                     )
                   : $,
               Conflict: (conflict) =>
-                conflict.pendingExit._tag === "SwitchTarget"
+                conflict.pendingExit?._tag === "SwitchTarget"
                   ? withWriteState(
                       $,
                       phase,
                       NoteWriteState.Conflict({
                         confirmingDiscard: false,
-                        pendingExit: PendingExit.None(),
+                        pendingExit: null,
                       }),
                     )
                   : $,
@@ -563,55 +810,28 @@ export const MarginNoteEditor = EditorDefinition.make({
               SavedOnDevice: () => $,
             });
           }
-          const switchAfter = AfterSave.SwitchTarget({ target });
-          const switchExit = PendingExit.SwitchTarget({ target });
-          return NoteWriteState.match(phase.writeState, {
-            SavedOnDevice: () => startLoad($, target, false),
-            Editing: () =>
-              hasUnsavedChanges(phase)
-                ? startSave($, phase, switchAfter)
-                : startLoad($, target, false),
-            SavingOnDevice: (saving) =>
-              withWriteState(
-                $,
-                phase,
-                NoteWriteState.SavingOnDevice({
-                  ...saving,
-                  afterSave: switchAfter,
-                }),
-              ),
-            RefreshingForSave: (refreshing) =>
-              withWriteState(
-                $,
-                phase,
-                NoteWriteState.RefreshingForSave({
-                  ...refreshing,
-                  afterSave: switchAfter,
-                }),
-              ),
-            SaveFailed: ({ reason }) =>
-              promptDiscard(
-                $,
-                phase,
-                NoteWriteState.SaveFailed({
-                  reason,
-                  confirmingDiscard: true,
-                  pendingExit: switchExit,
-                }),
-                DISCARD_SWITCH_PROMPT,
-              ),
-            Conflict: () =>
-              promptDiscard(
-                $,
-                phase,
-                NoteWriteState.Conflict({
-                  confirmingDiscard: true,
-                  pendingExit: switchExit,
-                }),
-                DISCARD_SWITCH_PROMPT,
-              ),
-          });
+          return requestExit($, phase, ExitIntent.SwitchTarget({ target }));
         },
+      }),
+    CloseRequested: ($) =>
+      EditorPhase.match($.model.phase, {
+        Loading: ({ storyId, paragraphIndex }) =>
+          $.run(dismissKeyboard()).emit(
+            MarginNoteEvents.Closed({
+              storyId,
+              paragraphIndex,
+              outcome: "clean",
+            }),
+          ),
+        LoadFailed: ({ storyId, paragraphIndex }) =>
+          $.run(dismissKeyboard()).emit(
+            MarginNoteEvents.Closed({
+              storyId,
+              paragraphIndex,
+              outcome: "clean",
+            }),
+          ),
+        Loaded: (phase) => requestExit($, phase, ExitIntent.Close()),
       }),
     RetryLoad: ($) => {
       if ($.model.phase._tag !== "LoadFailed") return $;
@@ -655,27 +875,24 @@ export const MarginNoteEditor = EditorDefinition.make({
             committedText: loaded.note,
             committedGeneration: loaded.generation,
           });
-
           if (currentDraft === diskText) {
-            return finishCleanTransition(
+            return completeCleanExit(
               $,
               refreshed,
               afterSave,
               phase.hasSaved ? "saved" : "clean",
             );
           }
-
           if (diskText === priorCommitted) {
             return startSave($, refreshed, afterSave);
           }
-
           return announceIfActive(
             withWriteState(
               $,
               refreshed,
               NoteWriteState.Conflict({
                 confirmingDiscard: false,
-                pendingExit: pendingExitFrom(afterSave),
+                pendingExit: pendingExitOf(afterSave),
               }),
             ),
             $.model.appActive,
@@ -685,17 +902,17 @@ export const MarginNoteEditor = EditorDefinition.make({
       }),
     LoadFailed: ($, { loadAttemptId, reason }) =>
       EditorPhase.match($.model.phase, {
-        Loading: ({ storyId, paragraphIndex }) => {
-          if (loadAttemptId !== $.model.loadAttemptId) return $;
-          return announceIfActive(
-            transitionPhase(
-              $,
-              EditorPhase.LoadFailed({ storyId, paragraphIndex, reason }),
-            ),
-            $.model.appActive,
-            marginNoteLoadFailureText[reason],
-          );
-        },
+        Loading: ({ storyId, paragraphIndex }) =>
+          loadAttemptId === $.model.loadAttemptId
+            ? announceIfActive(
+                transitionPhase(
+                  $,
+                  EditorPhase.LoadFailed({ storyId, paragraphIndex, reason }),
+                ),
+                $.model.appActive,
+                marginNoteLoadFailureText[reason],
+              )
+            : $,
         LoadFailed: () => $,
         Loaded: (phase) => {
           if (
@@ -706,7 +923,7 @@ export const MarginNoteEditor = EditorDefinition.make({
           }
           const { afterSave } = phase.writeState;
           if (!hasUnsavedChanges(phase)) {
-            return finishCleanTransition(
+            return completeCleanExit(
               $,
               phase,
               afterSave,
@@ -720,7 +937,7 @@ export const MarginNoteEditor = EditorDefinition.make({
               NoteWriteState.SaveFailed({
                 reason,
                 confirmingDiscard: false,
-                pendingExit: pendingExitFrom(afterSave),
+                pendingExit: pendingExitOf(afterSave),
               }),
             ),
             $.model.appActive,
@@ -733,61 +950,57 @@ export const MarginNoteEditor = EditorDefinition.make({
       const phase = $.model.phase;
       if (Redacted.value(text) === Redacted.value(phase.draftText)) return $;
       const draftRevision = phase.draftRevision + 1;
-      const resetToEditing = () =>
+      const withDraft = (writeState: NoteWriteState) =>
         transitionPhase(
           $,
           EditorPhase.Loaded({
             ...phase,
             draftText: text,
             draftRevision,
-            writeState: NoteWriteState.Editing(),
+            writeState,
           }),
         );
+      const keepSwitchOrIdle = (afterSave: AfterSave) =>
+        pendingExitOf(afterSave)?._tag === "SwitchTarget"
+          ? afterSave
+          : AfterSave.Idle();
+
       return NoteWriteState.match(phase.writeState, {
         SavingOnDevice: (saving) =>
-          transitionPhase(
-            $,
-            EditorPhase.Loaded({
-              ...phase,
-              draftText: text,
-              draftRevision,
-              writeState: NoteWriteState.SavingOnDevice({
-                ...saving,
-                afterSave: AfterSave.Idle(),
-              }),
+          withDraft(
+            NoteWriteState.SavingOnDevice({
+              ...saving,
+              afterSave: keepSwitchOrIdle(saving.afterSave),
             }),
           ),
         RefreshingForSave: (refreshing) =>
-          transitionPhase(
-            $,
-            EditorPhase.Loaded({
-              ...phase,
-              draftText: text,
-              draftRevision,
-              writeState: NoteWriteState.RefreshingForSave({
-                ...refreshing,
-                afterSave: AfterSave.Idle(),
-              }),
+          withDraft(
+            NoteWriteState.RefreshingForSave({
+              ...refreshing,
+              afterSave: keepSwitchOrIdle(refreshing.afterSave),
             }),
           ),
-        Conflict: () =>
-          Redacted.value(text) === Redacted.value(phase.committedText)
-            ? resetToEditing()
-            : transitionPhase(
-                $,
-                EditorPhase.Loaded({
-                  ...phase,
-                  draftText: text,
-                  draftRevision,
-                  writeState: NoteWriteState.Conflict({
+        SaveFailed: ({ pendingExit }) =>
+          cancelPendingSwitch(
+            withDraft(NoteWriteState.Editing()),
+            phase,
+            pendingExit,
+          ),
+        Conflict: ({ pendingExit }) =>
+          cancelPendingSwitch(
+            withDraft(
+              Redacted.value(text) === Redacted.value(phase.committedText)
+                ? NoteWriteState.Editing()
+                : NoteWriteState.Conflict({
                     confirmingDiscard: false,
-                    pendingExit: PendingExit.None(),
+                    pendingExit: null,
                   }),
-                }),
-              ),
-        Editing: resetToEditing,
-        SavedOnDevice: resetToEditing,
-        SaveFailed: resetToEditing,
+            ),
+            phase,
+            pendingExit,
+          ),
+        Editing: () => withDraft(NoteWriteState.Editing()),
+        SavedOnDevice: () => withDraft(NoteWriteState.Editing()),
       });
     },
     AutosaveDue: ($, { draftRevision }) => {
@@ -804,7 +1017,7 @@ export const MarginNoteEditor = EditorDefinition.make({
     },
     InputBlurred: ($) => flushIfEditing($),
     AppActivated: ($) => $.evolve({ appActive: true }),
-    AppDeactivated: ($) => flushIfEditing($, { appActive: false }),
+    AppDeactivated: ($) => flushIfEditing($, true),
     SaveRequested: ($) => {
       if ($.model.phase._tag !== "Loaded") return $;
       const phase = $.model.phase;
@@ -825,38 +1038,12 @@ export const MarginNoteEditor = EditorDefinition.make({
           hasUnsavedChanges(phase) ? startSave($, phase, AfterSave.Idle()) : $,
         SaveFailed: ({ reason, pendingExit }) =>
           reason === "stale_commit" || reason === "corrupt"
-            ? startRefreshForSave($, phase, afterSaveFrom(pendingExit))
-            : startSave($, phase, afterSaveFrom(pendingExit)),
+            ? startRefreshForSave($, phase, afterSaveFor(pendingExit))
+            : startSave($, phase, afterSaveFor(pendingExit)),
         Conflict: ({ pendingExit }) =>
-          startSave($, phase, afterSaveFrom(pendingExit)),
+          startSave($, phase, afterSaveFor(pendingExit)),
         SavedOnDevice: () => $,
       });
-    },
-    RetrySave: ($) => {
-      if (
-        $.model.phase._tag !== "Loaded" ||
-        $.model.phase.writeState._tag !== "SaveFailed"
-      ) {
-        return $;
-      }
-      const { reason, pendingExit } = $.model.phase.writeState;
-      const afterSave = afterSaveFrom(pendingExit);
-      return reason === "stale_commit" || reason === "corrupt"
-        ? startRefreshForSave($, $.model.phase, afterSave)
-        : startSave($, $.model.phase, afterSave);
-    },
-    KeepMyDraft: ($) => {
-      if (
-        $.model.phase._tag !== "Loaded" ||
-        $.model.phase.writeState._tag !== "Conflict"
-      ) {
-        return $;
-      }
-      return startSave(
-        $,
-        $.model.phase,
-        afterSaveFrom($.model.phase.writeState.pendingExit),
-      );
     },
     UseSavedVersion: ($) => {
       if (
@@ -873,123 +1060,48 @@ export const MarginNoteEditor = EditorDefinition.make({
         draftRevision: phase.draftRevision + 1,
         writeState: NoteWriteState.Editing(),
       });
-      return finishCleanTransition(
+      return completeCleanExit(
         $,
         adopted,
-        afterSaveFrom(pendingExit),
+        afterSaveFor(pendingExit),
         phase.hasSaved ? "saved" : "clean",
       );
     },
-    CloseRequested: ($) =>
-      EditorPhase.match($.model.phase, {
-        Loading: ({ storyId, paragraphIndex }) =>
-          $.run(dismissKeyboard()).emit(
-            MarginNoteEvents.Closed({
-              storyId,
-              paragraphIndex,
-              outcome: "clean",
-            }),
-          ),
-        LoadFailed: ({ storyId, paragraphIndex }) =>
-          $.run(dismissKeyboard()).emit(
-            MarginNoteEvents.Closed({
-              storyId,
-              paragraphIndex,
-              outcome: "clean",
-            }),
-          ),
-        Loaded: (phase) =>
-          NoteWriteState.match(phase.writeState, {
-            SavingOnDevice: (saving) =>
-              withWriteState(
-                $,
-                phase,
-                NoteWriteState.SavingOnDevice({
-                  ...saving,
-                  afterSave: AfterSave.Close(),
-                }),
-              ).run(dismissKeyboard()),
-            RefreshingForSave: (refreshing) =>
-              withWriteState(
-                $,
-                phase,
-                NoteWriteState.RefreshingForSave({
-                  ...refreshing,
-                  afterSave: AfterSave.Close(),
-                }),
-              ).run(dismissKeyboard()),
-            SaveFailed: ({ reason }) =>
-              promptDiscard(
-                $,
-                phase,
-                NoteWriteState.SaveFailed({
-                  reason,
-                  confirmingDiscard: true,
-                  pendingExit: PendingExit.Close(),
-                }),
-                DISCARD_CLOSE_PROMPT,
-              ),
-            Conflict: () =>
-              promptDiscard(
-                $,
-                phase,
-                NoteWriteState.Conflict({
-                  confirmingDiscard: true,
-                  pendingExit: PendingExit.Close(),
-                }),
-                DISCARD_CLOSE_PROMPT,
-              ),
-            Editing: () => {
-              if (!hasUnsavedChanges(phase)) {
-                return $.run(dismissKeyboard()).emit(
-                  MarginNoteEvents.Closed({
-                    storyId: phase.storyId,
-                    paragraphIndex: phase.paragraphIndex,
-                    outcome: phase.hasSaved ? "saved" : "clean",
-                  }),
-                );
-              }
-              return startSave($, phase, AfterSave.Close()).run(
-                dismissKeyboard(),
-              );
-            },
-            SavedOnDevice: () =>
-              $.run(dismissKeyboard()).emit(
-                MarginNoteEvents.Closed({
-                  storyId: phase.storyId,
-                  paragraphIndex: phase.paragraphIndex,
-                  outcome: "saved",
-                }),
-              ),
-          }),
-      }),
     KeepEditing: ($) => {
       if ($.model.phase._tag !== "Loaded") return $;
       const phase = $.model.phase;
+      const clearDiscard = (
+        confirmingDiscard: boolean,
+        nextState: NoteWriteState,
+        pendingExit: ExitIntent | null,
+      ) =>
+        confirmingDiscard
+          ? cancelPendingSwitch(
+              withWriteState($, phase, nextState),
+              phase,
+              pendingExit,
+            )
+          : $;
       return NoteWriteState.match(phase.writeState, {
-        SaveFailed: ({ reason, confirmingDiscard }) =>
-          confirmingDiscard
-            ? withWriteState(
-                $,
-                phase,
-                NoteWriteState.SaveFailed({
-                  reason,
-                  confirmingDiscard: false,
-                  pendingExit: PendingExit.None(),
-                }),
-              )
-            : $,
-        Conflict: ({ confirmingDiscard }) =>
-          confirmingDiscard
-            ? withWriteState(
-                $,
-                phase,
-                NoteWriteState.Conflict({
-                  confirmingDiscard: false,
-                  pendingExit: PendingExit.None(),
-                }),
-              )
-            : $,
+        SaveFailed: ({ reason, confirmingDiscard, pendingExit }) =>
+          clearDiscard(
+            confirmingDiscard,
+            NoteWriteState.SaveFailed({
+              reason,
+              confirmingDiscard: false,
+              pendingExit: null,
+            }),
+            pendingExit,
+          ),
+        Conflict: ({ confirmingDiscard, pendingExit }) =>
+          clearDiscard(
+            confirmingDiscard,
+            NoteWriteState.Conflict({
+              confirmingDiscard: false,
+              pendingExit: null,
+            }),
+            pendingExit,
+          ),
         Editing: () => $,
         SavingOnDevice: () => $,
         RefreshingForSave: () => $,
@@ -999,8 +1111,15 @@ export const MarginNoteEditor = EditorDefinition.make({
     ConfirmDiscardAndClose: ($) => {
       if ($.model.phase._tag !== "Loaded") return $;
       const phase = $.model.phase;
-      const discardAndClose = () =>
-        transitionPhase(
+      const discard = (
+        confirmingDiscard: boolean,
+        pendingExit: ExitIntent | null,
+      ) => {
+        if (!confirmingDiscard) return $;
+        if (pendingExit?._tag === "SwitchTarget") {
+          return startLoad($, pendingExit.target, false).run(dismissKeyboard());
+        }
+        return transitionPhase(
           $,
           EditorPhase.Loaded({
             ...phase,
@@ -1016,23 +1135,12 @@ export const MarginNoteEditor = EditorDefinition.make({
               outcome: "discarded",
             }),
           );
-      const discardWithExit = (
-        confirmingDiscard: boolean,
-        pendingExit: PendingExit,
-      ) => {
-        if (!confirmingDiscard) return $;
-        return PendingExit.match(pendingExit, {
-          SwitchTarget: ({ target }) =>
-            startLoad($, target, false).run(dismissKeyboard()),
-          Close: discardAndClose,
-          None: discardAndClose,
-        });
       };
       return NoteWriteState.match(phase.writeState, {
         SaveFailed: ({ confirmingDiscard, pendingExit }) =>
-          discardWithExit(confirmingDiscard, pendingExit),
+          discard(confirmingDiscard, pendingExit),
         Conflict: ({ confirmingDiscard, pendingExit }) =>
-          discardWithExit(confirmingDiscard, pendingExit),
+          discard(confirmingDiscard, pendingExit),
         Editing: () => $,
         SavingOnDevice: () => $,
         RefreshingForSave: () => $,
@@ -1074,18 +1182,21 @@ export const MarginNoteEditor = EditorDefinition.make({
             "Saved on this device.",
           );
         return AfterSave.match(afterSave, {
-          SwitchTarget: ({ target }) =>
-            startLoad($, target, false).emit(savedEvent),
-          Close: () =>
-            withWriteState($, updatedBase, savedState)
-              .emit(savedEvent)
-              .emit(
-                MarginNoteEvents.Closed({
-                  storyId: phase.storyId,
-                  paragraphIndex: phase.paragraphIndex,
-                  outcome: "saved",
-                }),
-              ),
+          Exit: ({ intent }) =>
+            ExitIntent.match(intent, {
+              SwitchTarget: ({ target }) =>
+                startLoad($, target, false).emit(savedEvent),
+              Close: () =>
+                withWriteState($, updatedBase, savedState)
+                  .emit(savedEvent)
+                  .emit(
+                    MarginNoteEvents.Closed({
+                      storyId: phase.storyId,
+                      paragraphIndex: phase.paragraphIndex,
+                      outcome: "saved",
+                    }),
+                  ),
+            }),
           Idle: settleSaved,
           Flush: settleSaved,
         });
@@ -1098,10 +1209,8 @@ export const MarginNoteEditor = EditorDefinition.make({
           ),
         Flush: () =>
           startSave($, updatedBase, AfterSave.Idle()).emit(savedEvent),
-        Close: () =>
-          startSave($, updatedBase, AfterSave.Close()).emit(savedEvent),
-        SwitchTarget: ({ target }) =>
-          startSave($, updatedBase, AfterSave.SwitchTarget({ target })).emit(
+        Exit: ({ intent }) =>
+          startSave($, updatedBase, AfterSave.Exit({ intent })).emit(
             savedEvent,
           ),
       });
@@ -1117,7 +1226,7 @@ export const MarginNoteEditor = EditorDefinition.make({
       }
       const { afterSave } = phase.writeState;
       if (!hasUnsavedChanges(phase)) {
-        return finishCleanTransition(
+        return completeCleanExit(
           $,
           phase,
           afterSave,
@@ -1131,7 +1240,7 @@ export const MarginNoteEditor = EditorDefinition.make({
           NoteWriteState.SaveFailed({
             reason,
             confirmingDiscard: false,
-            pendingExit: pendingExitFrom(afterSave),
+            pendingExit: pendingExitOf(afterSave),
           }),
         ),
         $.model.appActive,
@@ -1232,217 +1341,7 @@ export const MarginNoteEditor = EditorDefinition.make({
                       }).prop("testID", "margin-note-close"),
                     ),
                   ),
-                Loaded: (phase) => {
-                  const isSaving = phase.writeState._tag === "SavingOnDevice";
-                  const isRefreshing =
-                    phase.writeState._tag === "RefreshingForSave";
-                  const isBusy = isSaving || isRefreshing;
-                  const isFailed = phase.writeState._tag === "SaveFailed";
-                  const isConflict = phase.writeState._tag === "Conflict";
-                  const isAlert = isFailed || isConflict;
-                  const isDirty = hasUnsavedChanges(phase);
-                  const canSaveNow =
-                    (phase.writeState._tag === "SavingOnDevice" &&
-                      isDirtyDuringSave(phase) &&
-                      phase.writeState.afterSave._tag === "Idle") ||
-                    (phase.writeState._tag === "Editing" && isDirty);
-                  const isClosing =
-                    (phase.writeState._tag === "SavingOnDevice" ||
-                      phase.writeState._tag === "RefreshingForSave") &&
-                    phase.writeState.afterSave._tag === "Close";
-                  let saveLabel = "Save";
-                  let saveA11yLabel = "Save margin note";
-                  if (canSaveNow && isSaving) {
-                    saveLabel = "Save changes";
-                    saveA11yLabel = "Save changes to margin note";
-                  } else if (!canSaveNow && isBusy) {
-                    saveLabel = "Saving…";
-                    saveA11yLabel = "Saving margin note";
-                  }
-                  const closeLabel = isClosing ? "Saving…" : "Close";
-                  const closeA11yLabel = isClosing
-                    ? "Saving margin note before closing"
-                    : "Close margin note";
-                  const discardPrompt = NoteWriteState.match(phase.writeState, {
-                    SaveFailed: ({ confirmingDiscard, pendingExit }) =>
-                      confirmingDiscard
-                        ? discardPromptText(pendingExit)
-                        : undefined,
-                    Conflict: ({ confirmingDiscard, pendingExit }) =>
-                      confirmingDiscard
-                        ? discardPromptText(pendingExit)
-                        : undefined,
-                    Editing: () => undefined,
-                    SavingOnDevice: () => undefined,
-                    RefreshingForSave: () => undefined,
-                    SavedOnDevice: () => undefined,
-                  });
-                  const savedVersionText = Redacted.value(phase.committedText);
-
-                  return h.view.style({ gap: 16 }).children(
-                    h.text
-                      .prop("testID", "margin-note-passage")
-                      .prop("numberOfLines", 3)
-                      .prop("ellipsizeMode", "tail")
-                      .style({
-                        color: "#5e6659",
-                        fontSize: 15,
-                        lineHeight: 22,
-                      })
-                      .children(Redacted.value(phase.passage)),
-                    h.text
-                      .style({ color: "#252b22", fontSize: 14 })
-                      .children("Your note"),
-                    h.input
-                      .prop("testID", "margin-note-input")
-                      .prop("accessibilityLabel", "Margin note")
-                      .prop(
-                        "accessibilityHint",
-                        "Writes a note beside this paragraph on this device",
-                      )
-                      .prop("accessibilityState", { busy: isBusy })
-                      .prop("value", Redacted.value(phase.draftText))
-                      .prop("placeholder", "Write a margin note")
-                      .prop("multiline", true)
-                      .prop("autoCapitalize", "sentences")
-                      .prop("autoCorrect", true)
-                      .prop("editable", true)
-                      .prop("submitBehavior", "newline")
-                      .style(INPUT_STYLE)
-                      .on("input", ({ value }) =>
-                        Message.DraftChanged({ text: Redacted.make(value) }),
-                      )
-                      .on("blur", () => Message.InputBlurred()),
-                    h.view
-                      .style({
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 10,
-                      })
-                      .children(
-                        isBusy &&
-                          ActivityIndicator(h, {
-                            props: { animating: true, color: "#252b22" },
-                          }).prop("testID", "margin-note-busy"),
-                        h.text
-                          .prop("testID", "margin-note-status")
-                          .prop("role", isAlert ? "alert" : "status")
-                          .prop("accessibilityLiveRegion", "polite")
-                          .style({
-                            color: isAlert ? "#8c2d19" : "#252b22",
-                            fontSize: 15,
-                            lineHeight: 21,
-                            flexShrink: 1,
-                          })
-                          .children(loadedStatusText(phase)),
-                      ),
-                    isConflict &&
-                      h.view
-                        .prop("testID", "margin-note-conflict")
-                        .style({
-                          gap: 8,
-                          padding: 12,
-                          borderWidth: 1,
-                          borderColor: "#8c2d19",
-                          borderRadius: 8,
-                        })
-                        .children(
-                          h.text
-                            .style({ color: "#5e6659", fontSize: 13 })
-                            .children("Saved on this device"),
-                          h.text
-                            .prop("testID", "margin-note-conflict-saved")
-                            .style({
-                              color: "#252b22",
-                              fontSize: 15,
-                              lineHeight: 21,
-                            })
-                            .children(
-                              savedVersionText.length > 0
-                                ? savedVersionText
-                                : "The saved note was cleared.",
-                            ),
-                        ),
-                    discardPrompt !== undefined &&
-                      h.view
-                        .prop("testID", "margin-note-discard-confirm")
-                        .style({ gap: 12, paddingTop: 4 })
-                        .children(
-                          h.text
-                            .prop("testID", "margin-note-discard-prompt")
-                            .prop("role", "alert")
-                            .style({
-                              color: "#8c2d19",
-                              fontSize: 15,
-                              lineHeight: 21,
-                            })
-                            .children(discardPrompt),
-                          h.view.style(BUTTON_ROW_STYLE).children(
-                            Button(h, {
-                              props: {
-                                label: "Keep writing",
-                                bezel: "plain",
-                              },
-                              onActivate: Message.KeepEditing(),
-                            }).prop("testID", "margin-note-keep-editing"),
-                            Button(h, {
-                              props: {
-                                label: "Leave without saving",
-                                tint: "#8c2d19",
-                              },
-                              onActivate: Message.ConfirmDiscardAndClose(),
-                            }).prop("testID", "margin-note-discard-close"),
-                          ),
-                        ),
-                    h.view.style(BUTTON_ROW_STYLE).children(
-                      isConflict &&
-                        Button(h, {
-                          props: {
-                            label: "Keep my draft",
-                            accessibilityLabel:
-                              "Save my draft over the saved note",
-                          },
-                          onActivate: Message.KeepMyDraft(),
-                        }).prop("testID", "margin-note-keep-draft"),
-                      isConflict &&
-                        Button(h, {
-                          props: {
-                            label: "Use saved version",
-                            bezel: "plain",
-                            accessibilityLabel: "Use saved version on device",
-                          },
-                          onActivate: Message.UseSavedVersion(),
-                        }).prop("testID", "margin-note-use-saved"),
-                      isFailed &&
-                        Button(h, {
-                          props: {
-                            label: "Retry",
-                            accessibilityLabel: "Retry saving margin note",
-                          },
-                          onActivate: Message.RetrySave(),
-                        }).prop("testID", "margin-note-retry"),
-                      !isFailed &&
-                        !isConflict &&
-                        Button(h, {
-                          props: {
-                            label: saveLabel,
-                            accessibilityLabel: saveA11yLabel,
-                            disabled: !canSaveNow,
-                          },
-                          onActivate: Message.SaveRequested(),
-                        }).prop("testID", "margin-note-save"),
-                      Button(h, {
-                        props: {
-                          label: closeLabel,
-                          bezel: "plain",
-                          accessibilityLabel: closeA11yLabel,
-                          disabled: isClosing,
-                        },
-                        onActivate: Message.CloseRequested(),
-                      }).prop("testID", "margin-note-close"),
-                    ),
-                  );
-                },
+                Loaded: (phase) => renderLoadedView(h, phase),
               }),
             ),
           ),

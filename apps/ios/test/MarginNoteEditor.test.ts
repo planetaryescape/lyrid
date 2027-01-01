@@ -197,6 +197,10 @@ const EditorHost = Native.component({
   update: {
     EditorEvent: ($, { event }) =>
       $.evolve({
+        target: (target) =>
+          event._tag === "TargetSwitchCancelled"
+            ? { storyId: event.storyId, paragraphIndex: event.paragraphIndex }
+            : target,
         open: (open) => (event._tag === "Closed" ? false : open),
         dismissBlocked: (blocked) =>
           event._tag === "DismissGuardChanged" ? event.blocked : blocked,
@@ -901,7 +905,7 @@ describe("MarginNoteEditor (Play)", () => {
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Second lowercase tea after astral clef");
 
-          // Switching target during an in-flight commit on p1 waits for commit, emits Saved, then opens p2 at fresh generation.
+          // Typing while an in-flight commit has a pending TargetChanged preserves both newer draft and pending switch.
           const gate: CommitGate = {
             entered: yield* Deferred.make<void>(),
             release: yield* Deferred.make<void>(),
@@ -909,7 +913,7 @@ describe("MarginNoteEditor (Play)", () => {
           harness.setNextCommitGate(gate);
 
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
-            value: "In-flight p1 note before switching to p2",
+            value: "In-flight p1 draft one",
           });
           yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
           yield* Deferred.await(gate.entered);
@@ -920,18 +924,25 @@ describe("MarginNoteEditor (Play)", () => {
             }),
           );
           yield* TestHost.settle;
-          // Still on p1 waiting for commit to settle.
+          // User types a second revision on p1 while attempt 1 is still committing.
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "In-flight p1 draft two before switching to p2",
+          });
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
-          ).toBe("In-flight p1 note before switching to p2");
+          ).toBe("In-flight p1 draft two before switching to p2");
 
           yield* Deferred.succeed(gate.release, undefined);
           yield* TestHost.settle;
 
-          // Now on p2 with fresh generation: saving p2 succeeds without stale_commit.
+          // Both p1 revisions committed at sequential generations before opening p2; saving p2 succeeds cleanly.
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Ready to write.");
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 2,
+          });
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Saved cleanly on p2",
           });
@@ -941,10 +952,11 @@ describe("MarginNoteEditor (Play)", () => {
             .toHaveText("Saved on this device.");
 
           const library = yield* ReadingLibrary;
+          yield* library.reload;
           const doc = yield* library.open(FERRY_GUEST_ID);
           expect(doc.notes["0"]).toBe("Flushed before switching to p1");
           expect(doc.notes["1"]).toBe(
-            "In-flight p1 note before switching to p2",
+            "In-flight p1 draft two before switching to p2",
           );
           expect(doc.notes["2"]).toBe("Saved cleanly on p2");
           expect(
@@ -952,7 +964,7 @@ describe("MarginNoteEditor (Play)", () => {
               .model()
               ?.events.filter((event) => event._tag === "Saved")
               .map((event) => event.paragraphIndex),
-          ).toEqual([0, 1, 2]);
+          ).toEqual([0, 1, 1, 2]);
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.scoped),
   );
@@ -1054,7 +1066,7 @@ describe("MarginNoteEditor (Play)", () => {
           yield* TestHost.settle;
           expect(harness.commitCount()).toBe(1);
 
-          // TargetChanged while SaveFailed prompts discard confirmation instead of silently dropping text.
+          // TargetChanged while SaveFailed prompts discard; KeepEditing emits TargetSwitchCancelled so host syncs back to p0.
           play.root.send(
             HostMessage.SwitchTarget({
               target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
@@ -1069,18 +1081,54 @@ describe("MarginNoteEditor (Play)", () => {
             "activate",
             {},
           );
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+          expect(play.root.model()?.events.at(-1)).toEqual({
+            _tag: "TargetSwitchCancelled",
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+            rejectedTarget: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+          });
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe(unsaved);
 
-          // Once storage recovers, explicit Retry saves durably.
+          // Editing draft while a switch is pending in SaveFailed also notifies host to stay on p0.
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+          yield* TestHost.settle;
+          const refined = `${unsaved}!`;
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: refined,
+          });
+          expect(play.root.model()?.target).toEqual({
+            storyId: FERRY_GUEST_ID,
+            paragraphIndex: 0,
+          });
+
+          // Once storage recovers, saving p0 succeeds and re-selecting p1 now fires cleanly without desync.
           harness.setCommitFailure(undefined);
-          yield* play.fire(Locator.testId("margin-note-retry"), "activate", {});
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
           yield* play
             .expect(Locator.testId("margin-note-status"))
             .toHaveText("Saved on this device.");
 
-          // Verify explicit discard-and-close path when failure persists.
+          play.root.send(
+            HostMessage.SwitchTarget({
+              target: { storyId: FERRY_GUEST_ID, paragraphIndex: 1 },
+            }),
+          );
+          yield* TestHost.settle;
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe("Second lowercase tea after astral clef");
+
+          // Verify explicit discard-and-close path when failure persists on p1.
           harness.setCommitFailure("unavailable");
           yield* play.fire(Locator.testId("margin-note-input"), "input", {
             value: "Discarded draft",
@@ -1097,14 +1145,15 @@ describe("MarginNoteEditor (Play)", () => {
           expect(play.root.model()?.events.at(-1)).toEqual({
             _tag: "Closed",
             storyId: FERRY_GUEST_ID,
-            paragraphIndex: 0,
+            paragraphIndex: 1,
             outcome: "discarded",
           });
 
           const library = yield* ReadingLibrary;
-          expect((yield* library.open(FERRY_GUEST_ID)).notes["0"]).toBe(
-            unsaved,
-          );
+          yield* library.reload;
+          const doc = yield* library.open(FERRY_GUEST_ID);
+          expect(doc.notes["0"]).toBe(refined);
+          expect(doc.notes["1"]).toBe("Second lowercase tea after astral clef");
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.scoped),
   );
