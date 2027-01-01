@@ -7,6 +7,12 @@ public protocol NarrationQueueDriver: AnyObject {
 }
 
 @MainActor
+public protocol NarrationQueueTransportDriver: NarrationQueueDriver {
+  func pause() -> NarrationQueue.TransportState
+  func resume() -> NarrationQueue.TransportState
+}
+
+@MainActor
 public final class NarrationQueue {
   public final class RunID {
     fileprivate init() {}
@@ -24,11 +30,24 @@ public final class NarrationQueue {
     case cancelled
   }
 
+  public enum TransportState: Equatable {
+    case unconfirmed
+    case unsupported
+    case running
+    case paused
+  }
+
   public struct Checkpoint {
     public let runID: RunID
     public let itemOrdinal: Int
     public let paragraphIndex: Int?
     public let phase: Phase
+    public let transportState: TransportState?
+  }
+
+  private enum Control {
+    case pause
+    case resume
   }
 
   private enum Mode {
@@ -49,8 +68,9 @@ public final class NarrationQueue {
     let id = RunID()
     let paragraphIndices: [Int]
     var offset = 0
-    var inFlight = false
     var mode = Mode.running
+    var lastControl = Control.resume
+    var transportState: TransportState?
 
     init(paragraphIndices: [Int]) {
       self.paragraphIndices = paragraphIndices
@@ -61,12 +81,14 @@ public final class NarrationQueue {
         runID: id,
         itemOrdinal: offset,
         paragraphIndex: offset == paragraphIndices.count ? nil : paragraphIndices[offset],
-        phase: phase
+        phase: phase,
+        transportState: phase == .cancelled ? nil : transportState
       )
     }
   }
 
   private let driver: any NarrationQueueDriver
+  private let transportDriver: (any NarrationQueueTransportDriver)?
   private var run: Run?
   private var terminal: Checkpoint?
   private var needsCancel = false
@@ -79,6 +101,7 @@ public final class NarrationQueue {
 
   public init(driver: any NarrationQueueDriver) {
     self.driver = driver
+    transportDriver = driver as? any NarrationQueueTransportDriver
   }
 
   public func replace(paragraphIndices: [Int]) {
@@ -107,6 +130,7 @@ public final class NarrationQueue {
     case .interrupted(let interruption, _):
       run.mode = .interrupted(interruption, resumeAfter: false)
     }
+    drive()
   }
 
   public func resume(for runID: RunID) {
@@ -124,6 +148,7 @@ public final class NarrationQueue {
     if case .interrupted(let interruption, _) = run.mode { return interruption }
     let interruption = InterruptionID()
     run.mode = .interrupted(interruption, resumeAfter: run.mode.phase == .running)
+    drive()
     return interruption
   }
 
@@ -138,7 +163,7 @@ public final class NarrationQueue {
   private func invalidate() {
     guard let run else { return }
     terminal = run.checkpoint(phase: .cancelled)
-    needsCancel = needsCancel || run.inFlight
+    needsCancel = needsCancel || run.transportState != nil
     self.run = nil
   }
 
@@ -153,12 +178,31 @@ public final class NarrationQueue {
         driver.cancel()
         continue
       }
-      guard let run, case .running = run.mode, !run.inFlight else { return }
+      guard let run else { return }
+      if run.transportState != nil {
+        let control: Control = run.mode.phase == .running ? .resume : .pause
+        guard run.lastControl != control else { return }
+        run.lastControl = control
+        let offset = run.offset
+        let state: TransportState
+        switch control {
+        case .pause:
+          state = transportDriver?.pause() ?? .unsupported
+        case .resume:
+          state = transportDriver?.resume() ?? .unsupported
+        }
+        if self.run === run && run.offset == offset {
+          run.transportState = state
+        }
+        continue
+      }
+      guard case .running = run.mode else { return }
       let offset = run.offset
-      run.inFlight = true
+      run.lastControl = .resume
+      run.transportState = transportDriver == nil ? .unsupported : .unconfirmed
       driver.start(paragraphIndex: run.paragraphIndices[offset]) { [weak self, weak run] in
         guard let self, let run, self.run === run, run.offset == offset else { return }
-        run.inFlight = false
+        run.transportState = nil
         run.offset += 1
         if run.offset == run.paragraphIndices.count {
           self.terminal = run.checkpoint(phase: .completed)
