@@ -1,10 +1,14 @@
-import { Match, Struct } from "effect";
+import { Match, Schema, Struct } from "effect";
 import type { Story } from "../story/StoryCodec";
-import type { ReaderSync } from "../story/StoryParts";
+import { ReaderSync } from "../story/StoryParts";
 import type { SwiftUuid } from "../story/SwiftPrimitives";
 
 type AccountStory = Story & { readonly sync: ReaderSync };
 type NoteRow = NonNullable<ReaderSync["noteRows"]>[number];
+
+const sameNoteRows = Schema.toEquivalence(
+  Schema.Struct({ noteRows: ReaderSync.fields.noteRows }),
+);
 
 interface NoteDecision {
   readonly story: AccountStory;
@@ -16,7 +20,7 @@ interface CreateParagraphNote extends NoteDecision {
   readonly _tag: "Create";
   readonly content: string;
   readonly words: string;
-  readonly clientKey: string | undefined;
+  readonly clientKey: string;
   readonly earlier: ReadonlyArray<string>;
   readonly retry: boolean;
 }
@@ -47,6 +51,7 @@ export type ParagraphNoteAcknowledgement =
       readonly decision: CreateParagraphNote;
       readonly noteId: string;
       readonly body: { readonly content: string } | null;
+      readonly nextKey: SwiftUuid;
     }
   | { readonly _tag: "Updated"; readonly decision: UpdateParagraphNote }
   | { readonly _tag: "Removed"; readonly decision: RemoveParagraphNote };
@@ -104,6 +109,9 @@ export function reconcileParagraphNote(
     (attempted === undefined ? [] : [attempted]);
   const canAdopt = (candidate: NoteRow): boolean => {
     if (key === undefined) {
+      if (attempted !== undefined && story.sync.noteIDs[index] !== undefined) {
+        return candidate._id === story.sync.noteIDs[index];
+      }
       return (
         candidate.clientKey === undefined ||
         candidate._id === story.sync.noteIDs[index]
@@ -150,8 +158,9 @@ export function reconcileParagraphNote(
   const row = rows.find((candidate) => candidate._id === sync.noteIDs[index]);
   if (
     (local === undefined || local === old) &&
-    (sync.sendingNotes?.[index] !== undefined ||
-      sync.noteKeys?.[index] !== undefined)
+    (sync.noteKeys?.[index] !== undefined ||
+      (sync.sendingNotes?.[index] !== undefined &&
+        sync.noteIDs[index] === undefined))
   ) {
     return { ...context, story: updated, _tag: "Uncertain" };
   }
@@ -231,28 +240,62 @@ export function acknowledgeParagraphNote(
   current: AccountStory,
   acknowledgement: ParagraphNoteAcknowledgement,
 ): ParagraphNoteDecision {
-  const result = Match.value(acknowledgement).pipe(
+  const paragraph = acknowledgement.decision.paragraph;
+  const index = String(paragraph);
+  const key = current.sync.noteKeys?.[index]?.toUpperCase();
+  const rows = !sameNoteRows(current.sync, acknowledgement.decision.story.sync)
+    ? (current.sync.noteRows ?? [])
+    : acknowledgement.decision.rows;
+  const context = { story: current, paragraph, rows };
+  return Match.value(acknowledgement).pipe(
     Match.tagsExhaustive({
-      Created: ({ decision, noteId, body }): ParagraphNoteDecision => {
+      Created: ({ decision, noteId, body, nextKey }): ParagraphNoteDecision => {
+        if (key !== decision.clientKey) {
+          return { ...context, _tag: "Pending" };
+        }
         if (
           decision.retry &&
           body !== null &&
           body.content !== decision.content
         ) {
-          if (
-            decision.earlier.some((words) => body.content === noteHTML(words))
-          ) {
+          const previous = decision.earlier.find(
+            (words) => body.content === noteHTML(words),
+          );
+          if (previous !== undefined) {
+            const accepted = finish(current, paragraph, previous, noteId, rows);
             return {
-              ...decision,
+              ...context,
               _tag: "Update",
               noteId,
-              story: current,
+              words: decision.words,
+              content: decision.content,
+              story: Struct.assign(accepted.story, {
+                sync: Struct.assign(accepted.story.sync, {
+                  sendingNotes: {
+                    ...accepted.story.sync.sendingNotes,
+                    [index]: decision.words,
+                  },
+                }),
+              }),
             };
           }
           return {
             ...decision,
-            story: current,
-            clientKey: undefined,
+            rows,
+            story: Struct.assign(current, {
+              sync: Struct.assign(current.sync, {
+                sendingNotes: {
+                  ...current.sync.sendingNotes,
+                  [index]: decision.words,
+                },
+                noteKeys: { ...current.sync.noteKeys, [index]: nextKey },
+                noteTries: {
+                  ...current.sync.noteTries,
+                  [index]: [decision.words],
+                },
+              }),
+            }),
+            clientKey: nextKey.toUpperCase(),
             earlier: [],
             retry: false,
           };
@@ -262,39 +305,40 @@ export function acknowledgeParagraphNote(
           decision.paragraph,
           decision.words,
           noteId,
-          decision.rows,
+          rows,
         );
       },
-      Updated: ({ decision }) =>
-        finish(
+      Updated: ({ decision }): ParagraphNoteDecision => {
+        if (
+          key !== undefined ||
+          current.sync.noteIDs[index] !== decision.noteId ||
+          current.sync.sendingNotes?.[index] !== decision.words
+        ) {
+          return { ...context, _tag: "Pending" };
+        }
+        return finish(
           current,
           decision.paragraph,
           decision.words,
           decision.noteId,
-          decision.rows,
-        ),
-      Removed: ({ decision }) =>
-        finish(
+          rows,
+        );
+      },
+      Removed: ({ decision }): ParagraphNoteDecision => {
+        if (
+          key !== undefined ||
+          current.sync.noteIDs[index] !== decision.noteId
+        ) {
+          return { ...context, _tag: "Pending" };
+        }
+        return finish(
           current,
           decision.paragraph,
           undefined,
           undefined,
-          decision.rows.filter((row) => row._id !== decision.noteId),
-        ),
+          rows.filter((row) => row._id !== decision.noteId),
+        );
+      },
     }),
   );
-  if (current.sync.noteRows !== acknowledgement.decision.story.sync.noteRows) {
-    return {
-      ...result,
-      story: Struct.assign(result.story, {
-        sync:
-          current.sync.noteRows === undefined
-            ? Struct.omit(result.story.sync, ["noteRows"])
-            : Struct.assign(result.story.sync, {
-                noteRows: current.sync.noteRows,
-              }),
-      }),
-    };
-  }
-  return result;
 }
