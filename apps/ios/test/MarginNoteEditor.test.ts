@@ -224,6 +224,34 @@ const EditorHost = Native.component({
     ),
 });
 
+const OtlpTraceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
+const OtlpSpanId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/));
+
+const OtlpSpanRecord = Schema.Struct({
+  traceId: OtlpTraceId,
+  spanId: OtlpSpanId,
+  parentSpanId: Schema.optionalKey(OtlpSpanId),
+  name: Schema.String,
+  attributes: Schema.Array(Schema.Unknown),
+  events: Schema.Array(Schema.Unknown),
+});
+
+const decodeOtlpTraces = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      resourceSpans: Schema.Array(
+        Schema.Struct({
+          scopeSpans: Schema.Array(
+            Schema.Struct({
+              spans: Schema.Array(OtlpSpanRecord),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
 function captureOtlp<A, E>(effect: Effect.Effect<A, E>) {
   return Effect.gen(function* () {
     const deliveries: Array<{ readonly url: string; readonly body: string }> =
@@ -1280,20 +1308,47 @@ describe("MarginNoteEditor (Play)", () => {
             }).pipe(Effect.provide(harness.layer)),
           ),
         );
-        const traces = deliveries
+        const spans = deliveries
           .filter((entry) => entry.url.endsWith("/v1/traces"))
-          .map((entry) => entry.body)
-          .join("\n");
-        for (const name of [
-          "Library.openMarginNote",
-          "Library.saveNote",
-          "ReadingLibrary.load",
-          "ReadingLibrary.open",
-          "ReadingLibrary.saveNote",
-        ]) {
-          expect(traces).toContain(`"name":"${name}"`);
+          .flatMap((entry) => decodeOtlpTraces(entry.body).resourceSpans)
+          .flatMap((resourceSpan) => resourceSpan.scopeSpans)
+          .flatMap((scopeSpan) => scopeSpan.spans);
+
+        const openCmd = spans.find(
+          (span) => span.name === "Library.openMarginNote",
+        );
+        expect(openCmd).toBeDefined();
+        const openSpan = spans.find(
+          (span) =>
+            span.name === "ReadingLibrary.open" &&
+            span.traceId === openCmd?.traceId &&
+            span.parentSpanId === openCmd.spanId,
+        );
+        expect(openSpan).toBeDefined();
+        expect(
+          spans.some(
+            (span) =>
+              span.name === "ReadingLibrary.load" &&
+              span.traceId === openCmd?.traceId &&
+              span.parentSpanId === openSpan?.spanId,
+          ),
+        ).toBe(true);
+
+        const saveCmd = spans.find((span) => span.name === "Library.saveNote");
+        expect(saveCmd).toBeDefined();
+        expect(
+          spans.some(
+            (span) =>
+              span.name === "ReadingLibrary.saveNote" &&
+              span.traceId === saveCmd?.traceId &&
+              span.parentSpanId === saveCmd.spanId,
+          ),
+        ).toBe(true);
+
+        for (const span of spans) {
+          expect(span.attributes).toEqual([]);
+          expect(span.events).toEqual([]);
         }
-        expect(traces).toContain('"traceId"');
 
         const serialized = JSON.stringify(deliveries);
         expect(serialized).not.toContain(secretNote);
