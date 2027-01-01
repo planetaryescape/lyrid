@@ -70,9 +70,9 @@ export const GuestReaderRoute = Native.component({
     ActiveChanged: ($, { active }) =>
       active
         ? $
-        : $.evolve({ pending: null, retrying: false }).run(
-            Command.interrupt(SelectGuestStory),
-          ),
+        : $.evolve({ pending: null, retrying: false })
+            .run(Command.interrupt(SelectGuestStory))
+            .run(Command.interrupt(Router.Retry)),
     SelectionObserved: ($, { selection }) => {
       if (!$.props.active) return $;
       if (selection === null) {
@@ -179,8 +179,10 @@ export const GuestReaderRoute = Native.component({
           );
         },
         NoteSaved: () => $,
-        LinkActivated: ({ url }) =>
-          $.props.active
+        LinkActivated: ({ storyId, url }) =>
+          $.props.active &&
+          $.model.routeState._tag === "Ready" &&
+          sameStoryId(Redacted.value($.model.routeState.storyId), storyId)
             ? $.run(OpenGuestLink.make({ url }).pipe(Command.asNoop))
             : $,
       }),
@@ -228,6 +230,7 @@ export const GuestReaderRoute = Native.component({
           props: {
             storyId: Redacted.value(storyId),
             canGoBack: h.props.canGoBack,
+            active: h.props.active,
             closeRequestId: model.closeRequestId,
           },
           onEmit: (event) =>

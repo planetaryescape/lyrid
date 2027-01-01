@@ -25,8 +25,10 @@ import {
 } from "../src/app/GuestReadingHost";
 import { AppRoute } from "../src/app/Routes";
 import { CheckServer, SelectServer } from "../src/app/ServerSelection";
+import { ReadingLibrary } from "../src/library/ReadingLibrary";
 import { GuestReaderEvents } from "../src/reader/GuestReaderCommand";
 import { GuestReaderScreen } from "../src/reader/GuestReaderScreen";
+import { SafeLinkUrl } from "../src/reader/ParagraphView";
 import { StoryId } from "../src/story/SwiftPrimitives";
 import { localTelemetry } from "../src/telemetry/Telemetry";
 import { makeGuestHostFixture } from "./GuestHostFixture";
@@ -108,15 +110,25 @@ it.effect(
   "opens guest downloads without an account, avoids nested safe areas and fallback flash, and shares one library across save and reopen",
   () =>
     Effect.gen(function* () {
-      const readerScene = yield* Scene.make(GuestReaderRoute, {
-        canGoBack: true,
-        active: true,
-      });
-      readerScene
-        .expect(Locator.testId("guest-reader-unavailable"))
-        .toBeAbsent();
-
       const fixture = yield* makeGuestHostFixture();
+      const readerSelectionGate = yield* Deferred.make<void>();
+      const selectionRef = yield* SubscriptionRef.make<GuestSelection>(null);
+      let subscriptions = 0;
+      const gatedInitialSelectionHost = Layer.succeed(GuestReadingHost, {
+        changes: Stream.suspend(() => {
+          subscriptions += 1;
+          const gate =
+            subscriptions === 2
+              ? Stream.fromEffect(Deferred.await(readerSelectionGate)).pipe(
+                  Stream.drain,
+                )
+              : Stream.empty;
+          return Stream.concat(gate, SubscriptionRef.changes(selectionRef));
+        }),
+        select: (storyId) =>
+          SubscriptionRef.set(selectionRef, Redacted.make(storyId)),
+      });
+
       yield* Effect.gen(function* () {
         const router = yield* Router.Router;
         const props = yield* RouterStack.props(AppRoute);
@@ -137,9 +149,17 @@ it.effect(
           .toBeAbsent();
         expect(router.location().url).toBe("/library");
         yield* play.fire(ferryRow, "press", { x: 0, y: 0 });
+        expect(router.location().url).toBe("/reader");
+        yield* play
+          .expect(Locator.testId("guest-reader-unavailable"))
+          .toBeAbsent();
+        yield* Deferred.succeed(readerSelectionGate, undefined);
         yield* play
           .expect(Locator.testId("guest-reader-title"))
           .toHaveText("The Ferry at Dawn");
+        expect(JSON.stringify(play.root.log())).not.toContain(
+          "Choose an article from Downloads.",
+        );
         expect(router.location().url).toBe("/reader");
         expect(JSON.stringify(router.location())).not.toContain(FERRY_ID);
         yield* play.fire(
@@ -171,7 +191,11 @@ it.effect(
         expect(
           play.root.get(Locator.testId("margin-note-input")).props?.value,
         ).toBe(NOTE);
-      }).pipe(Effect.provide(appLayer(fixture)));
+      }).pipe(
+        Effect.provide(
+          appLayer(fixture, { hostLayer: gatedInitialSelectionHost }),
+        ),
+      );
 
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
@@ -472,11 +496,26 @@ it.effect(
           GuestReaderEvents.BackRequested({ storyId: FERRY_ID }),
         )
         .expectExact(Router.Retry)
-        .resolve(Router.Retry, "navigated")
+        .childEmit(
+          GuestReaderScreen,
+          "guest-reader",
+          GuestReaderEvents.LinkActivated({
+            storyId: MINIMAL_ID,
+            paragraphIndex: 0,
+            url: Redacted.make(SafeLinkUrl.make(LINK_URL)),
+          }),
+        )
+        .expectExact(Router.Retry)
+        .keepPending(Router.Retry)
+        .props({ canGoBack: true, active: false })
         .expectNone();
 
-      // Becoming covered unsubscribes both selection and Router.blocked.
-      scene.props({ canGoBack: true, active: false }).expectNone();
+      // Becoming covered interrupts pending Router.Retry and drops subscriptions.
+      expect(
+        scene.interrupted.some(
+          (command) => command.name === "effect/ui/Router/Retry",
+        ),
+      ).toBe(true);
       expect(scene.subscriptions).toEqual([]);
     }).pipe(Effect.scoped),
 );
@@ -532,9 +571,21 @@ it.effect(
         yield* Effect.yieldNow;
         yield* TestHost.settle;
         expect(router.location().url).toBe("/build");
+        // Covered /reader ignores hidden library updates and host switches until it returns to top.
+        const library = yield* ReadingLibrary;
+        const openedFerry = yield* library.open(FERRY_ID);
+        yield* library.saveNote({
+          storyId: FERRY_ID,
+          paragraphIndex: 1,
+          expectedGeneration: openedFerry.generation,
+          text: "synthetic-hidden-update-note",
+        });
+        yield* TestHost.settle;
+        yield* play
+          .expect(Locator.testId("guest-reader-margin-indicator-1"))
+          .toHaveText(/Second lowercase tea after astral clef/);
         yield* SubscriptionRef.set(selectionRef, Redacted.make(MINIMAL_ID));
         yield* TestHost.settle;
-        // Covered /reader stays on Ferry until it returns to top.
         yield* play
           .expect(Locator.testId("guest-reader-title"))
           .toHaveText("The Ferry at Dawn");
