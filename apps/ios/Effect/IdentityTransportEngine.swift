@@ -77,6 +77,7 @@ public final class IdentityTransportEngine {
       let responseLimit = kind == .noteQuery ? Self.maxNoteQueryResponseBytes : Self.maxResponseBytes
       guard !invalidated, requests[requestId] == nil, !requestId.isEmpty,
         requests.count < 8, (1...responseLimit).contains(maxBytes),
+        kind != .noteQuery || !requests.values.contains(where: { $0.kind == .noteQuery }),
         let url = Self.requestURL(convexOrigin: convexOrigin, kind: kind),
         authorization.hasPrefix("Bearer "),
         !authorization.contains("\r"), !authorization.contains("\n"),
@@ -112,7 +113,7 @@ public final class IdentityTransportEngine {
       configuration.urlCredentialStorage = nil
       configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
       configuration.waitsForConnectivity = false
-      let delegate = IdentityRequest(maxBytes: maxBytes) { [weak self] result in
+      let delegate = IdentityRequest(kind: kind, maxBytes: maxBytes) { [weak self] result in
         self?.finish(requestId: requestId, result: result)
       }
       let session = URLSession(
@@ -164,6 +165,7 @@ public final class IdentityTransportEngine {
 }
 
 private final class IdentityRequest: NSObject, URLSessionDataDelegate {
+  let kind: IdentityTransportEngine.RequestKind
   var session: URLSession?
   var task: URLSessionDataTask?
   var completion: (([String: Any]) -> Void)?
@@ -172,7 +174,11 @@ private final class IdentityRequest: NSObject, URLSessionDataDelegate {
   private var body = Data()
   private var status: Int?
 
-  init(maxBytes: Int, finish: @escaping ([String: Any]) -> Void) {
+  init(
+    kind: IdentityTransportEngine.RequestKind, maxBytes: Int,
+    finish: @escaping ([String: Any]) -> Void
+  ) {
+    self.kind = kind
     self.maxBytes = maxBytes
     self.finish = finish
   }
