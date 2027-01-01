@@ -37,6 +37,12 @@ it("plans only canonical paragraphs and keeps their original indices and UTF-16 
   expect(guest.audioPosition).toBe(0);
 });
 
+it("keeps the same guest plan when parted is false or absent", () => {
+  expect(planGuestNarration(Story.make({ ...guest, parted: false }))).toEqual(
+    planGuestNarration(guest),
+  );
+});
+
 it.each([
   { position: 3, audioPosition: 1, startIndex: 1 },
   { position: 1, audioPosition: 3, startIndex: 3 },
@@ -59,8 +65,19 @@ it.each([
 it.each([
   { source: { accountID: "PRIVATE account" }, reason: "account" },
   {
+    source: { accountID: "PRIVATE account", parted: true },
+    reason: "account",
+  },
+  {
     source: {
       scripture: { reference: "PRIVATE passage", displayVersionId: 0 },
+    },
+    reason: "restricted",
+  },
+  {
+    source: {
+      scripture: { reference: "PRIVATE passage", displayVersionId: 0 },
+      parted: true,
     },
     reason: "restricted",
   },
@@ -68,6 +85,11 @@ it.each([
     source: { scripture: { reference: "PRIVATE passage" } },
     reason: "scripture",
   },
+  {
+    source: { scripture: { reference: "PRIVATE passage" }, parted: true },
+    reason: "scripture",
+  },
+  { source: { parted: true }, reason: "ambiguous" },
   { source: { remoteID: "PRIVATE remote" }, reason: "ambiguous" },
   { source: { remoteID: "" }, reason: "ambiguous" },
   { source: { bookPart: "PRIVATE chapter" }, reason: "ambiguous" },

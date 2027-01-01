@@ -47,7 +47,8 @@ export function planGuestNarration(
     story.sync !== undefined ||
     story.pageSource !== undefined ||
     story.stamp !== undefined ||
-    story.feed !== undefined
+    story.feed !== undefined ||
+    story.parted === true
   ) {
     return Result.fail(new GuestNarrationRejected({ reason: "ambiguous" }));
   }
