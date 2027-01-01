@@ -1454,4 +1454,92 @@ describe("AccountServices server-scoped composition", () => {
         expect(platform.offlineSnapshots.has(handleA)).toBe(true);
       }),
   );
+
+  it.effect(
+    "preserves offline unlock through passive expiry and transient reconnects and cancels in-flight reconnect on Scope.close",
+    () =>
+      Effect.gen(function* () {
+        const serverA = yield* makeServer(
+          "https://reader-a.synthetic.test",
+          "https://synthetic-a.convex",
+        );
+        const handleA = sessionHandleFor(serverA);
+        let hangReconnect: Deferred.Deferred<string> | undefined;
+        const platform = makeFakeNativePlatform({
+          onAuthRequest: (record) => {
+            if (
+              record.url.endsWith("/get-session") &&
+              hangReconnect !== undefined
+            ) {
+              const started = hangReconnect;
+              hangReconnect = undefined;
+              Deferred.doneUnsafe(started, Exit.succeed(record.id));
+              return new Promise<never>(() => {});
+            }
+            return undefined;
+          },
+        });
+        const userA = platform.registerServer(serverA, "a", true);
+
+        const first = yield* openSession(serverA, platform.deviceLayer);
+        expectAuthenticatedScope(
+          yield* first.session.signIn({
+            _tag: "EmailPassword",
+            email: "a@synthetic.test",
+            password: Redacted.make("pass-a"),
+          }),
+        );
+        yield* Scope.close(first.scope, Exit.void);
+
+        // Passive expiry on fresh scope preserves snapshot; unlockOffline prompts once.
+        userA.signedIn = false;
+        const second = yield* openSession(serverA, platform.deviceLayer);
+        expect(yield* second.session.restore).toMatchObject({
+          _tag: "SignedOut",
+          reason: "expired",
+          offlineHint: "locked",
+          offlineUnreachable: false,
+        });
+        expect(platform.ownerAuthRequests).toHaveLength(0);
+        expect(platform.offlineSnapshots.has(handleA)).toBe(true);
+
+        const unlocked = yield* second.session.unlockOffline;
+        expect(unlocked).toMatchObject({
+          _tag: "LocallyUnlockedOffline",
+          reconnecting: false,
+          sessionExpired: true,
+        });
+        expect(platform.ownerAuthRequests).toHaveLength(1);
+
+        // Transient offline reconnect stays unlocked without a second device-owner prompt.
+        userA.offline = true;
+        expect(yield* second.session.restore).toMatchObject({
+          _tag: "LocallyUnlockedOffline",
+          epoch: unlocked.epoch,
+          sessionExpired: true,
+        });
+        expect(platform.ownerAuthRequests).toHaveLength(1);
+
+        // Closing scope mid-reconnect cancels native auth request and hides unlocked reader.
+        userA.offline = false;
+        const started = yield* Deferred.make<string>();
+        hangReconnect = started;
+        const reconnectFiber = yield* second.session.restore.pipe(
+          Effect.forkChild,
+        );
+        const reqId = yield* Deferred.await(started);
+        yield* Scope.close(second.scope, Exit.void);
+        expect(platform.authCancelled).toContain(reqId);
+        const exit = yield* Fiber.await(reconnectFiber);
+        expect(
+          Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause),
+        ).toBe(true);
+        const closedState = yield* second.session.currentState;
+        expect(closedState).toMatchObject({
+          _tag: "SignedOut",
+          reason: "signed_out",
+        });
+        expect(closedState).not.toHaveProperty("reader");
+      }),
+  );
 });
