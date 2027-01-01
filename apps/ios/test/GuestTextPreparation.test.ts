@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,6 +36,11 @@ const prepare = (input: Redacted.Redacted<GuestTextDraft> = draft) =>
 const decode = Schema.decodeSync(
   Schema.fromJsonString(Schema.Array(Schema.NullOr(PreparedGuestText))),
 );
+const preparedUtf8 = (prepared: PreparedGuestText | null | undefined) =>
+  prepared &&
+  [prepared.title, ...prepared.paragraphs].map((text) =>
+    Buffer.from(text, "utf8"),
+  );
 
 describe("private guest text preparation", () => {
   it.effect("passes text unchanged and keeps the prepared result private", () =>
@@ -117,7 +123,7 @@ describe("private guest text preparation", () => {
   );
 
   it.live.skipIf(process.env.GUEST_TEXT_FOUNDATION !== "1")(
-    "matches the actual Foundation reference through the native adapter",
+    "matches exact UTF-8 from the actual Foundation reference through the native adapter",
     () =>
       Effect.gen(function* () {
         const directory = mkdtempSync(join(tmpdir(), "lyrid-175-text-"));
@@ -223,6 +229,37 @@ ${preparation}
               title: space + "Title" + space,
               text: space + "A" + space + "\n" + space + "B" + space,
             })),
+            ...[
+              "\n",
+              "\r",
+              "\r\n",
+              "\v",
+              "\f",
+              "\u0085",
+              "\u2028",
+              "\u2029",
+            ].flatMap((separator) =>
+              [
+                "",
+                "\u0301",
+                " \u0301",
+                "\u0301 ",
+                "\t",
+                "\u0085",
+                "\u200b",
+                "\ufeff",
+              ].map((edge) => ({
+                title: "",
+                text: `A${edge}${separator}${edge}B`,
+              })),
+            ),
+            { title: "", text: "A\r\u0301\nB\r\n\u0301 C\u2028\u0301D" },
+            { title: " e\u0301 ", text: " \r\n\u0301 \r\n\u0301A \n\u0301 " },
+            { title: "", text: "\u200b\u00a0A\u00a0\u200b\n\u200b\tB\t\u200b" },
+            { title: "", text: "A" + "\n".repeat(4096) + "B" },
+            { title: "", text: "A" + " \t\r\n\u2028\u2029".repeat(1024) + "B" },
+            { title: "", text: " \t\r\n".repeat(1024) },
+            { title: "", text: "e" + "\u0301".repeat(1024) + "\nB" },
           ];
           const expected = decode(
             execFileSync(oracle, {
@@ -230,6 +267,7 @@ ${preparation}
               encoding: "utf8",
             }),
           );
+          expect(expected).toHaveLength(drafts.length);
           expect(expected[0]).toBeNull();
           expect(expected[1]).toBeNull();
           expect(expected[2]).toEqual({
@@ -275,7 +313,9 @@ ${preparation}
                 expect(expected[index]).toBeNull();
               },
               onSuccess: (prepared) =>
-                expect(Redacted.value(prepared)).toEqual(expected[index]),
+                expect(preparedUtf8(Redacted.value(prepared))).toEqual(
+                  preparedUtf8(expected[index]),
+                ),
             });
           }
         } finally {

@@ -35,6 +35,16 @@ and the `String.trimmed` extension in `Desk/SignIn.swift`.
 Interior whitespace and text order remain unchanged. A supplied title is not
 limited to 65 characters. Text that resembles a URL or HTML remains plain text.
 
+The helper scans Unicode scalars once after the whole-body trim. It records the
+first and last non-whitespace scalar between Foundation newline scalars and
+copies only nonempty paragraph spans. Scalar-view slices preserve exact bytes
+even when a boundary falls inside a grapheme. There are no intermediate arrays
+of blank components or separately trimmed strings.
+
+This changes allocation behavior only. It adds no size limits, paragraph caps,
+refusals or truncation. The input and required output still occupy memory, so
+this is not a total memory bound.
+
 ## Why Foundation
 
 The pinned dependency is React Native 0.88.1 with
@@ -61,14 +71,17 @@ bun run typecheck
 The opt-in test extracts the actual split function, trimming extension and
 preparation statements from the Swift reference sources. It compiles those
 expressions into a Foundation reference executable, separately compiles the new
-pure helper, and compares 41 synthetic drafts through the TypeScript adapter.
+pure helper, and compares the exact UTF-8 bytes of titles and paragraphs for
+112 synthetic drafts through the TypeScript adapter.
 It fails if the source fragments cannot be found.
 
 Cases cover CRLF and every Foundation newline, Unicode whitespace, empty input,
 interior whitespace, BOM/zero-width-space behavior, and 64/65/66-character
 boundaries with combining accents, emoji modifiers/ZWJ sequences, flags,
-keycaps, an Indic conjunct and decomposed Hangul. Temporary compiler files and
-module caches are removed in a `finally` block.
+keycaps, an Indic conjunct and decomposed Hangul. Further cases place combining
+marks and whitespace on both sides of every newline form, mix separators, and
+include modest newline-heavy input and a long combining sequence. Temporary
+compiler files and module caches are removed in a `finally` block.
 
 Without the opt-in flag, portable tests still cover the adapter contract,
 redaction, empty results, malformed replies and unavailable/failed native calls.
