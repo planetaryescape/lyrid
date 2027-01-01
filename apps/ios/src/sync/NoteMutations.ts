@@ -7,7 +7,7 @@ export const CreateNote = Schema.Struct({
   selectedText: Schema.String,
   selectedStartOffset: Schema.optionalKey(Schema.Finite),
   selectedEndOffset: Schema.optionalKey(Schema.Finite),
-  unitIndex: Schema.optionalKey(Schema.Finite),
+  unitIndex: Schema.optionalKey(Schema.Natural),
   annotationId: Schema.optionalKey(Schema.String),
   prompt: Schema.optionalKey(Schema.String),
   content: Schema.String,

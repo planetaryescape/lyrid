@@ -122,22 +122,31 @@ describe("NoteMutations over Convex 1.46.0", () => {
   );
 
   it.effect(
-    "rejects non-finite input before dispatch without exposing the draft",
+    "rejects invalid unit indices before dispatch without exposing the draft",
     () => {
       let calls = 0;
       return Effect.gen(function* () {
         const mutations = yield* NoteMutations;
-        const error = yield* mutations
-          .create({
-            articleId: "article-1",
-            selectedText: "",
-            unitIndex: Number.NaN,
-            content: secret,
-            contentPlain: secret,
-          })
-          .pipe(Effect.flip);
-        expect(error._tag).toBe("NoteMutation.InputError");
-        expect(JSON.stringify(error)).not.toContain(secret);
+        for (const unitIndex of [
+          -1,
+          0.5,
+          Number.MAX_SAFE_INTEGER + 1,
+          Number.NaN,
+          Number.POSITIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+        ]) {
+          const error = yield* mutations
+            .create({
+              articleId: "article-1",
+              selectedText: "",
+              unitIndex,
+              content: secret,
+              contentPlain: secret,
+            })
+            .pipe(Effect.flip);
+          expect(error._tag).toBe("NoteMutation.InputError");
+          expect(JSON.stringify(error)).not.toContain(secret);
+        }
         expect(calls).toBe(0);
       }).pipe(
         Effect.provide(
@@ -149,6 +158,36 @@ describe("NoteMutations over Convex 1.46.0", () => {
       );
     },
   );
+
+  it.effect("preserves valid unit index boundaries", () => {
+    const requests: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const mutations = yield* NoteMutations;
+      for (const unitIndex of [0, -0, Number.MAX_SAFE_INTEGER]) {
+        expect(
+          yield* mutations.create({
+            articleId: "article-1",
+            selectedText: "",
+            unitIndex,
+            content: "",
+            contentPlain: "",
+          }),
+        ).toBe("note-1");
+      }
+      expect(requests).toMatchObject([
+        [{ unitIndex: 0 }],
+        [{ unitIndex: { $float: "AAAAAAAAAIA=" } }],
+        [{ unitIndex: Number.MAX_SAFE_INTEGER }],
+      ]);
+    }).pipe(
+      Effect.provide(
+        layer(async (_url, init) => {
+          requests.push(decodeBody(init?.body).args);
+          return reply("note-1");
+        }),
+      ),
+    );
+  });
 
   for (const operation of ["create", "update", "remove"] as const) {
     for (const failure of [
