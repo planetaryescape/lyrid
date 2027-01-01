@@ -1,6 +1,7 @@
 import Foundation
 import LyridEffect
 import React
+import Security
 import XCTest
 
 final class AuthTransportTests: XCTestCase {
@@ -8,6 +9,18 @@ final class AuthTransportTests: XCTestCase {
     XCTAssertFalse(LyridAuthTransport.requiresMainQueueSetup())
     XCTAssertEqual(LyridAuthTransport.moduleName(), "LyridAuthTransport")
     XCTAssertTrue((RCTGetModuleClasses() ?? []).contains { $0 === LyridAuthTransport.self })
+    let module = LyridAuthTransport()
+    defer { module.invalidate() }
+    for selector in [
+      NSSelectorFromString("sendRequest:serverOrigin:sessionHandle:authBase:url:method:body:resolve:reject:"),
+      NSSelectorFromString("sendStagedRequest:attemptId:serverOrigin:sessionHandle:authBase:url:method:body:resolve:reject:"),
+      NSSelectorFromString("commitStagedCredentials:serverOrigin:sessionHandle:authBase:resolve:reject:"),
+      NSSelectorFromString("discardStagedCredentials:serverOrigin:sessionHandle:authBase:resolve:reject:"),
+      NSSelectorFromString("cancelRequest:resolve:reject:"),
+      NSSelectorFromString("clearCredentials:sessionHandle:authBase:resolve:reject:"),
+    ] {
+      XCTAssertTrue(module.responds(to: selector), "Missing bridge selector \(selector)")
+    }
   }
 
   func testExactHttpsEndpointsAndMethods() {
@@ -25,6 +38,15 @@ final class AuthTransportTests: XCTestCase {
         serverOrigin: origin, authBase: base, url: base + path,
         method: method == "GET" ? "POST" : "GET"
       ))
+      if path == "/sign-out" {
+        XCTAssertNil(AuthTransportEngine.validatedURL(
+          serverOrigin: origin, authBase: base, url: base + path, method: method, staged: true
+        ))
+      } else {
+        XCTAssertNotNil(AuthTransportEngine.validatedURL(
+          serverOrigin: origin, authBase: base, url: base + path, method: method, staged: true
+        ))
+      }
     }
     for url in [
       base + "/get-session?token=synthetic", base + "/get-session#fragment",
@@ -229,6 +251,377 @@ final class AuthTransportTests: XCTestCase {
     }
   }
 
+  func testStagedSignInIsolatesCookiesFromKeychainUntilExplicitCommit() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let handle = "synthetic-staged-\(UUID().uuidString)"
+    addTeardownBlock { await engine.invalidate() }
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-owner-a; Path=/; HttpOnly; Secure"
+    _ = try await fixture.send(engine, handle, "/sign-in/email")
+    fixture.cookie = "__Secure-better-auth.two_factor=synthetic-stale-challenge; Path=/; HttpOnly; Secure"
+    _ = try await fixture.send(engine, handle, "/two-factor/verify-totp")
+    let keychainOpsBeforeStaged = keychain.totalCalls
+
+    fixture.cookie = "__Secure-better-auth.two_factor=synthetic-challenge-b; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Lax"
+    let step1 = try await fixture.sendStaged(engine, handle, "attempt-1", "/sign-in/email")
+    XCTAssertNil(step1.headers["set-cookie"])
+    XCTAssertNil(fixture.requests.last?.value(forHTTPHeaderField: "Cookie"))
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-owner-b; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Lax"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-1", "/two-factor/verify-totp")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.two_factor=synthetic-challenge-b"
+    )
+
+    fixture.cookie = "__Secure-better-auth.two_factor=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-1", "/get-session")
+    let sentDuringStaged = fixture.requests.last?.value(forHTTPHeaderField: "Cookie") ?? ""
+    XCTAssertTrue(sentDuringStaged.contains("synthetic-owner-b"))
+    XCTAssertFalse(sentDuringStaged.contains("synthetic-owner-a"))
+    XCTAssertEqual(keychain.totalCalls, keychainOpsBeforeStaged)
+
+    fixture.cookie = nil
+    _ = try await fixture.send(engine, handle, "/get-session")
+    let persistedBeforeCommit = fixture.requests.last?.value(forHTTPHeaderField: "Cookie") ?? ""
+    XCTAssertTrue(persistedBeforeCommit.contains("synthetic-owner-a"))
+    XCTAssertFalse(persistedBeforeCommit.contains("synthetic-owner-b"))
+
+    try await fixture.commitStaged(engine, handle, "attempt-1")
+    _ = try await fixture.send(engine, handle, "/get-session")
+    let persistedAfterCommit = fixture.requests.last?.value(forHTTPHeaderField: "Cookie") ?? ""
+    XCTAssertEqual(persistedAfterCommit, "__Secure-better-auth.session_token=synthetic-owner-b")
+
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-1")
+      XCTFail("Committing a retired attempt must fail")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+    do {
+      _ = try await fixture.sendStaged(engine, handle, "attempt-1", "/get-session")
+      XCTFail("Sending on a retired attempt must fail")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+  }
+
+  func testConcurrentStagedAttemptsAreIsolatedAndDiscardDropsOnlyTargetAttempt() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let handle = "synthetic-concurrent-\(UUID().uuidString)"
+    addTeardownBlock { await engine.invalidate() }
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-a1; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-1", "/sign-in/email")
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-a2; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-2", "/sign-in/email")
+    XCTAssertNil(fixture.requests.last?.value(forHTTPHeaderField: "Cookie"))
+
+    fixture.cookie = nil
+    _ = try await fixture.sendStaged(engine, handle, "attempt-1", "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-a1"
+    )
+    _ = try await fixture.sendStaged(engine, handle, "attempt-2", "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-a2"
+    )
+    XCTAssertEqual(keychain.totalCalls, 0)
+
+    await fixture.discardStaged(engine, handle, "attempt-1")
+    XCTAssertEqual(keychain.totalCalls, 0)
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-1")
+      XCTFail("Discarded attempt must not commit")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+
+    _ = try await fixture.sendStaged(engine, handle, "attempt-2", "/convex/token")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-a2"
+    )
+    try await fixture.commitStaged(engine, handle, "attempt-2")
+    _ = try await fixture.send(engine, handle, "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-a2"
+    )
+  }
+
+  func testStagedRequestsPreserveRedirectOversizedAndSecureHttpOnlyRules() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let handle = "synthetic-staged-rules-\(UUID().uuidString)"
+    addTeardownBlock { await engine.invalidate() }
+
+    fixture.status = 302
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-redirect; Path=/; HttpOnly; Secure"
+    let redirected = try await fixture.sendStaged(engine, handle, "attempt-rules", "/sign-in/email")
+    XCTAssertEqual(redirected.status, 302)
+
+    fixture.status = 200
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-overflow; Path=/; HttpOnly; Secure"
+    fixture.body = Data(repeating: 65, count: AuthTransportEngine.maxBytes + 1)
+    do {
+      _ = try await fixture.sendStaged(engine, handle, "attempt-rules", "/sign-in/email")
+      XCTFail("Oversized staged response must fail")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .responseTooLarge)
+    }
+
+    fixture.body = Data("{}".utf8)
+    fixture.cookie = "better-auth.session_token=synthetic-insecure; Path=/; HttpOnly"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-rules", "/sign-in/email")
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-script; Path=/; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-rules", "/sign-in/email")
+
+    fixture.cookie = nil
+    _ = try await fixture.sendStaged(engine, handle, "attempt-rules", "/get-session")
+    XCTAssertNil(fixture.requests.last?.value(forHTTPHeaderField: "Cookie"))
+    XCTAssertEqual(keychain.totalCalls, 0)
+  }
+
+  func testStagedDiscardCancelClearAndFailedCommitFenceCallbacks() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let handle = "synthetic-staged-fence-\(UUID().uuidString)"
+    addTeardownBlock { await engine.invalidate() }
+
+    let startedDiscard = expectation(description: "Staged request started for discard fence")
+    fixture.hold = { startedDiscard.fulfill() }
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-stale-discard; Path=/; HttpOnly; Secure"
+    let discardedOp = Task {
+      try await engine.sendStaged(
+        requestId: "staged-held-discard", attemptId: "attempt-discard",
+        serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        url: fixture.origin + "/api/auth/sign-in/email", method: "POST", body: "{}"
+      )
+    }
+    await fulfillment(of: [startedDiscard], timeout: 5)
+    await fixture.discardStaged(engine, handle, "attempt-discard")
+    switch await discardedOp.result {
+    case .success: XCTFail("Discarded staged request must not complete")
+    case .failure(let error): XCTAssertEqual(error as? AuthTransportFailure, .cancelled)
+    }
+    fixture.release()
+    fixture.hold = nil
+    XCTAssertEqual(keychain.totalCalls, 0)
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-discard")
+      XCTFail("Discarded attempt must reject commit")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+
+    fixture.cookie = "__Secure-better-auth.two_factor=synthetic-kept; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-cancel", "/sign-in/email")
+    let startedCancel = expectation(description: "Staged request started for request cancel")
+    fixture.hold = { startedCancel.fulfill() }
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-cancelled; Path=/; HttpOnly; Secure"
+    let cancelledOp = Task {
+      try await engine.sendStaged(
+        requestId: "staged-held-cancel", attemptId: "attempt-cancel",
+        serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        url: fixture.origin + "/api/auth/two-factor/verify-totp", method: "POST", body: "{}"
+      )
+    }
+    await fulfillment(of: [startedCancel], timeout: 5)
+    await engine.cancel(requestId: "staged-held-cancel")
+    switch await cancelledOp.result {
+    case .success: XCTFail("Cancelled staged request must not complete")
+    case .failure(let error): XCTAssertEqual(error as? AuthTransportFailure, .cancelled)
+    }
+    fixture.release()
+    fixture.hold = nil
+    fixture.cookie = nil
+    _ = try await fixture.sendStaged(engine, handle, "attempt-cancel", "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.two_factor=synthetic-kept"
+    )
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-owner-a; Path=/; HttpOnly; Secure"
+    _ = try await fixture.send(engine, handle, "/sign-in/email")
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-owner-b; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-fail-commit", "/sign-in/email")
+    keychain.updateStatus = errSecInteractionNotAllowed
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-fail-commit")
+      XCTFail("Commit must fail when Keychain write fails")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .storage)
+    }
+    keychain.updateStatus = nil
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-fail-commit")
+      XCTFail("Failed commit must discard its staged attempt")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+    fixture.cookie = nil
+    _ = try await fixture.send(engine, handle, "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-owner-a"
+    )
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-clear-staged; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, "attempt-clear", "/sign-in/email")
+    keychain.deleteStatus = errSecIO
+    try await fixture.clear(engine, handle)
+    fixture.cookie = nil
+    _ = try await fixture.send(engine, handle, "/get-session")
+    XCTAssertNil(fixture.requests.last?.value(forHTTPHeaderField: "Cookie"))
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-clear")
+      XCTFail("clearCredentials must discard staged attempts")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-stuck; Path=/; HttpOnly; Secure"
+    _ = try await fixture.send(engine, handle, "/sign-in/email")
+    _ = try await fixture.sendStaged(engine, handle, "attempt-clear-fail", "/sign-in/email")
+    keychain.updateStatus = errSecInteractionNotAllowed
+    do {
+      try await fixture.clear(engine, handle)
+      XCTFail("clearCredentials must fail when both Keychain delete and update fail")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .storage)
+    }
+    do {
+      try await fixture.commitStaged(engine, handle, "attempt-clear-fail")
+      XCTFail("clearCredentials must still discard staged attempts when Keychain clear fails")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+  }
+
+  func testBridgeStagedLifecycleAndSecretFreeDiagnostics() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockAuthKeychainClient()
+    let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
+    let module = LyridAuthTransport(engine: engine)
+    defer { module.invalidate() }
+    let handle = "synthetic-bridge-\(UUID().uuidString)"
+    let secret = "synthetic-secret-cookie-value"
+
+    fixture.cookie = "__Secure-better-auth.session_token=\(secret); Path=/; HttpOnly; Secure"
+    let stagedReply = await bridgeOutcome(module) { resolve, reject in
+      module.sendStagedRequest(
+        "bridge-req-1", attemptId: "bridge-attempt-1",
+        serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        url: fixture.origin + "/api/auth/sign-in/email",
+        method: "POST", body: "{}",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertNil(stagedReply.errorCode)
+    XCTAssertEqual(stagedReply.version, 1)
+    XCTAssertEqual(stagedReply.status, 200)
+    XCTAssertNil(stagedReply.headers?["set-cookie"])
+    XCTAssertEqual(keychain.totalCalls, 0)
+
+    keychain.updateStatus = errSecInteractionNotAllowed
+    keychain.addStatus = errSecInteractionNotAllowed
+    let commitFailure = await bridgeOutcome(module) { resolve, reject in
+      module.commitStagedCredentials(
+        "bridge-attempt-1", serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertEqual(commitFailure.errorCode, "storage")
+    XCTAssertFalse(commitFailure.errorMessage?.contains(secret) == true)
+    XCTAssertFalse(commitFailure.errorMessage?.contains("bridge-attempt-1") == true)
+    XCTAssertFalse(commitFailure.errorMessage?.contains(handle) == true)
+    XCTAssertFalse(commitFailure.errorMessage?.contains(fixture.origin) == true)
+
+    let retiredFailure = await bridgeOutcome(module) { resolve, reject in
+      module.commitStagedCredentials(
+        "bridge-attempt-1", serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertEqual(retiredFailure.errorCode, "invalid_request")
+    XCTAssertFalse(retiredFailure.errorMessage?.contains("bridge-attempt-1") == true)
+
+    let discardReply = await bridgeOutcome(module) { resolve, reject in
+      module.discardStagedCredentials(
+        nil, serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertNil(discardReply.errorCode)
+
+    keychain.deleteStatus = errSecIO
+    let clearFailure = await bridgeOutcome(module) { resolve, reject in
+      module.clearCredentials(
+        fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/api/auth",
+        resolve: resolve, reject: reject
+      )
+    }
+    XCTAssertEqual(clearFailure.errorCode, "storage")
+    XCTAssertFalse(clearFailure.errorMessage?.contains(secret) == true)
+    XCTAssertFalse(clearFailure.errorMessage?.contains(handle) == true)
+  }
+
+  private struct BridgeOutcome: Sendable {
+    let version: Int?
+    let status: Int?
+    let headers: [String: String]?
+    let errorCode: String?
+    let errorMessage: String?
+  }
+
+  private func bridgeOutcome(
+    _ module: LyridAuthTransport,
+    _ invoke: @escaping (@escaping RCTPromiseResolveBlock, @escaping RCTPromiseRejectBlock) -> Void
+  ) async -> BridgeOutcome {
+    await withCheckedContinuation { continuation in
+      module.methodQueue.async {
+        invoke(
+          { value in
+            let dict = value as? [String: Any]
+            continuation.resume(returning: BridgeOutcome(
+              version: dict?["version"] as? Int,
+              status: dict?["status"] as? Int,
+              headers: dict?["headers"] as? [String: String],
+              errorCode: nil,
+              errorMessage: nil
+            ))
+          },
+          { code, message, _ in
+            continuation.resume(returning: BridgeOutcome(
+              version: nil, status: nil, headers: nil,
+              errorCode: code ?? "", errorMessage: message ?? ""
+            ))
+          }
+        )
+      }
+    }
+  }
+
   private func cleanAfterTest(
     _ fixture: AuthFixture, _ engine: AuthTransportEngine, _ handles: [String]
   ) {
@@ -336,6 +729,98 @@ private final class AuthFixture: @unchecked Sendable {
     try await engine.clearCredentials(
       serverOrigin: origin, sessionHandle: handle, authBase: origin + "/api/auth"
     )
+  }
+
+  func sendStaged(
+    _ engine: AuthTransportEngine, _ handle: String, _ attemptId: String, _ path: String
+  ) async throws -> PrivateAuthResponse {
+    let read = path == "/get-session" || path == "/convex/token"
+    return try await engine.sendStaged(
+      requestId: UUID().uuidString, attemptId: attemptId, serverOrigin: origin,
+      sessionHandle: handle, authBase: origin + "/api/auth",
+      url: origin + "/api/auth" + path, method: read ? "GET" : "POST", body: read ? nil : "{}"
+    )
+  }
+
+  func commitStaged(
+    _ engine: AuthTransportEngine, _ handle: String, _ attemptId: String
+  ) async throws {
+    try await engine.commitStagedCredentials(
+      attemptId: attemptId, serverOrigin: origin, sessionHandle: handle,
+      authBase: origin + "/api/auth"
+    )
+  }
+
+  func discardStaged(
+    _ engine: AuthTransportEngine, _ handle: String, _ attemptId: String?
+  ) async {
+    await engine.discardStagedCredentials(
+      attemptId: attemptId, serverOrigin: origin, sessionHandle: handle,
+      authBase: origin + "/api/auth"
+    )
+  }
+}
+
+private final class MockAuthKeychainClient: PrivateSessionKeychainClient, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String: Data] = [:]
+  private var calls = 0
+  var deleteStatus: OSStatus?
+  var updateStatus: OSStatus?
+  var addStatus: OSStatus?
+
+  var totalCalls: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return calls
+  }
+
+  private func key(for query: [String: Any]) -> String {
+    let service = query[kSecAttrService as String] as? String ?? ""
+    let account = query[kSecAttrAccount as String] as? String ?? ""
+    return service + "\n" + account
+  }
+
+  func copyMatching(_ query: [String: Any]) -> (OSStatus, Data?) {
+    lock.lock()
+    defer { lock.unlock() }
+    calls += 1
+    guard let data = storage[key(for: query)] else { return (errSecItemNotFound, nil) }
+    return (errSecSuccess, data)
+  }
+
+  func add(_ attributes: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    calls += 1
+    if let addStatus { return addStatus }
+    let itemKey = key(for: attributes)
+    if storage[itemKey] != nil { return errSecDuplicateItem }
+    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
+    storage[itemKey] = data
+    return errSecSuccess
+  }
+
+  func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    calls += 1
+    if let updateStatus { return updateStatus }
+    let itemKey = key(for: query)
+    guard storage[itemKey] != nil else { return errSecItemNotFound }
+    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
+    storage[itemKey] = data
+    return errSecSuccess
+  }
+
+  func delete(_ query: [String: Any]) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    calls += 1
+    if let deleteStatus { return deleteStatus }
+    let itemKey = key(for: query)
+    guard storage.removeValue(forKey: itemKey) != nil else { return errSecItemNotFound }
+    return errSecSuccess
   }
 }
 

@@ -17,24 +17,48 @@ public struct PrivateAuthResponse: Sendable {
 
 public actor AuthTransportEngine {
   public static let maxBytes = 65_536
+  private static let maxPendingRequests = 8
+  private static let maxStagedAttempts = 8
+  private static let maxRetiredAttempts = 64
+
+  private struct StagedAttempt {
+    let token: UUID
+    var jar: StagedCookieJar
+    var tail: Task<Void, Never>
+    var requests: [String: Task<PrivateAuthResponse, Error>] = [:]
+    var commitTask: Task<Void, Error>?
+  }
+
   private struct Container {
     let authBase: String
     let cookies: PrivateSessionCookieStore
     var tail: Task<Void, Never>
     var requests: [String: Task<PrivateAuthResponse, Error>] = [:]
+    var stagedAttempts: [String: StagedAttempt] = [:]
+
+    func hasRequest(_ requestId: String) -> Bool {
+      requests[requestId] != nil
+        || stagedAttempts.values.contains { $0.requests[requestId] != nil }
+    }
   }
 
   private var containers: [String: Container] = [:]
+  private var retiredAttempts: [String: [String]] = [:]
   private var invalidated = false
   private let protocolClasses: [AnyClass]
+  private let keychain: any PrivateSessionKeychainClient
   private var runningRequests: Set<String> = []
 
-  public init(protocolClasses: [AnyClass] = []) {
+  public init(
+    protocolClasses: [AnyClass] = [],
+    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient()
+  ) {
     self.protocolClasses = protocolClasses
+    self.keychain = keychain
   }
 
   public static func validatedURL(
-    serverOrigin: String, authBase: String, url: String, method: String
+    serverOrigin: String, authBase: String, url: String, method: String, staged: Bool = false
   ) -> URL? {
     guard let origin = URLComponents(string: serverOrigin),
       origin.scheme == "https", origin.host != nil, origin.port != 0,
@@ -60,7 +84,9 @@ public actor AuthTransportEngine {
       "/convex/token": "GET",
       "/sign-out": "POST",
     ]
-    guard paths.contains(where: { url == authBase + $0.key && method == $0.value }),
+    guard paths.contains(where: {
+      (!staged || $0.key != "/sign-out") && url == authBase + $0.key && method == $0.value
+    }),
       let target = URL(string: url), target.absoluteString == url
     else { return nil }
     return target
@@ -70,10 +96,32 @@ public actor AuthTransportEngine {
     requestId: String, serverOrigin: String, sessionHandle: String,
     authBase: String, url: String, method: String, body: String?
   ) async throws -> PrivateAuthResponse {
-    try Task.checkCancellation()
+    try await performSend(
+      requestId: requestId, attemptId: nil, serverOrigin: serverOrigin,
+      sessionHandle: sessionHandle, authBase: authBase, url: url, method: method, body: body
+    )
+  }
+
+  public func sendStaged(
+    requestId: String, attemptId: String, serverOrigin: String, sessionHandle: String,
+    authBase: String, url: String, method: String, body: String?
+  ) async throws -> PrivateAuthResponse {
+    guard !attemptId.isEmpty else { throw AuthTransportFailure.invalidRequest }
+    return try await performSend(
+      requestId: requestId, attemptId: attemptId, serverOrigin: serverOrigin,
+      sessionHandle: sessionHandle, authBase: authBase, url: url, method: method, body: body
+    )
+  }
+
+  private func performSend(
+    requestId: String, attemptId: String?, serverOrigin: String, sessionHandle: String,
+    authBase: String, url: String, method: String, body: String?
+  ) async throws -> PrivateAuthResponse {
+    if Task.isCancelled { throw AuthTransportFailure.cancelled }
+    let staged = attemptId != nil
     guard !invalidated, !requestId.isEmpty, !sessionHandle.isEmpty,
       let target = Self.validatedURL(
-        serverOrigin: serverOrigin, authBase: authBase, url: url, method: method
+        serverOrigin: serverOrigin, authBase: authBase, url: url, method: method, staged: staged
       ),
       (body?.utf8.count ?? 0) <= Self.maxBytes,
       (method == "GET") == (body == nil),
@@ -83,14 +131,47 @@ public actor AuthTransportEngine {
     var container = try openContainer(
       key: key, origin: origin, sessionHandle: sessionHandle, authBase: authBase
     )
-    guard container.requests[requestId] == nil, container.requests.count < 8
-    else { throw AuthTransportFailure.invalidRequest }
-    let predecessor = container.tail
+    guard !container.hasRequest(requestId) else { throw AuthTransportFailure.invalidRequest }
+
+    let predecessor: Task<Void, Never>
+    let attemptToken: UUID?
+    var stagedAttempt: StagedAttempt?
+    if let attemptId {
+      guard !(retiredAttempts[key]?.contains(attemptId) ?? false) else {
+        throw AuthTransportFailure.invalidRequest
+      }
+      if let existing = container.stagedAttempts[attemptId] {
+        guard existing.commitTask == nil, existing.requests.count < Self.maxPendingRequests
+        else { throw AuthTransportFailure.invalidRequest }
+        stagedAttempt = existing
+      } else {
+        guard container.stagedAttempts.count < Self.maxStagedAttempts
+        else { throw AuthTransportFailure.invalidRequest }
+        let jar: StagedCookieJar
+        do { jar = try StagedCookieJar(authOrigin: origin) }
+        catch { throw AuthTransportFailure.invalidRequest }
+        stagedAttempt = StagedAttempt(token: UUID(), jar: jar, tail: Task {})
+      }
+      predecessor = stagedAttempt!.tail
+      attemptToken = stagedAttempt!.token
+    } else {
+      guard container.requests.count < Self.maxPendingRequests else {
+        throw AuthTransportFailure.invalidRequest
+      }
+      predecessor = container.tail
+      attemptToken = nil
+    }
+
     let cookies = container.cookies
     let protocolClasses = protocolClasses
     let operation = Task<PrivateAuthResponse, Error> {
       await predecessor.value
-      try Task.checkCancellation()
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
+      if let attemptId, let attemptToken {
+        guard !self.invalidated,
+          self.containers[key]?.stagedAttempts[attemptId]?.token == attemptToken
+        else { throw AuthTransportFailure.cancelled }
+      }
       self.runningRequests.insert(key + "\n" + requestId)
       var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
       request.httpMethod = method
@@ -101,26 +182,47 @@ public actor AuthTransportEngine {
       request.setValue(serverOrigin, forHTTPHeaderField: "Origin")
       if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
       let saved: [HTTPCookie]
-      do { saved = try await cookies.cookies(for: target, now: Date()) }
-      catch { throw AuthTransportFailure.storage }
-      try Task.checkCancellation()
+      if let attemptId {
+        do {
+          saved = try self.containers[key]?.stagedAttempts[attemptId]?.jar.cookies(
+            for: target, now: Date()
+          ) ?? []
+        } catch { throw AuthTransportFailure.invalidRequest }
+      } else {
+        do { saved = try await cookies.cookies(for: target, now: Date()) }
+        catch { throw AuthTransportFailure.storage }
+      }
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
       for (name, value) in HTTPCookie.requestHeaderFields(with: saved) {
         request.setValue(value, forHTTPHeaderField: name)
       }
       let exchange = AuthURLSessionExchange(protocolClasses: protocolClasses)
       let (response, bytes) = try await exchange.run(request)
-      try Task.checkCancellation()
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
+      if let attemptId, let attemptToken {
+        guard !self.invalidated,
+          self.containers[key]?.stagedAttempts[attemptId]?.token == attemptToken
+        else { throw AuthTransportFailure.cancelled }
+      }
       guard response.url == target else { throw AuthTransportFailure.invalidRequest }
       if !(300..<400).contains(response.statusCode) {
         var fields: [String: String] = [:]
-        for (key, value) in response.allHeaderFields {
-          if let name = key as? String, let text = value as? String { fields[name] = text }
+        for (fieldKey, value) in response.allHeaderFields {
+          if let name = fieldKey as? String, let text = value as? String { fields[name] = text }
         }
         let received = HTTPCookie.cookies(withResponseHeaderFields: fields, for: target)
-        do { try await cookies.receive(received, from: target, now: Date()) }
-        catch { throw AuthTransportFailure.storage }
+        if let attemptId {
+          do {
+            try self.containers[key]?.stagedAttempts[attemptId]?.jar.receive(
+              received, from: target, now: Date()
+            )
+          } catch { throw AuthTransportFailure.invalidRequest }
+        } else {
+          do { try await cookies.receive(received, from: target, now: Date()) }
+          catch { throw AuthTransportFailure.storage }
+        }
       }
-      try Task.checkCancellation()
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
       var headers: [String: String] = [:]
       for name in ["Content-Type", "Content-Length"] {
         if let value = response.value(forHTTPHeaderField: name) {
@@ -131,11 +233,24 @@ public actor AuthTransportEngine {
         status: response.statusCode, url: target.absoluteString, headers: headers, body: bytes
       )
     }
-    container.requests[requestId] = operation
-    container.tail = Task { _ = await operation.result }
+
+    if let attemptId, var attempt = stagedAttempt {
+      attempt.requests[requestId] = operation
+      attempt.tail = Task { _ = await operation.result }
+      container.stagedAttempts[attemptId] = attempt
+    } else {
+      container.requests[requestId] = operation
+      container.tail = Task { _ = await operation.result }
+    }
     containers[key] = container
     defer {
-      containers[key]?.requests.removeValue(forKey: requestId)
+      if let attemptId, let attemptToken {
+        if containers[key]?.stagedAttempts[attemptId]?.token == attemptToken {
+          containers[key]?.stagedAttempts[attemptId]?.requests.removeValue(forKey: requestId)
+        }
+      } else {
+        containers[key]?.requests.removeValue(forKey: requestId)
+      }
       runningRequests.remove(key + "\n" + requestId)
     }
     return try await withTaskCancellationHandler {
@@ -145,12 +260,92 @@ public actor AuthTransportEngine {
     }
   }
 
+  public func commitStagedCredentials(
+    attemptId: String, serverOrigin: String, sessionHandle: String, authBase: String
+  ) async throws {
+    if Task.isCancelled { throw AuthTransportFailure.cancelled }
+    guard !invalidated, !attemptId.isEmpty, !sessionHandle.isEmpty else {
+      throw AuthTransportFailure.invalidRequest
+    }
+    let key = serverOrigin + "\n" + sessionHandle
+    guard var container = containers[key],
+      container.authBase == authBase,
+      var attempt = container.stagedAttempts[attemptId],
+      attempt.commitTask == nil
+    else { throw AuthTransportFailure.invalidRequest }
+    let attemptToken = attempt.token
+    let attemptTail = attempt.tail
+    let containerTail = container.tail
+    let cookies = container.cookies
+    let commit = Task<Void, Error> {
+      await attemptTail.value
+      await containerTail.value
+      defer {
+        if self.containers[key]?.stagedAttempts[attemptId]?.token == attemptToken {
+          self.containers[key]?.stagedAttempts.removeValue(forKey: attemptId)
+          self.retireAttempt(attemptId, for: key)
+        }
+      }
+      if Task.isCancelled { throw AuthTransportFailure.cancelled }
+      guard !self.invalidated,
+        let live = self.containers[key]?.stagedAttempts[attemptId],
+        live.token == attemptToken
+      else { throw AuthTransportFailure.cancelled }
+      let jar = live.jar
+      self.containers[key]?.stagedAttempts.removeValue(forKey: attemptId)
+      self.retireAttempt(attemptId, for: key)
+      do { try await cookies.replace(with: jar, now: Date()) }
+      catch { throw AuthTransportFailure.storage }
+    }
+    attempt.commitTask = commit
+    container.stagedAttempts[attemptId] = attempt
+    container.tail = Task { _ = await commit.result }
+    containers[key] = container
+    return try await withTaskCancellationHandler {
+      try await commit.value
+    } onCancel: {
+      commit.cancel()
+    }
+  }
+
+  public func discardStagedCredentials(
+    attemptId: String?, serverOrigin: String, sessionHandle: String, authBase: String
+  ) async {
+    guard !serverOrigin.isEmpty, !sessionHandle.isEmpty else { return }
+    let key = serverOrigin + "\n" + sessionHandle
+    if let attemptId {
+      guard !attemptId.isEmpty else { return }
+      retireAttempt(attemptId, for: key)
+    }
+    guard var container = containers[key], container.authBase == authBase else { return }
+    var pending: [Task<PrivateAuthResponse, Error>] = []
+    if let attemptId {
+      if let attempt = container.stagedAttempts.removeValue(forKey: attemptId) {
+        pending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
+      }
+    } else {
+      for (id, attempt) in container.stagedAttempts {
+        retireAttempt(id, for: key)
+        pending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
+      }
+      container.stagedAttempts.removeAll()
+    }
+    containers[key] = container
+    for operation in pending { _ = await operation.result }
+  }
+
   public func cancel(requestId: String) async {
     var pending: [Task<PrivateAuthResponse, Error>] = []
     for (key, container) in containers {
-      guard let operation = container.requests[requestId] else { continue }
-      operation.cancel()
-      if runningRequests.contains(key + "\n" + requestId) { pending.append(operation) }
+      if let operation = container.requests[requestId] {
+        operation.cancel()
+        if runningRequests.contains(key + "\n" + requestId) { pending.append(operation) }
+      }
+      for attempt in container.stagedAttempts.values {
+        guard let operation = attempt.requests[requestId] else { continue }
+        operation.cancel()
+        if runningRequests.contains(key + "\n" + requestId) { pending.append(operation) }
+      }
     }
     for operation in pending { _ = await operation.result }
   }
@@ -169,6 +364,12 @@ public actor AuthTransportEngine {
       key: key, origin: origin, sessionHandle: sessionHandle, authBase: authBase
     )
     for operation in container.requests.values { operation.cancel() }
+    var stagedPending: [Task<PrivateAuthResponse, Error>] = []
+    for (id, attempt) in container.stagedAttempts {
+      retireAttempt(id, for: key)
+      stagedPending.append(contentsOf: cancelStagedAttempt(attempt, containerKey: key))
+    }
+    container.stagedAttempts.removeAll()
     let predecessor = container.tail
     let cookies = container.cookies
     let clearing = Task {
@@ -178,7 +379,29 @@ public actor AuthTransportEngine {
     }
     container.tail = Task { _ = await clearing.result }
     containers[key] = container
+    for operation in stagedPending { _ = await operation.result }
     try await clearing.value
+  }
+
+  private func cancelStagedAttempt(
+    _ attempt: StagedAttempt, containerKey key: String
+  ) -> [Task<PrivateAuthResponse, Error>] {
+    attempt.commitTask?.cancel()
+    var pending: [Task<PrivateAuthResponse, Error>] = []
+    for (requestId, operation) in attempt.requests {
+      operation.cancel()
+      if runningRequests.contains(key + "\n" + requestId) { pending.append(operation) }
+    }
+    return pending
+  }
+
+  private func retireAttempt(_ attemptId: String, for key: String) {
+    var list = retiredAttempts[key] ?? []
+    if !list.contains(attemptId) {
+      list.append(attemptId)
+      if list.count > Self.maxRetiredAttempts { list.removeFirst() }
+      retiredAttempts[key] = list
+    }
   }
 
   private func openContainer(
@@ -192,7 +415,8 @@ public actor AuthTransportEngine {
       let container = Container(
         authBase: authBase,
         cookies: try PrivateSessionCookieStore(
-          serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin
+          serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin,
+          keychain: keychain
         ), tail: Task {}
       )
       containers[key] = container
@@ -202,10 +426,24 @@ public actor AuthTransportEngine {
 
   public func invalidate() async {
     invalidated = true
-    let pending = containers.values.flatMap { $0.requests.values }
+    var pending: [Task<PrivateAuthResponse, Error>] = []
+    var stagedTails: [Task<Void, Never>] = []
+    var commitTasks: [Task<Void, Error>] = []
+    for container in containers.values {
+      pending.append(contentsOf: container.requests.values)
+      for attempt in container.stagedAttempts.values {
+        pending.append(contentsOf: attempt.requests.values)
+        stagedTails.append(attempt.tail)
+        if let commit = attempt.commitTask { commitTasks.append(commit) }
+      }
+    }
     for operation in pending { operation.cancel() }
+    for commit in commitTasks { commit.cancel() }
     for operation in pending { _ = await operation.result }
+    for commit in commitTasks { _ = await commit.result }
+    for tail in stagedTails { await tail.value }
     for container in containers.values { await container.tail.value }
     containers.removeAll()
+    retiredAttempts.removeAll()
   }
 }
