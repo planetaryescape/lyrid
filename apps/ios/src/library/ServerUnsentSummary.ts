@@ -49,11 +49,9 @@ export const summarizeServerUnsent = Effect.fnUntraced(function* (
       ),
     ),
   );
-  const legacyIds =
-    snapshot._tag === "legacyJson" ? new Set<string>() : undefined;
-  let storyCount = 0;
-  for (const story of stories) {
-    if (legacyIds !== undefined) {
+  if (snapshot._tag === "legacyJson") {
+    const legacyIds = new Set<string>();
+    for (const story of stories) {
       const id = story.id.toLowerCase();
       if (legacyIds.has(id)) {
         return yield* new ServerUnsentSummaryUnknown({
@@ -62,23 +60,26 @@ export const summarizeServerUnsent = Effect.fnUntraced(function* (
       }
       legacyIds.add(id);
     }
-    if (story.accountID === undefined) {
-      if (story.remoteID !== undefined || story.sync !== undefined) {
-        return yield* new ServerUnsentSummaryUnknown({
-          reason: "unresolved_ownership",
-        });
-      }
-      continue;
+  }
+  let storyCount = 0;
+  for (const story of stories) {
+    if (
+      story.accountID === "" ||
+      (story.accountID === undefined &&
+        (story.remoteID !== undefined || story.sync !== undefined))
+    ) {
+      return yield* new ServerUnsentSummaryUnknown({
+        reason: "unresolved_ownership",
+      });
     }
+    if (story.accountID === undefined) continue;
+    if (!hasPendingSync(story) && !holdsUnsentWords(story)) continue;
     if (Option.isNone(remoteReaderId(DEFAULT_SERVER_ORIGIN, story.accountID))) {
       return yield* new ServerUnsentSummaryUnknown({
         reason: "unresolved_ownership",
       });
     }
-    if (
-      affectedOrigin === DEFAULT_SERVER_ORIGIN &&
-      (hasPendingSync(story) || holdsUnsentWords(story))
-    ) {
+    if (affectedOrigin === DEFAULT_SERVER_ORIGIN) {
       storyCount += 1;
     }
   }

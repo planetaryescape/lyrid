@@ -12,6 +12,7 @@ import {
   ServerUnsentSummaryUnknown,
   summarizeServerUnsent,
 } from "../src/library/ServerUnsentSummary";
+import { hasPendingSync, holdsUnsentWords } from "../src/library/UnsentChanges";
 import {
   encodeLegacyLibrary,
   encodeStoredStoryRow,
@@ -29,12 +30,26 @@ import {
 const hosted = PersistedServerOrigin.make(DEFAULT_SERVER_ORIGIN);
 const custom = PersistedServerOrigin.make("https://custom.example.test");
 const hostedPort = PersistedServerOrigin.make(`${hosted}:8443`);
+const unrelated = PersistedServerOrigin.make("https://unrelated.example.test");
+const origins = [hosted, custom, hostedPort, unrelated];
 const revision = StoreRevision.make(17);
 const first = "A1111111-1111-4111-8111-111111111111";
 const second = "B2222222-2222-4222-8222-222222222222";
 const third = "C3333333-3333-4333-8333-333333333333";
 const fourth = "D4444444-4444-4444-8444-444444444444";
 const privateText = "synthetic private writing";
+const ambiguousOwners = [
+  Result.getOrThrow(localAccountKey(custom, ReaderId.make("reader|part"))),
+  Result.getOrThrow(localAccountKey(custom, ReaderId.make("reader"))),
+  `${hosted}|reader`,
+  "https://custom.example.test:8443|reader",
+  "https://custom.example.test.evil.test|reader",
+  "https://other.example.test|reader",
+  "HTTPS://CUSTOM.EXAMPLE.TEST/|reader",
+  "reader|legacy",
+  "|leading",
+  "trailing|",
+];
 
 function story(id: string, overrides: Partial<Story> = {}): Story {
   return {
@@ -205,28 +220,17 @@ for (const kind of ["legacyJson", "sqlite"] as const) {
   );
 
   it.effect(
-    `refuses ambiguous ${kind} ownership without guessing from prefixes or delimiters`,
+    `refuses pending ambiguous ${kind} ownership for every target without prefix guesses`,
     () =>
       Effect.gen(function* () {
-        const key = Result.getOrThrow(
-          localAccountKey(custom, ReaderId.make("reader|part")),
-        );
-        const ambiguous = [
-          key,
-          Result.getOrThrow(localAccountKey(custom, ReaderId.make("reader"))),
-          `${hosted}|reader`,
-          "https://custom.example.test:8443|reader",
-          "https://custom.example.test.evil.test|reader",
-          "https://other.example.test|reader",
-          "HTTPS://CUSTOM.EXAMPLE.TEST/|reader",
-          "reader|legacy",
-          "|leading",
-          "trailing|",
-          "",
-        ];
-        for (const accountID of ambiguous) {
-          const input = yield* snapshot(kind, [story(first, { accountID })]);
-          for (const origin of [hosted, custom, hostedPort]) {
+        for (const accountID of [...ambiguousOwners, ""]) {
+          const input = yield* snapshot(kind, [
+            story(first, {
+              accountID,
+              notes: { "0": privateText },
+            }),
+          ]);
+          for (const origin of origins) {
             expect(
               yield* Effect.flip(summarizeServerUnsent(input, origin)),
             ).toEqual(
@@ -240,12 +244,129 @@ for (const kind of ["legacyJson", "sqlite"] as const) {
   );
 
   it.effect(
+    `skips provably clean ambiguous ${kind} rows for every origin`,
+    () =>
+      Effect.gen(function* () {
+        for (const accountID of ambiguousOwners) {
+          const input = yield* snapshot(kind, [
+            story(first, {
+              accountID,
+              remoteID: "synthetic-remote-story",
+              sync: sync(),
+            }),
+          ]);
+          for (const origin of origins) {
+            expect(yield* summarizeServerUnsent(input, origin)).toEqual({
+              revision,
+              storyCount: 0,
+            });
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    `counts pending hosted work beside clean ambiguous ${kind} rows`,
+    () =>
+      Effect.gen(function* () {
+        const input = yield* snapshot(kind, [
+          story(first, { accountID: `${custom}|reader`, sync: sync() }),
+          story(second, {
+            accountID: "hosted-reader",
+            notes: { "0": privateText },
+          }),
+          story(third, { accountID: `${custom}|reader|part`, sync: sync() }),
+        ]);
+        const before = structuredClone(input);
+        for (const origin of origins) {
+          expect(yield* summarizeServerUnsent(input, origin)).toEqual({
+            revision,
+            storyCount: origin === hosted ? 1 : 0,
+          });
+        }
+        expect(input).toEqual(before);
+      }),
+  );
+
+  it.effect(
+    `uses the pending predicates within their actual ${kind} applicability`,
+    () =>
+      Effect.gen(function* () {
+        const cases = [
+          {
+            item: story(first, {
+              accountID: `${custom}|reader`,
+              favorite: true,
+              position: 1,
+            }),
+            pendingSync: false,
+            unsentWords: false,
+          },
+          {
+            item: story(first, {
+              accountID: `${custom}|reader`,
+              notes: { "0": privateText },
+              favorite: true,
+              position: 1,
+              sync: sync({
+                notes: { "0": privateText },
+                favorite: true,
+                position: 1,
+              }),
+            }),
+            pendingSync: false,
+            unsentWords: false,
+          },
+          {
+            item: story(first, {
+              accountID: `${custom}|reader`,
+              favorite: true,
+              sync: sync(),
+            }),
+            pendingSync: true,
+            unsentWords: false,
+          },
+          {
+            item: story(first, {
+              accountID: `${custom}|reader`,
+              notes: { "0": privateText },
+            }),
+            pendingSync: false,
+            unsentWords: true,
+          },
+        ];
+        for (const { item, pendingSync, unsentWords } of cases) {
+          expect(hasPendingSync(item)).toBe(pendingSync);
+          expect(holdsUnsentWords(item)).toBe(unsentWords);
+          const input = yield* snapshot(kind, [item]);
+          for (const origin of origins) {
+            if (pendingSync || unsentWords) {
+              expect(
+                yield* Effect.flip(summarizeServerUnsent(input, origin)),
+              ).toEqual(
+                new ServerUnsentSummaryUnknown({
+                  reason: "unresolved_ownership",
+                }),
+              );
+            } else {
+              expect(yield* summarizeServerUnsent(input, origin)).toEqual({
+                revision,
+                storyCount: 0,
+              });
+            }
+          }
+        }
+      }),
+  );
+
+  it.effect(
     `refuses ${kind} account-linked rows without an owner and returns no partial count`,
     () =>
       Effect.gen(function* () {
         for (const orphan of [
           story(second, { remoteID: "remote-story" }),
           story(second, { sync: sync() }),
+          story(second, { accountID: "" }),
         ]) {
           const input = yield* snapshot(kind, [
             story(first, {
@@ -277,6 +398,30 @@ for (const kind of ["legacyJson", "sqlite"] as const) {
     }),
   );
 
+  it.effect(
+    `validates all ${kind} duplicate IDs before resolving pending ownership`,
+    () =>
+      Effect.gen(function* () {
+        const input = yield* snapshot(kind, [
+          story(first, {
+            accountID: `${custom}|reader`,
+            notes: { "0": privateText },
+          }),
+          story(second, { accountID: `${custom}|clean`, sync: sync() }),
+          story(second.toLowerCase(), {
+            accountID: `${custom}|clean`,
+            sync: sync(),
+          }),
+        ]);
+        for (const origin of origins) {
+          expect(
+            yield* Effect.flip(summarizeServerUnsent(input, origin)),
+          ).toEqual(
+            new ServerUnsentSummaryUnknown({ reason: "invalid_snapshot" }),
+          );
+        }
+      }),
+  );
   it.effect(
     `refuses unsupported ${kind} format versions without exposing input`,
     () =>
@@ -347,7 +492,10 @@ for (const kind of ["legacyJson", "sqlite"] as const) {
         const error = yield* Effect.flip(
           summarizeServerUnsent(
             yield* snapshot(kind, [
-              story(first, { accountID: `${custom}|private-reader` }),
+              story(first, {
+                accountID: `${custom}|private-reader`,
+                notes: { "0": privateText },
+              }),
             ]),
             hosted,
           ),
