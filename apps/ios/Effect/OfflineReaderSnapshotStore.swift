@@ -415,8 +415,13 @@ public actor OfflineReaderSnapshotStore {
     let account = try Self.keychainAccount(origin: expectedOrigin, sessionHandle: sessionHandle)
 
     let keychainError = upsertKeychainMarker(account: account, data: pendingData)
-    let fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
-    try? removeFileIfPresent(at: fileURL(for: sessionHandle))
+    var fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
+    do {
+      try removeFileIfPresent(at: fileURL(for: sessionHandle))
+      if fileMarkerError != nil {
+        fileMarkerError = writeFileMarker(pendingData, for: sessionHandle)
+      }
+    } catch {}
 
     if keychainError == .unavailable || fileMarkerError == .unavailable {
       throw StorageError.unavailable
