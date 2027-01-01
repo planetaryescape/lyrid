@@ -224,7 +224,7 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
     ]
     let updated = keychain.update(query, attributes: attributes)
     guard updated == errSecSuccess || updated == errSecItemNotFound else {
-      throw StorageError.unavailable(status)
+      throw StorageError.unavailable(updated)
     }
   }
 

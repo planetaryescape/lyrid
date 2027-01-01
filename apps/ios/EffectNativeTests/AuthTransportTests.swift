@@ -254,7 +254,7 @@ final class AuthTransportTests: XCTestCase {
   func testStagedSignInIsolatesCookiesFromKeychainUntilExplicitCommit() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let handle = "synthetic-staged-\(UUID().uuidString)"
     addTeardownBlock { await engine.invalidate() }
@@ -312,7 +312,7 @@ final class AuthTransportTests: XCTestCase {
   func testConcurrentStagedAttemptsAreIsolatedAndDiscardDropsOnlyTargetAttempt() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let handle = "synthetic-concurrent-\(UUID().uuidString)"
     addTeardownBlock { await engine.invalidate() }
@@ -361,7 +361,7 @@ final class AuthTransportTests: XCTestCase {
   func testStagedRequestsPreserveRedirectOversizedAndSecureHttpOnlyRules() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let handle = "synthetic-staged-rules-\(UUID().uuidString)"
     addTeardownBlock { await engine.invalidate() }
@@ -396,7 +396,7 @@ final class AuthTransportTests: XCTestCase {
   func testStagedDiscardCancelClearAndFailedCommitFenceCallbacks() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let handle = "synthetic-staged-fence-\(UUID().uuidString)"
     addTeardownBlock { await engine.invalidate() }
@@ -517,7 +517,7 @@ final class AuthTransportTests: XCTestCase {
     for writeBeforeGate in [false, true] {
       let fixture = AuthFixture()
       defer { fixture.remove() }
-      let keychain = MockAuthKeychainClient()
+      let keychain = MockPrivateSessionKeychainClient()
       let origin = URL(string: fixture.origin)!
       let underlying = try PrivateSessionCookieStore(
         serverOrigin: origin, sessionHandle: "synthetic-gated", authOrigin: origin,
@@ -575,7 +575,7 @@ final class AuthTransportTests: XCTestCase {
   func testAbsentAndMismatchedDiscardScopesDoNotRetireFutureAttempts() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     for index in 0..<128 {
       await fixture.discardStaged(engine, "absent-\(index)", "attempt")
@@ -593,7 +593,7 @@ final class AuthTransportTests: XCTestCase {
   func testStagedIdentifierBoundsRejectBeforeOpeningStorageOrNetwork() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let oversized = String(repeating: "é", count: 129)
     for (requestId, attemptId, handle) in [
@@ -619,7 +619,7 @@ final class AuthTransportTests: XCTestCase {
   func testBridgeStagedLifecycleAndSecretFreeDiagnostics() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
-    let keychain = MockAuthKeychainClient()
+    let keychain = MockPrivateSessionKeychainClient()
     let engine = AuthTransportEngine(protocolClasses: [AuthFixtureProtocol.self], keychain: keychain)
     let module = LyridAuthTransport(engine: engine)
     defer { module.invalidate() }
@@ -908,69 +908,6 @@ private actor GatedAuthCookieStore: PrivateSessionCookieStorage {
   func release() {
     gate?.resume()
     gate = nil
-  }
-}
-
-private final class MockAuthKeychainClient: PrivateSessionKeychainClient, @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [String: Data] = [:]
-  private var calls = 0
-  var deleteStatus: OSStatus?
-  var updateStatus: OSStatus?
-  var addStatus: OSStatus?
-
-  var totalCalls: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return calls
-  }
-
-  private func key(for query: [String: Any]) -> String {
-    let service = query[kSecAttrService as String] as? String ?? ""
-    let account = query[kSecAttrAccount as String] as? String ?? ""
-    return service + "\n" + account
-  }
-
-  func copyMatching(_ query: [String: Any]) -> (OSStatus, Data?) {
-    lock.lock()
-    defer { lock.unlock() }
-    calls += 1
-    guard let data = storage[key(for: query)] else { return (errSecItemNotFound, nil) }
-    return (errSecSuccess, data)
-  }
-
-  func add(_ attributes: [String: Any]) -> OSStatus {
-    lock.lock()
-    defer { lock.unlock() }
-    calls += 1
-    if let addStatus { return addStatus }
-    let itemKey = key(for: attributes)
-    if storage[itemKey] != nil { return errSecDuplicateItem }
-    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
-    storage[itemKey] = data
-    return errSecSuccess
-  }
-
-  func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
-    lock.lock()
-    defer { lock.unlock() }
-    calls += 1
-    if let updateStatus { return updateStatus }
-    let itemKey = key(for: query)
-    guard storage[itemKey] != nil else { return errSecItemNotFound }
-    guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
-    storage[itemKey] = data
-    return errSecSuccess
-  }
-
-  func delete(_ query: [String: Any]) -> OSStatus {
-    lock.lock()
-    defer { lock.unlock() }
-    calls += 1
-    if let deleteStatus { return deleteStatus }
-    let itemKey = key(for: query)
-    guard storage.removeValue(forKey: itemKey) != nil else { return errSecItemNotFound }
-    return errSecSuccess
   }
 }
 

@@ -409,7 +409,7 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
       try await jar.clear()
       XCTFail("Must fail when both delete and overwrite fallback fail")
     } catch PrivateSessionCookieStore.StorageError.unavailable(let status) {
-      XCTAssertEqual(status, errSecIO)
+      XCTAssertEqual(status, errSecInteractionNotAllowed)
     }
 
     mock.deleteStatus = nil
@@ -419,17 +419,25 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
   }
 }
 
-private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClient, @unchecked Sendable {
+final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClient, @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [String: Data] = [:]
   private var copyCalls = 0
+  private var calls = 0
   var deleteStatus: OSStatus?
   var updateStatus: OSStatus?
+  var addStatus: OSStatus?
 
   var copyCount: Int {
     lock.lock()
     defer { lock.unlock() }
     return copyCalls
+  }
+
+  var totalCalls: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return calls
   }
 
   private func key(for query: [String: Any]) -> String {
@@ -442,6 +450,7 @@ private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClie
     lock.lock()
     defer { lock.unlock() }
     copyCalls += 1
+    calls += 1
     guard let data = storage[key(for: query)] else { return (errSecItemNotFound, nil) }
     return (errSecSuccess, data)
   }
@@ -449,6 +458,8 @@ private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClie
   func add(_ attributes: [String: Any]) -> OSStatus {
     lock.lock()
     defer { lock.unlock() }
+    calls += 1
+    if let addStatus { return addStatus }
     let itemKey = key(for: attributes)
     if storage[itemKey] != nil { return errSecDuplicateItem }
     guard let data = attributes[kSecValueData as String] as? Data else { return errSecParam }
@@ -459,6 +470,7 @@ private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClie
   func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
     lock.lock()
     defer { lock.unlock() }
+    calls += 1
     if let updateStatus { return updateStatus }
     let itemKey = key(for: query)
     guard storage[itemKey] != nil else { return errSecItemNotFound }
@@ -470,6 +482,7 @@ private final class MockPrivateSessionKeychainClient: PrivateSessionKeychainClie
   func delete(_ query: [String: Any]) -> OSStatus {
     lock.lock()
     defer { lock.unlock() }
+    calls += 1
     if let deleteStatus { return deleteStatus }
     let itemKey = key(for: query)
     guard storage.removeValue(forKey: itemKey) != nil else { return errSecItemNotFound }
