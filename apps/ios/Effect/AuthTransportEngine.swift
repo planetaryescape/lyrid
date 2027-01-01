@@ -19,6 +19,7 @@ public actor AuthTransportEngine {
   public static let maxBytes = 65_536
   private static let maxPendingRequests = 8
   private static let maxStagedAttempts = 8
+  private static let maxTotalStagedAttempts = 32
   private static let maxIdentifierBytes = 256
 
   private struct StagedAttempt {
@@ -32,6 +33,7 @@ public actor AuthTransportEngine {
     let authBase: String
     let cookies: any PrivateSessionCookieStorage
     var tail: Task<Void, Never>
+    var hasLiveStore = false
     var requests: [String: Task<PrivateAuthResponse, Error>] = [:]
     var stagedAttempts: [String: StagedAttempt] = [:]
 
@@ -106,8 +108,12 @@ public actor AuthTransportEngine {
       ) != nil,
       let origin = URL(string: serverOrigin)
     else { throw AuthTransportFailure.invalidRequest }
+    let totalStaged = containers.values.reduce(0) { $0 + $1.stagedAttempts.count }
+    guard totalStaged < Self.maxTotalStagedAttempts else {
+      throw AuthTransportFailure.invalidRequest
+    }
     let key = serverOrigin + "\n" + sessionHandle
-    var container = try openContainer(
+    var container = try resolveContainer(
       key: key, origin: origin, sessionHandle: sessionHandle, authBase: authBase
     )
     guard container.stagedAttempts.count < Self.maxStagedAttempts else {
@@ -178,12 +184,13 @@ public actor AuthTransportEngine {
       stagedAttempt = existing
       predecessor = existing.tail
     } else {
-      container = try openContainer(
+      container = try resolveContainer(
         key: key, origin: origin, sessionHandle: sessionHandle, authBase: authBase
       )
       guard !container.hasRequest(requestId),
         container.requests.count < Self.maxPendingRequests
       else { throw AuthTransportFailure.invalidRequest }
+      container.hasLiveStore = true
       predecessor = container.tail
     }
 
@@ -198,6 +205,7 @@ public actor AuthTransportEngine {
         else { throw AuthTransportFailure.cancelled }
       }
       self.runningRequests.insert(key + "\n" + requestId)
+      defer { self.runningRequests.remove(key + "\n" + requestId) }
       var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
       request.httpMethod = method
       request.httpBody = body?.data(using: .utf8)
@@ -282,7 +290,6 @@ public actor AuthTransportEngine {
       } else {
         containers[key]?.requests.removeValue(forKey: requestId)
       }
-      runningRequests.remove(key + "\n" + requestId)
     }
     return try await withTaskCancellationHandler {
       try await operation.value
@@ -312,6 +319,7 @@ public actor AuthTransportEngine {
       await containerTail.value
       defer {
         self.containers[key]?.stagedAttempts.removeValue(forKey: attemptId)
+        self.pruneContainerIfIdle(key)
       }
       if Task.isCancelled { throw AuthTransportFailure.cancelled }
       guard !self.invalidated,
@@ -322,6 +330,7 @@ public actor AuthTransportEngine {
       catch PrivateSessionCookieStore.StorageError.cancelled {
         throw AuthTransportFailure.cancelled
       } catch { throw AuthTransportFailure.storage }
+      self.containers[key]?.hasLiveStore = true
     }
     attempt.commitTask = commit
     container.stagedAttempts[attemptId] = attempt
@@ -359,6 +368,7 @@ public actor AuthTransportEngine {
     containers[key] = container
     for operation in pending { _ = await operation.result }
     for commit in commits { _ = await commit.result }
+    pruneContainerIfIdle(key)
   }
 
   public func cancel(requestId: String) async {
@@ -387,9 +397,10 @@ public actor AuthTransportEngine {
       ) != nil, let origin = URL(string: serverOrigin)
     else { throw AuthTransportFailure.invalidRequest }
     let key = serverOrigin + "\n" + sessionHandle
-    var container = try openContainer(
+    var container = try resolveContainer(
       key: key, origin: origin, sessionHandle: sessionHandle, authBase: authBase
     )
+    container.hasLiveStore = true
     for operation in container.requests.values { operation.cancel() }
     var stagedPending: [Task<PrivateAuthResponse, Error>] = []
     for attempt in container.stagedAttempts.values {
@@ -421,7 +432,16 @@ public actor AuthTransportEngine {
     return pending
   }
 
-  private func openContainer(
+  private func pruneContainerIfIdle(_ key: String) {
+    guard let container = containers[key],
+      !container.hasLiveStore,
+      container.requests.isEmpty,
+      container.stagedAttempts.isEmpty
+    else { return }
+    containers.removeValue(forKey: key)
+  }
+
+  private func resolveContainer(
     key: String, origin: URL, sessionHandle: String, authBase: String
   ) throws -> Container {
     if let existing = containers[key] {
@@ -429,15 +449,13 @@ public actor AuthTransportEngine {
       return existing
     }
     do {
-      let container = Container(
+      return Container(
         authBase: authBase,
         cookies: try cookieStoreFactory?(origin, sessionHandle) ?? PrivateSessionCookieStore(
           serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin,
           keychain: keychain
         ), tail: Task {}
       )
-      containers[key] = container
-      return container
     } catch { throw AuthTransportFailure.storage }
   }
 

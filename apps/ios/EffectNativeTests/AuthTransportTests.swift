@@ -915,6 +915,148 @@ final class AuthTransportTests: XCTestCase {
     XCTAssertFalse(afterInvalidate.errorMessage?.contains(handle) == true)
   }
 
+  func testInterruptedBeginAndDiscardedStagedContainerDoNotRetainEmptyScope() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockPrivateSessionKeychainClient()
+    let handle = "synthetic-prune-\(UUID().uuidString)"
+    let probe = FactoryProbe(cancelFirst: true)
+    let engine = AuthTransportEngine(
+      protocolClasses: [AuthFixtureProtocol.self],
+      keychain: keychain,
+      cookieStoreFactory: { origin, sessionHandle in
+        if probe.recordCall() { withUnsafeCurrentTask { $0?.cancel() } }
+        return try PrivateSessionCookieStore(
+          serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin, keychain: keychain
+        )
+      }
+    )
+    addTeardownBlock { await engine.invalidate() }
+
+    do {
+      _ = try await engine.beginStagedAttempt(
+        serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/api/auth"
+      )
+      XCTFail("Interrupted begin after store creation must throw cancelled")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .cancelled)
+    }
+
+    let alternateAttempt = try await engine.beginStagedAttempt(
+      serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/v2/auth"
+    )
+    await engine.discardStagedCredentials(
+      attemptId: alternateAttempt, serverOrigin: fixture.origin, sessionHandle: handle,
+      authBase: fixture.origin + "/v2/auth"
+    )
+
+    let reboundAttempt = try await engine.beginStagedAttempt(
+      serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/api/auth"
+    )
+    fixture.cookie = "__Secure-better-auth.session_token=synthetic-live; Path=/; HttpOnly; Secure"
+    _ = try await fixture.sendStaged(engine, handle, reboundAttempt, "/sign-in/email")
+    try await fixture.commitStaged(engine, handle, reboundAttempt)
+
+    let extraAttempt = try await fixture.beginStaged(engine, handle)
+    await fixture.discardStaged(engine, handle, extraAttempt)
+
+    do {
+      _ = try await engine.beginStagedAttempt(
+        serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/v2/auth"
+      )
+      XCTFail("Committed live container must stay pinned to its authBase")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+
+    fixture.cookie = nil
+    _ = try await fixture.send(engine, handle, "/get-session")
+    XCTAssertEqual(
+      fixture.requests.last?.value(forHTTPHeaderField: "Cookie"),
+      "__Secure-better-auth.session_token=synthetic-live"
+    )
+  }
+
+  func testGlobalStagedAttemptLimitAcrossHandlesAndPruningOnDiscard() async throws {
+    let fixture = AuthFixture()
+    defer { fixture.remove() }
+    let keychain = MockPrivateSessionKeychainClient()
+    let probe = FactoryProbe(cancelFirst: false)
+    let engine = AuthTransportEngine(
+      protocolClasses: [AuthFixtureProtocol.self],
+      keychain: keychain,
+      cookieStoreFactory: { origin, sessionHandle in
+        _ = probe.recordCall()
+        return try PrivateSessionCookieStore(
+          serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin, keychain: keychain
+        )
+      }
+    )
+    addTeardownBlock { await engine.invalidate() }
+
+    var active: [(handle: String, attemptId: String)] = []
+    for index in 0..<32 {
+      let handle = "synthetic-global-\(index)"
+      let attemptId = try await fixture.beginStaged(engine, handle)
+      active.append((handle, attemptId))
+    }
+    XCTAssertEqual(probe.calls, 32)
+
+    do {
+      _ = try await fixture.beginStaged(engine, "synthetic-global-overflow")
+      XCTFail("Global active staged attempts across handles must be bounded")
+    } catch {
+      XCTAssertEqual(error as? AuthTransportFailure, .invalidRequest)
+    }
+    XCTAssertEqual(probe.calls, 32)
+
+    for entry in active {
+      await fixture.discardStaged(engine, entry.handle, entry.attemptId)
+    }
+
+    for index in 0..<64 {
+      let handle = "synthetic-pruned-\(index)"
+      let first = try await engine.beginStagedAttempt(
+        serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/api/auth"
+      )
+      await engine.discardStagedCredentials(
+        attemptId: first, serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/api/auth"
+      )
+      let second = try await engine.beginStagedAttempt(
+        serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/v2/auth"
+      )
+      await engine.discardStagedCredentials(
+        attemptId: second, serverOrigin: fixture.origin, sessionHandle: handle,
+        authBase: fixture.origin + "/v2/auth"
+      )
+    }
+    XCTAssertEqual(keychain.totalCalls, 0)
+  }
+
+  private final class FactoryProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelFirst: Bool
+    private var count = 0
+
+    init(cancelFirst: Bool) { self.cancelFirst = cancelFirst }
+
+    var calls: Int {
+      lock.lock()
+      defer { lock.unlock() }
+      return count
+    }
+
+    func recordCall() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      count += 1
+      let shouldCancel = cancelFirst
+      cancelFirst = false
+      return shouldCancel
+    }
+  }
+
   func testBridgeStaleAuthBaseDoesNotCancelActiveStagedRequestOrCommit() async throws {
     let fixture = AuthFixture()
     defer { fixture.remove() }
