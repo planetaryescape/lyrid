@@ -5,6 +5,7 @@ import { AppState } from "@effect/ui-native/kit";
 import { Layer } from "effect";
 import { RouterStack } from "effect/ui";
 import { AccountSessionHostLive } from "./app/AccountSessionHost";
+import { AccountApiLive } from "./account/AccountApi";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
 import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
@@ -22,9 +23,19 @@ import { NativeDiscoveryTransportLive } from "./discovery/NativeDiscoveryTranspo
 import { ServerDiscoveryLive } from "./discovery/ServerDiscovery";
 import { telemetryLayer } from "./telemetry/Telemetry";
 
-const accountSessionLayer = SelectServer.layer.pipe(
+const discoveryLayer = ServerDiscoveryLive.pipe(
+  Layer.provide(NativeDiscoveryTransportLive),
+);
+const accountSessionLayer = Layer.merge(
+  SelectServer.layer,
+  AccountApiLive,
+).pipe(
   Layer.provideMerge(AccountSessionHostLive),
-  Layer.provide(NativeDeviceOwnerAuthenticationLive),
+  Layer.provide([
+    NativeDeviceOwnerAuthenticationLive,
+    NativeSelectedServerStoreLive,
+    discoveryLayer,
+  ]),
 );
 const savedServerLayer = RetrySavedServer.layer.pipe(
   Layer.provideMerge(SavedServerHostLive),
@@ -46,10 +57,7 @@ NativeApp.register(
       Layer.mergeAll(
         AppState.layerVisibility,
         telemetryLayer,
-        CheckServer.layer.pipe(
-          Layer.provide(ServerDiscoveryLive),
-          Layer.provide(NativeDiscoveryTransportLive),
-        ),
+        CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
         accountSessionLayer,
         savedServerLayer,
         guestReadingLayer,

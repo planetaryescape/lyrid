@@ -1,3 +1,4 @@
+import { LOCAL_SERVERS } from "./LocalServers";
 import {
   Cause,
   Context,
@@ -334,7 +335,9 @@ export function makeServerDiscoveryLayer(
         return yield* observe(
           "discovery.completed",
           Effect.flatMap(
-            getJson(`${origin}${MOBILE_CONFIG_PATH}`, "missing_config"),
+            LOCAL_SERVERS[origin] === undefined
+              ? getJson(`${origin}${MOBILE_CONFIG_PATH}`, "missing_config")
+              : Effect.succeed(LOCAL_SERVERS[origin]),
             (payload) => parseMobileServerConfig(origin, payload),
           ),
         );

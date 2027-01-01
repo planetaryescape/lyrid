@@ -18,8 +18,27 @@ import { GuestReaderRoute } from "./GuestReaderRoute";
 import type { GuestReadingHost, SelectGuestStory } from "./GuestReadingHost";
 import type { AccountSessionHost } from "./AccountSessionHost";
 import { BuildScreen } from "./BuildScreen";
+import type { AccountApi } from "../account/AccountApi";
+import { DeskScreen } from "../features/desk/DeskScreen";
+import { TabBar, tabs } from "../features/TabBar";
+import { ShelvesScreen } from "../features/library/ShelvesScreen";
+import { AddLinkScreen } from "../features/library/AddLinkScreen";
+import { ArticleScreen } from "../features/article/ArticleScreen";
+import { ArticleAskScreen } from "../features/article/ArticleAskScreen";
+import { ArticleMarginScreen } from "../features/article/ArticleMarginScreen";
+import { ArticleReflectScreen } from "../features/article/ArticleReflectScreen";
+import { ArticleShareScreen } from "../features/article/ArticleShareScreen";
+import { ArticleListenScreen } from "../features/article/ArticleListenScreen";
+import { AskScreen } from "../features/ask/AskScreen";
+import { NotesScreen } from "../features/notes/NotesScreen";
+import { NoteScreen } from "../features/notes/NoteScreen";
+import { IdeasScreen } from "../features/notes/IdeasScreen";
+import { BibleScreen } from "../features/bible/BibleScreen";
+import { ReadingRoomScreen } from "../features/room/ReadingRoomScreen";
+import { DictionaryScreen } from "../features/room/DictionaryScreen";
+import { SourcesScreen } from "../features/settings/SourcesScreen";
+import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { AppRoute } from "./Routes";
-import { RuntimeScreen } from "./RuntimeScreen";
 import { ServerScreen } from "./ServerScreen";
 import type { CheckServer, SelectServer } from "./ServerSelection";
 import type { RetrySavedServer, SavedServerHost } from "./SavedServerHost";
@@ -57,6 +76,7 @@ export const AppRoot = Native.component({
         | Router.Push
         | Router.Replace
         | Router.Back
+        | AccountApi
         | CheckServer
         | SelectServer
         | SavedServerHost
@@ -76,8 +96,8 @@ export const AppRoot = Native.component({
       > => {
         const canGoBack = entries[0].id !== entry.id;
         const active = entries[entries.length - 1]?.id === entry.id;
-        return AppRoute.match(entry.route, {
-          Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
+        const view = AppRoute.match(entry.route, {
+          Runtime: () => DeskScreen(screen, { key: "desk", props: { active } }),
           Build: () => BuildScreen(screen, { key: "build" }),
           Server: () =>
             ServerScreen(screen, { key: "server", props: { canGoBack } }),
@@ -93,7 +113,76 @@ export const AppRoot = Native.component({
               key: "guest-reader-route",
               props: { canGoBack, active },
             }),
+          Shelves: () =>
+            ShelvesScreen(screen, { key: "shelves", props: { canGoBack } }),
+          AddLink: () =>
+            AddLinkScreen(screen, { key: "addLink", props: { canGoBack } }),
+          Article: ({ params: { articleId } }) =>
+            ArticleScreen(screen, {
+              key: `article-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          ArticleAsk: ({ params: { articleId } }) =>
+            ArticleAskScreen(screen, {
+              key: `articleAsk-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          ArticleMargin: ({ params: { articleId } }) =>
+            ArticleMarginScreen(screen, {
+              key: `articleMargin-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          ArticleReflect: ({ params: { articleId } }) =>
+            ArticleReflectScreen(screen, {
+              key: `articleReflect-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          ArticleShare: ({ params: { articleId } }) =>
+            ArticleShareScreen(screen, {
+              key: `articleShare-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          ArticleListen: ({ params: { articleId } }) =>
+            ArticleListenScreen(screen, {
+              key: `articleListen-${articleId}`,
+              props: { articleId, canGoBack },
+            }),
+          Ask: () => AskScreen(screen, { key: "ask", props: { canGoBack } }),
+          Notes: () =>
+            NotesScreen(screen, { key: "notes", props: { canGoBack } }),
+          Note: ({ params: { noteId } }) =>
+            NoteScreen(screen, {
+              key: `note-${noteId}`,
+              props: { noteId, canGoBack },
+            }),
+          Ideas: () =>
+            IdeasScreen(screen, { key: "ideas", props: { canGoBack } }),
+          Bible: () =>
+            BibleScreen(screen, { key: "bible", props: { canGoBack } }),
+          ReadingRoom: () =>
+            ReadingRoomScreen(screen, {
+              key: "readingRoom",
+              props: { canGoBack },
+            }),
+          Dictionary: () =>
+            DictionaryScreen(screen, {
+              key: "dictionary",
+              props: { canGoBack },
+            }),
+          Sources: () =>
+            SourcesScreen(screen, { key: "sources", props: { canGoBack } }),
+          Settings: () =>
+            SettingsScreen(screen, { key: "settings", props: { canGoBack } }),
         });
+        return tabs.some(({ tag }) => tag === entry.route._tag)
+          ? screen.view.style({ flex: 1, backgroundColor: "#f6f3ec" }).children(
+              screen.view.style({ flex: 1 }).children(view),
+              TabBar(screen, {
+                key: "tabs",
+                props: { current: entry.route._tag },
+              }),
+            )
+          : view;
       },
     }),
 });
