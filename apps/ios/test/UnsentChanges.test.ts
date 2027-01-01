@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option, Schema, Struct } from "effect";
+import { Effect, Option, Result, Schema, Struct } from "effect";
 import {
   DEFAULT_SERVER_ORIGIN,
   parseServerOrigin,
@@ -38,13 +38,11 @@ const FIXTURE_WIRE = Schema.decodeUnknownSync(
   Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
 )(JSON.parse(readFileSync(SWIFT_FIXTURE_PATH, "utf8")));
 
-const ACCOUNT_A = localAccountKey(
-  DEFAULT_SERVER_ORIGIN,
-  ReaderId.make("synthetic_reader"),
+const ACCOUNT_A = Result.getOrThrow(
+  localAccountKey(DEFAULT_SERVER_ORIGIN, ReaderId.make("synthetic_reader")),
 );
-const ACCOUNT_B = localAccountKey(
-  DEFAULT_SERVER_ORIGIN,
-  ReaderId.make("other_reader"),
+const ACCOUNT_B = Result.getOrThrow(
+  localAccountKey(DEFAULT_SERVER_ORIGIN, ReaderId.make("other_reader")),
 );
 const STORY_ID = StoryId.make("A1111111-1111-4111-8111-111111111111");
 const TWIN_ID = StoryId.make("B2222222-2222-4222-8222-222222222222");
@@ -510,9 +508,8 @@ describe("UnsentChanges", () => {
     () =>
       Effect.gen(function* () {
         const custom = yield* parseServerOrigin("https://read.example.org");
-        const customAccount = localAccountKey(
-          custom,
-          ReaderId.make("synthetic_reader"),
+        const customAccount = Result.getOrThrow(
+          localAccountKey(custom, ReaderId.make("synthetic_reader")),
         );
 
         const base = makeSyncedAccountStory();
@@ -565,9 +562,8 @@ describe("UnsentChanges", () => {
     () =>
       Effect.gen(function* () {
         const custom = yield* parseServerOrigin("https://read.example.org");
-        const customAccount = localAccountKey(
-          custom,
-          ReaderId.make("synthetic_reader"),
+        const customAccount = Result.getOrThrow(
+          localAccountKey(custom, ReaderId.make("synthetic_reader")),
         );
 
         const clean = makeSyncedAccountStory();

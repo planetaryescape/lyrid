@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Option, Result, Schema } from "effect";
 import {
   DEFAULT_SERVER_ORIGIN,
   type ServerOrigin,
@@ -6,6 +6,16 @@ import {
 import { ReaderId } from "../identity/ReaderModels";
 
 const decodeReaderId = Schema.decodeUnknownOption(ReaderId);
+
+/**
+ * Typed failure returned when a hosted `ReaderId` contains the custom-server
+ * `|` delimiter and would alias a custom-server key or fail to round-trip.
+ * Never includes the raw reader ID.
+ */
+export class InvalidLocalAccountKey extends Schema.TaggedError<
+  InvalidLocalAccountKey,
+  { readonly brand: unique symbol }
+>()("Library.InvalidLocalAccountKey", {}) {}
 
 /**
  * Swift-compatible `Story.accountID` key isolating local downloads per server
@@ -19,17 +29,20 @@ export type LocalAccountKey = typeof LocalAccountKey.Type;
 
 /**
  * Formats the local `Story.accountID` key for `(serverOrigin, readerId)`,
- * matching Swift `ReaderServer.localKey(_:)`.
+ * matching Swift `ReaderServer.localKey(_:)`. Rejects hosted `readerId` values
+ * containing `|` with `InvalidLocalAccountKey` so a hosted ID cannot alias a
+ * custom-server key or fail to round-trip through `remoteReaderId`.
  */
 export function localAccountKey(
   serverOrigin: ServerOrigin,
   readerId: ReaderId,
-): LocalAccountKey {
-  return LocalAccountKey.make(
-    serverOrigin === DEFAULT_SERVER_ORIGIN
-      ? readerId
-      : `${serverOrigin}|${readerId}`,
-  );
+): Result.Result<LocalAccountKey, InvalidLocalAccountKey> {
+  if (serverOrigin === DEFAULT_SERVER_ORIGIN) {
+    return readerId.includes("|")
+      ? Result.fail(new InvalidLocalAccountKey())
+      : Result.succeed(LocalAccountKey.make(readerId));
+  }
+  return Result.succeed(LocalAccountKey.make(`${serverOrigin}|${readerId}`));
 }
 
 /**
