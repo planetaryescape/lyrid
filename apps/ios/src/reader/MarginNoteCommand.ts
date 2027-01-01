@@ -21,6 +21,23 @@ export interface MarginNoteTarget extends Schema.Schema.Type<
   typeof MarginNoteTarget
 > {}
 
+/**
+ * Props for `MarginNoteEditor`, extending `MarginNoteTarget` with an optional
+ * host-initiated close trigger.
+ *
+ * Increment `closeRequestId` to a positive integer (from omitted or `0`) to ask
+ * the editor to flush unsaved changes and close, or show its inline discard
+ * confirmation when a save has failed or conflicted. Omitting `closeRequestId`
+ * or resetting it to `0` does not request a close.
+ */
+export const MarginNoteEditorProps = Schema.Struct({
+  ...MarginNoteTarget.fields,
+  closeRequestId: Schema.optionalKey(NonNegativeInt),
+});
+export interface MarginNoteEditorProps extends Schema.Schema.Type<
+  typeof MarginNoteEditorProps
+> {}
+
 /** Closed set of privacy-safe failure reasons surfaced by margin note commands. */
 export const MarginNoteFailureReason = Schema.Literals([
   "unavailable",
@@ -40,12 +57,17 @@ export type MarginNoteFailureReason = typeof MarginNoteFailureReason.Type;
  * - While `DismissGuardChanged` reports `blocked: true`, disable interactive
  *   sheet or back-swipe dismissal and avoid abruptly unmounting the editor,
  *   because unmounting interrupts pending debounce timers and pre-commit saves.
+ * - To close the editor from host back, deep-link, or modal dismiss events,
+ *   increment `closeRequestId` to a positive integer rather than unmounting
+ *   early. Clear any pending host navigation if `CloseCancelled` is emitted so
+ *   a cancelled exit is never replayed on a later close.
  * - Prefer gating target prop switches on `DismissGuardChanged.blocked === false`
  *   (or remounting with a fresh `key` after `Closed`). When a host does switch
  *   target props while blocked and the user chooses to stay on the current
  *   paragraph (or closes instead), restore the host's selected target on
  *   `TargetSwitchCancelled` when `rejectedTarget` matches the current target.
- * - Dismiss or unmount only after receiving `Closed`.
+ * - Dismiss or unmount (and replay any pending navigation) only after receiving
+ *   `Closed`.
  * - Use `Saved` to refresh reader margin indicators and story generation
  *   without passing note text through route parameters.
  */
@@ -65,6 +87,10 @@ export const MarginNoteEvents = UiSchema.TaggedEnum({
     storyId: StoryId,
     paragraphIndex: NonNegativeInt,
     rejectedTarget: MarginNoteTarget,
+  },
+  CloseCancelled: {
+    storyId: StoryId,
+    paragraphIndex: NonNegativeInt,
   },
   Closed: {
     storyId: StoryId,
