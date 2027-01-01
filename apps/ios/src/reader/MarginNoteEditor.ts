@@ -13,6 +13,7 @@ import { StoryGeneration } from "../library/LibraryModels";
 import { StoreRevision } from "../library/LibraryPersistence";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
 import {
+  highlightResultFields,
   LoadMarginNote,
   loadMarginNoteResultFields,
   MARGIN_NOTE_AUTOSAVE_DELAY,
@@ -24,6 +25,7 @@ import {
   MarginNoteTarget,
   SaveMarginNote,
   saveMarginNoteResultFields,
+  SetParagraphHighlight,
 } from "./MarginNoteCommand";
 
 const PAPER_INK = "#252b22";
@@ -119,6 +121,8 @@ const EditorPhase = UiSchema.TaggedEnum({
     draftRevision: NonNegativeInt,
     writeState: NoteWriteState,
     hasSaved: Schema.Boolean,
+    highlighted: Schema.Boolean,
+    highlightWrite: Schema.Literals(["idle", "saving", "failed"]),
   },
 });
 type EditorPhase = typeof EditorPhase.Type;
@@ -141,6 +145,8 @@ const Message = UiSchema.TaggedEnum({
   SaveRequested: {},
   UseSavedVersion: {},
   CloseRequested: {},
+  HighlightToggled: {},
+  ...highlightResultFields,
   KeepEditing: {},
   ConfirmDiscardAndClose: {},
   AppActivated: {},
@@ -615,6 +621,24 @@ const renderLoadedView = EditorDefinition.fragment(
         .prop("ellipsizeMode", "tail")
         .style({ color: "#5e6659", fontSize: 15, lineHeight: 22 })
         .children(Redacted.value(phase.passage)),
+      h.view.style(BUTTON_ROW_STYLE).children(
+        Button(h, {
+          props: {
+            label: phase.highlighted
+              ? "Remove highlight"
+              : "Highlight paragraph",
+            tint: PAPER_INK,
+            disabled: isBusy || phase.highlightWrite === "saving",
+          },
+          onActivate: Message.HighlightToggled(),
+        }).prop("testID", "margin-note-highlight"),
+      ),
+      phase.highlightWrite === "failed" &&
+        h.text
+          .prop("testID", "margin-note-highlight-failed")
+          .prop("role", "alert")
+          .style({ color: "#8c2d19", fontSize: 15, lineHeight: 21 })
+          .children("Couldn't save the highlight. Try again."),
       h.text.style({ color: "#252b22", fontSize: 14 }).children("Your note"),
       h.input
         .prop("testID", "margin-note-input")
@@ -913,6 +937,8 @@ export const MarginNoteEditor = EditorDefinition.make({
               draftRevision: 0,
               writeState: NoteWriteState.Editing(),
               hasSaved: false,
+              highlighted: loaded.highlighted,
+              highlightWrite: "idle",
             }),
           );
         },
@@ -933,6 +959,7 @@ export const MarginNoteEditor = EditorDefinition.make({
             passage: loaded.passage,
             committedText: loaded.note,
             committedGeneration: loaded.generation,
+            highlighted: loaded.highlighted,
           });
           if (currentDraft === diskText) {
             return completeCleanExit(
@@ -1004,6 +1031,44 @@ export const MarginNoteEditor = EditorDefinition.make({
           );
         },
       }),
+    HighlightToggled: ($) => {
+      const phase = $.model.phase;
+      if (phase._tag !== "Loaded" || phase.highlightWrite === "saving") {
+        return $;
+      }
+      return $.evolve({
+        phase: EditorPhase.Loaded({ ...phase, highlightWrite: "saving" }),
+      }).run(
+        SetParagraphHighlight.make({
+          storyId: phase.storyId,
+          paragraphIndex: phase.paragraphIndex,
+          expectedGeneration: phase.committedGeneration,
+          on: !phase.highlighted,
+        }),
+      );
+    },
+    HighlightSaved: ($, { storyId, paragraphIndex, highlighted }) => {
+      const phase = $.model.phase;
+      return phase._tag === "Loaded" &&
+        sameTarget(phase, { storyId, paragraphIndex })
+        ? $.evolve({
+            phase: EditorPhase.Loaded({
+              ...phase,
+              highlighted,
+              highlightWrite: "idle",
+            }),
+          })
+        : $;
+    },
+    HighlightFailed: ($, { storyId, paragraphIndex }) => {
+      const phase = $.model.phase;
+      return phase._tag === "Loaded" &&
+        sameTarget(phase, { storyId, paragraphIndex })
+        ? $.evolve({
+            phase: EditorPhase.Loaded({ ...phase, highlightWrite: "failed" }),
+          }).run(announce("Couldn't save the highlight. Try again."))
+        : $;
+    },
     DraftChanged: ($, { text }) => {
       if ($.model.phase._tag !== "Loaded") return $;
       const phase = $.model.phase;

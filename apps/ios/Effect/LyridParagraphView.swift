@@ -149,12 +149,31 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     let nextAccessibilityLabel = props["accessibilityLabel"] as? String
     let nextAccessibilityHint = props["accessibilityHint"] as? String
 
-    let visualChanged = nextConfig != config
+    let textChanged = !nextConfig.text.utf16.elementsEqual(config.text.utf16)
+    var contentChanged =
+      textChanged || nextConfig.block != config.block || nextConfig.wash != config.wash
+      || !nextConfig.spans.elementsEqual(
+        config.spans,
+        by: {
+          $0 == $1 && ($0.link ?? "").utf16.elementsEqual(($1.link ?? "").utf16)
+        }
+      )
+      || !nextConfig.marks.elementsEqual(
+        config.marks,
+        by: { $0 == $1 && $0.color.utf16.elementsEqual($1.color.utf16) }
+      )
+    if case let (.item(nextMarker, _), .item(marker, _)) = (nextConfig.block, config.block) {
+      contentChanged = contentChanged || !nextMarker.utf16.elementsEqual(marker.utf16)
+    }
+    let preserveSelection =
+      !identityChanged && !contentChanged && isSelectableEnabled && nextSelectable
+      && (textView?.selectedRange.length ?? 0) > 0
+    let visualChanged = nextConfig != config || contentChanged
     let accessibilityChanged =
       nextAccessibilityLabel != customAccessibilityLabel
       || nextAccessibilityHint != customAccessibilityHint
       || nextConfig.block != config.block
-      || nextConfig.text != config.text
+      || textChanged
 
     config = nextConfig
     isSelectableEnabled = nextSelectable
@@ -173,12 +192,12 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       }
     }
 
-    if identityChanged || visualChanged {
+    if identityChanged || (visualChanged && !preserveSelection) {
       lastEmittedSelection = nil
     }
 
     if visualChanged || textView?.attributedText == nil {
-      applyRenderedContent()
+      applyRenderedContent(preserveSelection: preserveSelection)
       needsHeightRemeasure = true
       updateMeasuredHeight(notifyHostIfChanged: false)
     } else if identityChanged, let textView, textView.selectedRange.length > 0 {

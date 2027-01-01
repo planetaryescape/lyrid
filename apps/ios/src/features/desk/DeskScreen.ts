@@ -74,19 +74,19 @@ const DeskView = Native.component({
   message: Message,
   restore: false,
 }).make({
-  init: () => [
-    { status: null, loading: false, items: [], problem: null },
-    Start.make(),
-  ],
+  init: ($) =>
+    $.set({ status: null, loading: false, items: [], problem: null }).run(
+      Start.make({}),
+    ),
   onPropsChange: (props, previous) =>
     props.active && !previous.active ? Message.Retry() : undefined,
   update: {
     Started: ($, { status }) =>
       status === "signed_in"
-        ? $.evolve({ status, loading: true }).run(LoadUpNext.make())
+        ? $.evolve({ status, loading: true }).run(LoadUpNext.make({}))
         : $.evolve({ status, loading: false }),
     Load: ($) =>
-      $.evolve({ loading: true, problem: null }).run(LoadUpNext.make()),
+      $.evolve({ loading: true, problem: null }).run(LoadUpNext.make({})),
     Loaded: ($, { items }) =>
       $.evolve({ loading: false, items, problem: null }),
     Failed: ($, { message }) => $.evolve({ loading: false, problem: message }),
@@ -104,7 +104,7 @@ const DeskView = Native.component({
       $.run(
         Router.push(AppRoute, AppRoute.GuestLibrary()).pipe(Command.asNoop),
       ),
-    Retry: ($) => $.evolve({ problem: null }).run(Start.make()),
+    Retry: ($) => $.evolve({ problem: null }).run(Start.make({})),
   },
   view: (h, model) =>
     page(h).children(
@@ -143,6 +143,7 @@ const DeskView = Native.component({
 });
 
 /** The signed-in home screen. Copy this file's shape for other features. */
-export const DeskScreen = Component.provide(DeskView, () =>
+export const DeskScreen = Component.provide(
+  DeskView,
   Layer.mergeAll(Start.layer, LoadUpNext.layer),
 );

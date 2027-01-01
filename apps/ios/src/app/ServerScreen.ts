@@ -169,7 +169,7 @@ export const ServerScreen = Native.component({
       return $.evolve({
         status: Status.Ready({ server: $.model.status.server }),
         activeAccount: account,
-      }).run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop));
+      }).run(Router.replace(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop));
     },
     ActivationFailed: ($, { reason }) => {
       if ($.model.status._tag !== "Activating") return $;

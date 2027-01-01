@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Appearance,
   BackHandler,
   Button,
   Modal,
@@ -9,7 +10,14 @@ import {
   SafeArea,
   VirtualList,
 } from "@effect/ui-native/kit";
-import { Effect, Match, Redacted, Schema, Stream } from "effect";
+import {
+  Effect,
+  Match,
+  Redacted,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { Command, type Component, Subscription, UiSchema } from "effect/ui";
 import { GuestStoryDocument, StoryGeneration } from "../library/LibraryModels";
 import {
@@ -33,8 +41,15 @@ import {
 import { MarginNoteEvents, MarginNoteTarget } from "./MarginNoteCommand";
 import { MarginNoteEditor } from "./MarginNoteEditor";
 import { isValidUtf16Range, ParagraphView, SafeLinkUrl } from "./ParagraphView";
+import {
+  DEFAULT_READING_APPEARANCE,
+  ReadingAppearance,
+  readingPalette,
+  readingParagraphStyle,
+} from "./appearance/ReadingAppearance";
+import { ReadingAppearancePanel } from "./appearance/ReadingAppearancePanel";
+import { ReadingAppearanceSession } from "./appearance/ReadingAppearanceSession";
 
-const FONT_SIZE = 18;
 const PAPER_INK = "#252b22";
 const CODE_MIN_WIDTH = 280;
 const CODE_MAX_WIDTH = 4096;
@@ -44,6 +59,26 @@ const LIST_OVERSCAN = 4;
 
 const announce = (announcement: string) =>
   AccessibilityInfo.Announce.make({ announcement }).pipe(Command.asNoop);
+
+const KeepReadingAppearance = Command.make(
+  "Reader.keepAppearance",
+  { args: { appearance: ReadingAppearance } },
+  ({ appearance }) =>
+    ReadingAppearanceSession.pipe(
+      Effect.flatMap((ref) => SubscriptionRef.set(ref, appearance)),
+    ),
+);
+
+const watchReadingAppearance = Subscription.make(
+  "guest-reader-appearance",
+  Stream.unwrap(
+    Effect.map(ReadingAppearanceSession, (ref) =>
+      SubscriptionRef.changes(ref).pipe(
+        Stream.map((appearance) => Message.AppearanceObserved({ appearance })),
+      ),
+    ),
+  ),
+);
 
 /**
  * Route and component props for `GuestReaderScreen`.
@@ -115,6 +150,9 @@ const Model = Schema.Struct({
   selection: Schema.NullOr(ActiveSelection),
   margin: Schema.NullOr(OpenMarginSheet),
   nextMarginMountVersion: NonNegativeInt,
+  appearance: ReadingAppearance,
+  systemScheme: Schema.Literals(["light", "dark"]),
+  showingAppearance: Schema.Boolean,
 });
 type ReaderModel = typeof Model.Type;
 
@@ -154,6 +192,11 @@ const Message = UiSchema.TaggedEnum({
   },
   MarginEditorEvent: { event: MarginNoteEvents },
   SheetCloseRequested: {},
+  AppearanceOpened: {},
+  AppearanceClosed: {},
+  AppearancePicked: { appearance: ReadingAppearance },
+  AppearanceObserved: { appearance: ReadingAppearance },
+  SystemSchemeChanged: { scheme: Schema.Literals(["light", "dark"]) },
   LibraryLoaded: { revision: StoreRevision },
   LibraryNoteSaved: {
     storyId: StoryId,
@@ -366,7 +409,7 @@ const watchReadingLibrary = Subscription.make(
   ),
 );
 
-function codeParagraphWidth(text: string): number {
+function codeParagraphWidth(text: string, fontSize: number): number {
   let maxColumns = 0;
   for (const line of text.split(/\r?\n/)) {
     let columns = 0;
@@ -384,7 +427,7 @@ function codeParagraphWidth(text: string): number {
       maxColumns = columns;
     }
   }
-  const codeFontSize = FONT_SIZE * 0.86;
+  const codeFontSize = fontSize * 0.86;
   const estimated = Math.ceil(
     maxColumns * codeFontSize * 0.72 + codeFontSize * 2,
   );
@@ -396,7 +439,11 @@ function renderParagraphContent(
   document: GuestStoryDocument,
   index: number,
   marksMap: ReadonlyMap<number, ReadonlyArray<PassageInk>>,
+  appearance: ReadingAppearance,
+  ink: string,
 ) {
+  const style = readingParagraphStyle(appearance);
+  const { fontSize } = style;
   const text = document.paragraphs[index];
   if (text === undefined) return false;
   const look = document.looks?.[String(index)];
@@ -410,8 +457,7 @@ function renderParagraphContent(
       look,
       marks,
       wash: document.marks.has(index),
-      theme: "paper",
-      fontSize: FONT_SIZE,
+      ...style,
       accessibilityHint: "Double-tap to open margin note",
     },
     onOpenMargin: (event) =>
@@ -449,7 +495,7 @@ function renderParagraphContent(
         h.view
           .prop("testID", `guest-reader-block-heading-${index}`)
           .prop("role", "heading")
-          .style({ paddingTop: Math.round(FONT_SIZE * 0.6) })
+          .style({ paddingTop: Math.round(fontSize * 0.6) })
           .children(paragraphElement),
       quote: () =>
         h.view
@@ -467,7 +513,7 @@ function renderParagraphContent(
             flexDirection: "row",
             alignItems: "flex-start",
             gap: 10,
-            paddingLeft: Math.min(Math.max(depth, 0), 4) * FONT_SIZE,
+            paddingLeft: Math.min(Math.max(depth, 0), 4) * fontSize,
           })
           .children(
             h.text
@@ -475,10 +521,10 @@ function renderParagraphContent(
               .prop("accessibilityElementsHidden", marker === "•")
               .prop("importantForAccessibility", marker === "•" ? "no" : "auto")
               .style({
-                minWidth: FONT_SIZE,
+                minWidth: fontSize,
                 textAlign: "right",
-                color: "#5e6659",
-                fontSize: FONT_SIZE,
+                color: ink,
+                fontSize,
                 fontVariant: ["tabular-nums"],
               })
               .children(marker),
@@ -491,13 +537,14 @@ function renderParagraphContent(
           .prop("showsHorizontalScrollIndicator", false)
           .contentContainerStyle({ flexGrow: 1 })
           .style({
-            backgroundColor: "#ebe6dc",
+            borderWidth: 1,
+            borderColor: "#d8d2c5",
             borderRadius: 8,
           })
           .children(
             h.view.style({ padding: 14 }).children(
               paragraphElement.style({
-                width: codeParagraphWidth(text),
+                width: codeParagraphWidth(text, fontSize),
               }),
             ),
           ),
@@ -556,6 +603,8 @@ function renderRow(
   document: GuestStoryDocument,
   row: ReadonlyArray<number>,
   marksMap: ReadonlyMap<number, ReadonlyArray<PassageInk>>,
+  appearance: ReadingAppearance,
+  ink: string,
 ) {
   if (row.length === 1) {
     const index = row[0];
@@ -563,7 +612,7 @@ function renderRow(
     return h.view
       .style({ paddingBottom: 18, gap: 10 })
       .children(
-        renderParagraphContent(h, document, index, marksMap),
+        renderParagraphContent(h, document, index, marksMap, appearance, ink),
         renderMarginIndicator(h, document, index),
       );
   }
@@ -590,7 +639,16 @@ function renderRow(
           h.view
             .key(`cell-${index}`)
             .style({ flex: 1 })
-            .children(renderParagraphContent(h, document, index, marksMap)),
+            .children(
+              renderParagraphContent(
+                h,
+                document,
+                index,
+                marksMap,
+                appearance,
+                ink,
+              ),
+            ),
         ),
       ),
     ...row.map((index) => renderMarginIndicator(h, document, index)),
@@ -719,6 +777,9 @@ export const GuestReaderScreen = ReaderDefinition.make({
       selection: null,
       margin: null,
       nextMarginMountVersion: 1,
+      appearance: DEFAULT_READING_APPEARANCE,
+      systemScheme: "light",
+      showingAppearance: false,
     }).run(
       LoadGuestDocument.make({
         attemptId: 1,
@@ -917,6 +978,14 @@ export const GuestReaderScreen = ReaderDefinition.make({
         PendingReaderExit.CloseSheet(),
       );
     },
+    AppearanceOpened: ($) => $.evolve({ showingAppearance: true }),
+    AppearanceClosed: ($) => $.evolve({ showingAppearance: false }),
+    AppearanceObserved: ($, { appearance }) => $.evolve({ appearance }),
+    AppearancePicked: ($, { appearance }) =>
+      $.evolve({ appearance }).run(
+        KeepReadingAppearance.make({ appearance }).pipe(Command.asNoop),
+      ),
+    SystemSchemeChanged: ($, { scheme }) => $.evolve({ systemScheme: scheme }),
     MarginEditorEvent: ($, { event }) => {
       const margin = $.model.margin;
       if (margin === null) return $;
@@ -1169,15 +1238,24 @@ export const GuestReaderScreen = ReaderDefinition.make({
   subscriptions: ({ props }) => {
     const isActive = props.active !== false;
     return [
+      isActive && watchReadingAppearance,
+      isActive &&
+        Appearance.onChange((scheme) =>
+          Message.SystemSchemeChanged({ scheme }),
+        ),
       isActive && watchReadingLibrary,
       isActive && BackHandler.onPress(() => Message.SystemBackPressed()),
     ];
   },
   view: (h, model) => {
     const showBack = h.props.canGoBack !== false;
+    const loaded = model.loadState._tag === "Loaded";
+    const palette = readingPalette(model.appearance.theme, model.systemScheme);
+    const page = loaded ? palette.page : "#f6f3ec";
+    const ink = loaded ? palette.ink : PAPER_INK;
 
     return SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
+      .style({ flex: 1, backgroundColor: page })
       .children(
         h.view
           .style({
@@ -1195,15 +1273,25 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 props: {
                   label: "Downloads",
                   bezel: "plain",
-                  tint: PAPER_INK,
+                  tint: ink,
                   accessibilityLabel: "Back to downloads",
                 },
                 onActivate: Message.HeaderBackPressed(),
               }).prop("testID", "guest-reader-back"),
             h.text
               .prop("testID", "guest-reader-offline-badge")
-              .style({ color: "#5e6659", fontSize: 13 })
+              .style({ color: ink, fontSize: 13 })
               .children("On this device"),
+            loaded &&
+              Button(h, {
+                props: {
+                  label: "Aa",
+                  bezel: "plain",
+                  tint: ink,
+                  accessibilityLabel: "Reading style",
+                },
+                onActivate: Message.AppearanceOpened(),
+              }).prop("testID", "guest-reader-appearance"),
           ),
         ReaderLoadState.match(model.loadState, {
           Loading: () =>
@@ -1302,7 +1390,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 h.text
                   .prop("testID", "guest-reader-source")
                   .style({
-                    color: "#5e6659",
+                    color: ink,
                     fontSize: 14,
                     fontWeight: "600",
                   })
@@ -1311,7 +1399,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                   .prop("testID", "guest-reader-title")
                   .prop("role", "heading")
                   .style({
-                    color: "#252b22",
+                    color: ink,
                     fontSize: 30,
                     fontWeight: "700",
                     lineHeight: 36,
@@ -1321,7 +1409,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                   h.text
                     .prop("testID", "guest-reader-summary")
                     .style({
-                      color: "#5e6659",
+                      color: ink,
                       fontSize: 16,
                       lineHeight: 23,
                     })
@@ -1329,7 +1417,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 noteCount > 0 &&
                   h.text
                     .prop("testID", "guest-reader-note-count")
-                    .style({ color: "#5e6659", fontSize: 13 })
+                    .style({ color: ink, fontSize: 13 })
                     .children(
                       noteCount === 1
                         ? "1 margin note"
@@ -1347,7 +1435,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                         h.text
                           .prop("testID", "guest-reader-empty-body")
                           .style({
-                            color: "#5e6659",
+                            color: ink,
                             fontSize: 16,
                             lineHeight: 24,
                           })
@@ -1387,7 +1475,16 @@ export const GuestReaderScreen = ReaderDefinition.make({
                                   .style({ paddingHorizontal: 24 }),
                                 index: rowIndex,
                               })
-                              .children(renderRow(h, document, row, marksMap));
+                              .children(
+                                renderRow(
+                                  h,
+                                  document,
+                                  row,
+                                  marksMap,
+                                  model.appearance,
+                                  ink,
+                                ),
+                              );
                           }),
                         ),
                   }),
@@ -1415,6 +1512,30 @@ export const GuestReaderScreen = ReaderDefinition.make({
                     : model.margin.target,
                 onEmit: (event) => Message.MarginEditorEvent({ event }),
               }),
+            ),
+        model.showingAppearance &&
+          Modal(h, {
+            presentationStyle: "pageSheet",
+            animationType: "slide",
+            allowSwipeDismissal: false,
+            onRequestClose: Message.AppearanceClosed(),
+          })
+            .prop("testID", "guest-reader-appearance-modal")
+            .children(
+              SafeArea(h)
+                .style({ flex: 1, backgroundColor: page })
+                .children(
+                  Button(h, {
+                    props: { label: "Done", bezel: "plain", tint: ink },
+                    onActivate: Message.AppearanceClosed(),
+                  }).prop("testID", "guest-reader-appearance-done"),
+                  ReadingAppearancePanel(h, {
+                    key: "reading-appearance",
+                    props: { appearance: model.appearance },
+                    onEmit: ({ appearance }) =>
+                      Message.AppearancePicked({ appearance }),
+                  }),
+                ),
             ),
       );
   },

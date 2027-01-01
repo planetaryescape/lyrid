@@ -247,7 +247,7 @@ const ReaderHost = Native.component({
 
 describe("GuestReaderScreen (Scene)", () => {
   it.effect(
-    "drives retry, paper theme, block framing, UTF-16 marks, stale fencing, clean-editor remount, and CloseCancelled guards",
+    "drives retry, the default theme, block framing, UTF-16 marks, stale fencing, clean-editor remount, and CloseCancelled guards",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSyntheticHarness();
@@ -360,9 +360,9 @@ describe("GuestReaderScreen (Scene)", () => {
           .expect(Locator.testId("guest-reader-table-row-6"))
           .toExist();
 
-        // ParagraphView explicitly uses theme "paper" so text remains readable in iOS Dark Mode.
+        // The default "auto" theme follows the device, with the reader page colored to match.
         const p0 = scene.get(Locator.testId("guest-reader-paragraph-0"));
-        expect(p0.props?.theme).toBe("paper");
+        expect(p0.props?.theme).toBe("auto");
 
         // Code blocks keep horizontal scrolling with a finite nonzero width on native ParagraphView.
         const codeBlock = scene.get(
@@ -377,7 +377,7 @@ describe("GuestReaderScreen (Scene)", () => {
         const p4 = scene.get(Locator.testId("guest-reader-paragraph-4"));
         expect(p4.props).toMatchObject({
           testID: "guest-reader-paragraph-4",
-          theme: "paper",
+          theme: "auto",
           text: "if x {\n  y\n}",
           block: { kind: "code" },
           selectable: true,
@@ -706,7 +706,7 @@ describe("GuestReaderScreen (Scene)", () => {
 
 describe("GuestReaderScreen (Integrated Play)", () => {
   it.effect(
-    "isolates account stories, handles empty stories, and virtualizes long articles with paper theme",
+    "isolates account stories, handles empty stories, and virtualizes long articles with the default theme",
     () =>
       Effect.gen(function* () {
         const longStory = yield* decodeStory(
@@ -769,7 +769,7 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           expect(
             play.root.get(Locator.testId("guest-reader-paragraph-0")).props
               ?.theme,
-          ).toBe("paper");
+          ).toBe("auto");
           expect(
             play.root.query(Locator.testId("guest-reader-paragraph-119")),
           ).toBeUndefined();
@@ -962,6 +962,88 @@ describe("GuestReaderScreen (Integrated Play)", () => {
           expect(
             play.root.get(Locator.testId("margin-note-input")).props?.value,
           ).toBe("Saved after disk space cleared");
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "highlights and restyles under an open draft, and keeps both after reopening",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSyntheticHarness();
+        const paragraph = Locator.testId("guest-reader-paragraph-2");
+        const highlight = Locator.testId("margin-note-highlight");
+        const input = Locator.testId("margin-note-input");
+        const press = {
+          locationX: 0,
+          locationY: 0,
+          pageX: 0,
+          pageY: 0,
+          timestamp: 0,
+        };
+        const openMargin = {
+          version: PARAGRAPH_EVENT_VERSION,
+          storyId: FERRY_GUEST_ID,
+          textVersion: 1,
+          paragraphIndex: 2,
+        };
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* play.fire(paragraph, "openMargin", openMargin);
+          yield* play.fire(input, "input", { value: "Half a thought" });
+
+          harness.setCommitFailure("disk_full");
+          yield* play.fire(highlight, "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-highlight-failed"))
+            .toExist();
+          expect(play.root.get(paragraph).props?.wash).toBe(false);
+
+          harness.setCommitFailure(undefined);
+          yield* play.fire(highlight, "activate", {});
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.wash).toBe(true);
+
+          yield* play.fire(
+            Locator.testId("guest-reader-appearance"),
+            "activate",
+            {},
+          );
+          yield* play.fire(
+            Locator.testId("reading-appearance-sepia"),
+            "press",
+            press,
+          );
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.theme).toBe("sepia");
+          expect(play.root.get(input).props?.value).toBe("Half a thought");
+
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props).toMatchObject({
+            wash: true,
+            theme: "sepia",
+          });
+          yield* play.fire(
+            Locator.testId("guest-reader-margin-indicator-2"),
+            "press",
+            { x: 0, y: 0 },
+          );
+          yield* play.fire(highlight, "activate", {});
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.wash).toBe(false);
         }).pipe(Effect.provide(harness.makeRuntimeLayer()));
       }).pipe(Effect.scoped),
   );

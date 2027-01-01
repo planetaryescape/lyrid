@@ -12,6 +12,7 @@ import type { LoadGuestDocument } from "../reader/GuestReaderCommand";
 import type {
   LoadMarginNote,
   SaveMarginNote,
+  SetParagraphHighlight,
 } from "../reader/MarginNoteCommand";
 import { GuestLibraryRoute } from "./GuestLibraryRoute";
 import { GuestReaderRoute } from "./GuestReaderRoute";
@@ -92,6 +93,7 @@ export const AppRoot = Native.component({
         | LoadGuestDocument
         | LoadMarginNote
         | SaveMarginNote
+        | SetParagraphHighlight
         | Router.Retry
       > => {
         const canGoBack = entries[0].id !== entry.id;
