@@ -1,0 +1,294 @@
+import { Effect, Schema } from "effect";
+import type { AccountApi } from "../../account/AccountApi";
+
+export const Shelf = Schema.Literals([
+  "upNext",
+  "inProgress",
+  "saved",
+  "loved",
+  "finished",
+  "books",
+]);
+export type Shelf = typeof Shelf.Type;
+
+export const shelfNames: Record<Shelf, string> = {
+  upNext: "Up next",
+  inProgress: "In progress",
+  saved: "Saved",
+  loved: "Loved",
+  finished: "Finished",
+  books: "Books",
+};
+
+export const shelfEmpty: Record<Shelf, string> = {
+  upNext: "Nothing is waiting to be read.",
+  inProgress: "You are not part way through anything.",
+  saved: "You haven't saved anything yet.",
+  loved: "No loved articles yet.",
+  finished: "Rate a piece after you read it. It will show here.",
+  books: "You have no unfinished books.",
+};
+
+export const Row = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  detail: Schema.String,
+  note: Schema.String,
+  minutes: Schema.NullOr(Schema.Number),
+});
+export type Row = typeof Row.Type;
+
+export const Request = Schema.Struct({
+  shelf: Shelf,
+  term: Schema.String,
+  byTopic: Schema.Boolean,
+  cursor: Schema.NullOr(Schema.String),
+});
+export type Request = typeof Request.Type;
+
+const Text = Schema.optionalKey(Schema.NullOr(Schema.String));
+const Minutes = Schema.optionalKey(Schema.NullOr(Schema.Number));
+
+function paged<S extends Schema.Top>(item: S) {
+  return Schema.Struct({
+    page: Schema.Array(item),
+    isDone: Schema.Boolean,
+    continueCursor: Schema.String,
+  });
+}
+
+const Queued = Schema.Struct({
+  _id: Schema.String,
+  title: Schema.String,
+  source: Text,
+  minutes: Minutes,
+  reading: Schema.optionalKey(Schema.Boolean),
+});
+const Kept = Schema.Struct({
+  article: Schema.Struct({
+    _id: Schema.String,
+    title: Schema.String,
+    author: Text,
+    source: Text,
+    estimatedReadMinutes: Minutes,
+    reading: Schema.optionalKey(Schema.Boolean),
+  }),
+});
+const Impressions = Schema.Array(
+  Schema.Struct({
+    articleId: Schema.String,
+    title: Schema.String,
+    author: Text,
+    rating: Minutes,
+    tags: Schema.Array(Schema.String),
+    note: Text,
+  }),
+);
+const Continue = Schema.Struct({
+  item: Schema.NullOr(
+    Schema.Struct({
+      article: Schema.Struct({ _id: Schema.String, title: Schema.String }),
+      scrollPercent: Schema.Number,
+      remainingMinutes: Minutes,
+    }),
+  ),
+});
+const Match = Schema.Struct({
+  articleId: Schema.String,
+  title: Schema.String,
+  author: Text,
+  source: Text,
+  minutes: Minutes,
+  status: Text,
+});
+const Tagged = Schema.Struct({
+  _id: Schema.String,
+  title: Schema.String,
+  author: Text,
+  minutes: Minutes,
+  finished: Schema.Boolean,
+  reading: Schema.Boolean,
+});
+
+function makeRow(
+  id: string,
+  title: string,
+  minutes: number | null | undefined,
+  details: ReadonlyArray<string | false | null | undefined>,
+  note = "",
+): Row {
+  const length = minutes ? `${Math.ceil(minutes)} min` : "";
+  return {
+    id,
+    title,
+    minutes: minutes ?? null,
+    detail: [...details, length].filter(Boolean).join(" · "),
+    note,
+  };
+}
+
+type Api = (typeof AccountApi)["Service"];
+interface Result {
+  readonly rows: ReadonlyArray<Row>;
+  readonly cursor: string | null;
+}
+
+const options = (numItems: number, cursor: string | null) => ({
+  paginationOpts: { numItems, cursor },
+});
+
+const nextCursor = (result: {
+  readonly isDone: boolean;
+  readonly continueCursor: string;
+}) => (result.isDone ? null : result.continueCursor);
+
+function search(api: Api, term: string) {
+  const query = term.slice(0, 2000);
+  if (query.length < 2) {
+    return Effect.succeed<Result>({ rows: [], cursor: null });
+  }
+  const results = Schema.Array(Match);
+  return Effect.all(
+    [
+      api.query("titleSearch:matchTitles", { query }, results),
+      api.query("titleSearch:matchText", { query }, results),
+    ],
+    { concurrency: 2 },
+  ).pipe(
+    Effect.map(([titles, text]): Result => {
+      const matches = new Map(
+        [...titles, ...text].map((item) => [item.articleId, item]),
+      );
+      return {
+        cursor: null,
+        rows: [...matches.values()].map((item) =>
+          makeRow(item.articleId, item.title, item.minutes, [
+            item.source || item.author,
+            item.status,
+          ]),
+        ),
+      };
+    }),
+  );
+}
+
+function fetchPage(api: Api, request: Request) {
+  const { shelf, term, byTopic, cursor } = request;
+  if (term !== "" && !byTopic) return search(api, term);
+  if (term !== "") {
+    return api
+      .query(
+        "tags:articlesForTopic",
+        { topic: term, ...options(12, cursor) },
+        paged(Tagged),
+      )
+      .pipe(
+        Effect.map((result): Result => ({
+          cursor: nextCursor(result),
+          rows: result.page.map((item) =>
+            makeRow(item._id, item.title, item.minutes, [
+              item.author,
+              item.reading && "Reading",
+              item.finished && "Finished",
+            ]),
+          ),
+        })),
+      );
+  }
+  switch (shelf) {
+    case "upNext":
+    case "books":
+      return api
+        .query(
+          "home:upNextPage",
+          {
+            ...options(12, cursor),
+            kind: shelf === "books" ? "books" : "all",
+          },
+          paged(Queued),
+        )
+        .pipe(
+          Effect.map((result): Result => ({
+            cursor: nextCursor(result),
+            rows: result.page.map((item) =>
+              makeRow(item._id, item.title, item.minutes, [
+                item.source,
+                item.reading && "Reading",
+              ]),
+            ),
+          })),
+        );
+    case "saved":
+    case "loved":
+      return api
+        .query(
+          shelf === "saved" ? "savedArticles:page" : "lovedArticles:page",
+          options(12, cursor),
+          paged(Kept),
+        )
+        .pipe(
+          Effect.map((result): Result => ({
+            cursor: nextCursor(result),
+            rows: result.page.map(({ article }) =>
+              makeRow(
+                article._id,
+                article.title,
+                article.estimatedReadMinutes,
+                [
+                  article.author || article.source,
+                  article.reading && "Reading",
+                ],
+              ),
+            ),
+          })),
+        );
+    case "finished":
+      return api.query("impressions:listRecent", {}, Impressions).pipe(
+        Effect.map((items): Result => ({
+          cursor: null,
+          rows: items.map((item) =>
+            makeRow(
+              item.articleId,
+              item.title,
+              null,
+              [
+                item.author,
+                item.rating ? `Rated ${item.rating} of 5` : "",
+                item.tags.join(", "),
+              ],
+              item.note ?? "",
+            ),
+          ),
+        })),
+      );
+    case "inProgress":
+      return api.query("sessions:getContinue", {}, Continue).pipe(
+        Effect.map(({ item }): Result => ({
+          cursor: null,
+          rows: item
+            ? [
+                makeRow(
+                  item.article._id,
+                  item.article.title,
+                  item.remainingMinutes,
+                  [`${Math.round(item.scrollPercent)}% read`],
+                ),
+              ]
+            : [],
+        })),
+      );
+  }
+}
+
+export function fetchRows(
+  api: Api,
+  request: Request,
+): ReturnType<typeof fetchPage> {
+  return fetchPage(api, request).pipe(
+    Effect.flatMap((result) =>
+      result.rows.length === 0 && result.cursor !== null
+        ? fetchRows(api, { ...request, cursor: result.cursor })
+        : Effect.succeed(result),
+    ),
+  );
+}

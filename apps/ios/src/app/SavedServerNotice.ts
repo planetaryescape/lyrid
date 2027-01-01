@@ -44,7 +44,7 @@ export const SavedServerNotice = Native.component({
             Loading: () =>
               "Reading the saved server. You can keep using the app offline.",
             Missing: () =>
-              "No saved server. The hosted address is a suggestion, not a checked selection.",
+              "No server chosen yet.",
             Saved: ({ origin }) =>
               `Saved server: ${Redacted.value(origin)}. Check it before signing in.`,
             ReadFailed: ({ reason }) => failureText[reason],

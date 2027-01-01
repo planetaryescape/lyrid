@@ -214,7 +214,7 @@ export const ServerScreen = Native.component({
               .style({ color: "#252b22", fontSize: 32 })
               .children("Choose a server"),
             h.text.children(
-              "Check the hosted server or enter your own. No sign-in details are needed. Nothing connects until you check.",
+              "Enter the address of your Lyrid server, then check it.",
             ),
             SavedServerNotice(h, {
               key: "saved-server",
@@ -256,7 +256,7 @@ export const ServerScreen = Native.component({
               .children(
                 Status.match(model.status, {
                   Idle: () =>
-                    "Ready to check. You can keep using the app offline.",
+                    "You can keep reading on this device without a server.",
                   Checking: () => "Checking server…",
                   Cancelled: () => "Check cancelled. You can retry when ready.",
                   Failed: ({ reason }) => selectionFailureText[reason],
@@ -316,7 +316,7 @@ export const ServerScreen = Native.component({
               onActivate: Message.Cancel(),
             }).prop("testID", "cancel-server-check"),
             Button(h, {
-              props: { label: "Back to runtime", bezel: "plain" },
+              props: { label: "Back", bezel: "plain" },
               onActivate: Message.Leave(),
             }).prop("testID", "back-from-server"),
           ),
