@@ -45,16 +45,26 @@ export type ParagraphNoteDecision =
       readonly _tag: "Settled" | "Pending" | "Uncertain" | "Unplaced";
     });
 
+type SentDecision<D extends ParagraphNoteDecision> = Omit<D, "story"> & {
+  readonly story: { readonly sync: Pick<ReaderSync, "noteRows"> };
+};
+
 export type ParagraphNoteAcknowledgement =
   | {
       readonly _tag: "Created";
-      readonly decision: CreateParagraphNote;
+      readonly decision: SentDecision<CreateParagraphNote>;
       readonly noteId: string;
       readonly body: { readonly content: string } | null;
       readonly nextKey: SwiftUuid;
     }
-  | { readonly _tag: "Updated"; readonly decision: UpdateParagraphNote }
-  | { readonly _tag: "Removed"; readonly decision: RemoveParagraphNote };
+  | {
+      readonly _tag: "Updated";
+      readonly decision: SentDecision<UpdateParagraphNote>;
+    }
+  | {
+      readonly _tag: "Removed";
+      readonly decision: SentDecision<RemoveParagraphNote>;
+    };
 
 function noteHTML(words: string): string {
   return `<p>${words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>")}</p>`;

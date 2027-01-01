@@ -172,7 +172,31 @@ export interface PreparedAccountParagraphNote extends LocalSave {
   readonly accountEpoch: AccountEpoch;
   readonly scope: ArticleAccess | BookUnitAccess;
   readonly action: AccountParagraphNoteAction;
+  readonly acknowledgement?: AccountParagraphNoteReceipt;
 }
+
+export const AccountParagraphNoteReceipt = Schema.Symbol.pipe(
+  Schema.brand("AccountParagraphNoteReceipt"),
+);
+export type AccountParagraphNoteReceipt =
+  typeof AccountParagraphNoteReceipt.Type;
+
+export interface AcknowledgeAccountParagraphNoteInput {
+  readonly receipt: AccountParagraphNoteReceipt;
+  readonly outcome:
+    | {
+        readonly _tag: "Created";
+        readonly noteId: string;
+        readonly body: { readonly content: string } | null;
+        readonly nextKey: SwiftUuid;
+      }
+    | { readonly _tag: "Updated" | "Removed" };
+}
+
+export class LibraryNoteReconciliationRequired extends Schema.TaggedError<
+  LibraryNoteReconciliationRequired,
+  { readonly brand: unique symbol }
+>()("Library.NoteReconciliationRequired", {}) {}
 
 export const UnsentLibraryChanges = Schema.Struct({
   revision: StoreRevision,
