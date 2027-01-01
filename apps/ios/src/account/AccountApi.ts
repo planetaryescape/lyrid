@@ -9,6 +9,7 @@ import { AccountSessionHost } from "../app/AccountSessionHost";
 import type { AuthSessionInterface } from "../auth/AuthSession";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
 import { ServerDiscovery } from "../discovery/ServerDiscovery";
+import { postJson } from "./postJson";
 
 /** A failed account request. `message` is plain text that a screen can show. */
 export class AccountApiError extends Schema.TaggedError<
@@ -103,35 +104,24 @@ export const AccountApiLive = Layer.effect(
           ),
         );
       const { server } = yield* session.currentState;
-      const response = yield* Effect.tryPromise({
-        try: (signal) =>
-          fetch(`${server.convexUrl}/api/${kind}`, {
-            method: "POST",
-            credentials: "omit",
-            signal,
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${Redacted.value(credential.token)}`,
-            },
-            body: JSON.stringify({
-              path,
-              format: "convex_encoded_json",
-              args: [
-                convexToJson(
-                  Object.fromEntries(
-                    Object.entries(args).flatMap(([key, value]) =>
-                      value === undefined ? [] : [[key, value]],
-                    ),
-                  ),
+      const response = yield* postJson(
+        `${server.convexUrl}/api/${kind}`,
+        credential.token,
+        {
+          path,
+          format: "convex_encoded_json",
+          args: [
+            convexToJson(
+              Object.fromEntries(
+                Object.entries(args).flatMap(([key, value]) =>
+                  value === undefined ? [] : [[key, value]],
                 ),
-              ],
-            }),
-          }).then(async (reply) => ({
-            status: reply.status,
-            body: await reply.text(),
-          })),
-        catch: () => offline,
-      }).pipe(
+              ),
+            ),
+          ],
+        },
+      ).pipe(
+        Effect.mapError(() => offline),
         Effect.timeoutOrElse({
           duration: kind === "action" ? "3 minutes" : "30 seconds",
           orElse: () => Effect.fail(offline),
