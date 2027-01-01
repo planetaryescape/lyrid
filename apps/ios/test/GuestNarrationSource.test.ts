@@ -131,3 +131,18 @@ it("refuses an empty guest document rather than producing an unusable start inde
     Result.fail(new GuestNarrationRejected({ reason: "empty" })),
   );
 });
+
+it("preserves a legacy all-blank array rather than treating it as empty", () => {
+  expect(
+    planGuestNarration(Story.make({ ...guest, paragraphs: ["", " \t\n "] })),
+  ).toEqual(
+    Result.succeed({
+      storyId: guest.id,
+      paragraphs: [
+        { index: 0, text: "" },
+        { index: 1, text: " \t\n " },
+      ],
+      startIndex: 1,
+    }),
+  );
+});
