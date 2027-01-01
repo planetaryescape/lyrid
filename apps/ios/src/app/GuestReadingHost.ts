@@ -41,6 +41,7 @@ export class SelectGuestStory extends Command.Service<SelectGuestStory>()(
   {
     args: { storyId: Schema.Redacted(StoryId) },
     success: Schema.Void,
+    mode: "switch",
   },
 ) {
   static readonly layer = this.toLayer(

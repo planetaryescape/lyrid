@@ -16,6 +16,7 @@ const SpanName = Schema.Literals([
   "App.cancelTwoFactor",
   "App.lifecycle",
   "App.selectGuestStory",
+  "App.openGuestLink",
   "GuestReadingHost.select",
   "Telemetry.flush",
   "AuthSession.restore",

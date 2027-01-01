@@ -70,6 +70,7 @@ export const AppRoot = Native.component({
         | Router.Retry
       > => {
         const canGoBack = entries[0].id !== entry.id;
+        const active = entries[entries.length - 1]?.id === entry.id;
         return AppRoute.match(entry.route, {
           Runtime: () => RuntimeScreen(screen, { key: "runtime" }),
           Build: () => BuildScreen(screen, { key: "build" }),
@@ -80,12 +81,12 @@ export const AppRoot = Native.component({
           GuestLibrary: () =>
             GuestLibraryRoute(screen, {
               key: "guest-library-route",
-              props: { canGoBack },
+              props: { canGoBack, active },
             }),
           GuestReader: () =>
             GuestReaderRoute(screen, {
               key: "guest-reader-route",
-              props: { canGoBack },
+              props: { canGoBack, active },
             }),
         });
       },
