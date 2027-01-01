@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Pressable } from "@effect/ui-native/kit";
+import { Pressable, SafeArea } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../app/Routes";
@@ -13,12 +13,14 @@ export const tabs = [
   { tag: "Settings", label: "More" },
 ] as const;
 
+const sidebarWidth = 200;
+
 const Tab = Schema.Literals(tabs.map(({ tag }) => tag));
 const Message = UiSchema.TaggedEnum({ Select: { tab: Tab } });
 
 export const TabBar = Native.component({
   name: "TabBar",
-  props: Schema.Struct({ current: Schema.String }),
+  props: Schema.Struct({ current: Schema.String, sidebar: Schema.Boolean }),
   model: Schema.Null,
   message: Message,
   restore: false,
@@ -30,17 +32,22 @@ export const TabBar = Native.component({
         ? $
         : $.run(Router.replace(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)),
   },
-  view: (h) =>
-    h.view
+  view: (h) => {
+    const sidebar = h.props.sidebar;
+    const list = h.view
       .prop("role", "tablist")
-      .style({
-        flexDirection: "row",
-        borderTopWidth: 1,
-        borderColor: colors.line,
-        backgroundColor: colors.paper,
-        paddingTop: 10,
-        paddingBottom: 28,
-      })
+      .style(
+        sidebar
+          ? { paddingHorizontal: 12, paddingTop: 16, gap: 4 }
+          : {
+              flexDirection: "row",
+              borderTopWidth: 1,
+              borderColor: colors.line,
+              backgroundColor: colors.paper,
+              paddingTop: 10,
+              paddingBottom: 28,
+            },
+      )
       .children(
         ...tabs.map(({ tag, label }) =>
           Pressable(h, { onPress: Message.Select({ tab: tag }) })
@@ -50,16 +57,37 @@ export const TabBar = Native.component({
             .prop("role", "tab")
             .prop("accessibilityLabel", label)
             .prop("accessibilityState", { selected: h.props.current === tag })
-            .style({ flex: 1, alignItems: "center", paddingVertical: 8 })
+            .style(
+              sidebar
+                ? {
+                    paddingVertical: 12,
+                    paddingHorizontal: 12,
+                    borderRadius: 8,
+                    backgroundColor:
+                      h.props.current === tag ? colors.line : colors.paper,
+                  }
+                : { flex: 1, alignItems: "center", paddingVertical: 8 },
+            )
             .children(
               h.text
                 .style({
                   color: h.props.current === tag ? colors.ink : colors.soft,
-                  fontSize: 15,
+                  fontSize: sidebar ? 17 : 15,
                   fontWeight: h.props.current === tag ? "700" : "400",
                 })
                 .children(label),
             ),
         ),
-      ),
+      );
+    return sidebar
+      ? SafeArea(h)
+          .style({
+            width: sidebarWidth,
+            borderRightWidth: 1,
+            borderColor: colors.line,
+            backgroundColor: colors.paper,
+          })
+          .children(list)
+      : list;
+  },
 });

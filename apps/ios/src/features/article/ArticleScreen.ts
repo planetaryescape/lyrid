@@ -26,6 +26,7 @@ import {
   UnlockDownloads,
   LoadArticle,
   OpenLink,
+  ReloadMarks,
   SavePlace,
 } from "./ArticleCommands";
 import type { TextBlock } from "./ArticleContent";
@@ -33,6 +34,7 @@ import { type Change, LoadedArticle } from "./ArticleData";
 import { Message } from "./ArticleMessage";
 import { blockRow, marksOn } from "./ArticleRows";
 import { paragraphSheet } from "./ArticleSheet";
+import { uuid } from "./ArticleSource";
 
 const IDLE_LIMIT_MS = 60_000;
 
@@ -50,6 +52,7 @@ const Model = Schema.Struct({
   unsaved: Schema.Boolean,
   open: Schema.NullOr(Schema.Finite),
   drafts: Schema.Record(Schema.String, Schema.String),
+  noteKeys: Schema.Record(Schema.String, Schema.String),
   busy: Schema.Boolean,
   showingAppearance: Schema.Boolean,
   locked: Schema.Boolean,
@@ -64,6 +67,7 @@ type Model = typeof Model.Type;
 const Props = Schema.Struct({
   articleId: Schema.String,
   canGoBack: Schema.Boolean,
+  active: Schema.Boolean,
 });
 
 const fresh = {
@@ -172,11 +176,14 @@ const View = Native.component({
     $.set({
       ...fresh,
       drafts: {},
+      noteKeys: {},
       appearance: DEFAULT_READING_APPEARANCE,
       scheme: "light",
     }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex: null })),
-  onPropsChange: (props, previous) =>
-    props.articleId !== previous.articleId ? Message.Retry() : undefined,
+  onPropsChange: (props, previous) => {
+    if (props.articleId !== previous.articleId) return Message.Retry();
+    return props.active && !previous.active ? Message.Returned() : undefined;
+  },
   update: {
     Retry: ($) =>
       $.evolve({ ...fresh }).run(
@@ -235,6 +242,26 @@ const View = Native.component({
       );
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
+    Returned: ($) =>
+      $.model.article === null || $.model.article.offline
+        ? $
+        : $.run(
+            ReloadMarks.make({
+              articleId: $.props.articleId,
+              unitIndex: $.model.article.unitIndex,
+            }),
+          ),
+    Reloaded: ($, { unitIndex, marks, notes }) => {
+      const { article } = $.model;
+      if (article === null || article.unitIndex !== unitIndex) return $;
+      return $.evolve({
+        article: {
+          ...article,
+          marks: marks ?? article.marks,
+          notes: notes ?? article.notes,
+        },
+      });
+    },
     Back: ($) => {
       const { article, unsaved } = $.model;
       const leave = Router.Back.make().pipe(Command.asNoop);
@@ -290,6 +317,7 @@ const View = Native.component({
     Typed: ($, { words }) =>
       $.evolve({
         drafts: { ...$.model.drafts, [draftKey($.model)]: words },
+        noteKeys: { ...$.model.noteKeys, [draftKey($.model)]: "" },
       }),
     Highlight: ($) => {
       const block = openBlock($.model);
@@ -323,13 +351,24 @@ const View = Native.component({
       if (!block || !words || !article) return $;
       const keep = keepDraft($.props.articleId, article, block.index, words);
       if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
+      const key = draftKey($.model);
+      const held = $.model.noteKeys[key] ?? "";
+      const clientKey = held === "" ? uuid() : held;
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
         selectedText: block.text,
         words,
         paragraphIndex: block.index,
+        clientKey,
       });
-      return command ? $.evolve(saving).run(keep).run(command) : $;
+      return command
+        ? $.evolve({
+            ...saving,
+            noteKeys: { ...$.model.noteKeys, [key]: clientKey },
+          })
+            .run(keep)
+            .run(command)
+        : $;
     },
     ToggleLove: ($) => {
       const command = changeCommand($.props.articleId, $.model, {
@@ -366,6 +405,8 @@ const View = Native.component({
         drafts[key]?.trim() === done.words;
       const next = $.evolve({
         busy: false,
+        noteKeys:
+          key !== null ? { ...$.model.noteKeys, [key]: "" } : $.model.noteKeys,
         drafts: sent ? { ...drafts, [key]: "" } : drafts,
         article: {
           ...article,
@@ -375,9 +416,14 @@ const View = Native.component({
           finished: finishedAfter(done._tag, article.finished),
         },
       });
-      return sent && done._tag === "Note"
+      return done._tag === "Note" && key !== null
         ? next.run(
-            keepDraft($.props.articleId, article, done.paragraphIndex, ""),
+            keepDraft(
+              $.props.articleId,
+              article,
+              done.paragraphIndex,
+              sent ? "" : (drafts[key] ?? ""),
+            ),
           )
         : next;
     },
@@ -634,6 +680,7 @@ export const ArticleScreen = Component.provide(
   Layer.mergeAll(
     LoadArticle.layer,
     ChangeArticle.layer,
+    ReloadMarks.layer,
     SavePlace.layer,
     UnlockDownloads.layer,
     KeepDownload.layer,

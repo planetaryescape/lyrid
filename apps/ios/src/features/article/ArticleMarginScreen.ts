@@ -25,6 +25,7 @@ import {
   plainToHtml,
   shortDate,
 } from "../notes/noteText";
+import { uuid } from "./ArticleSource";
 
 const MarginAnnotation = Schema.Struct({
   _id: Schema.String,
@@ -33,6 +34,7 @@ const MarginAnnotation = Schema.Struct({
   articleRefId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   anchorText: Schema.String,
   anchorStartOffset: Schema.Finite,
+  unitIndex: Schema.optionalKey(Schema.Finite),
   content: Schema.String,
   notePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
   noteExcerpt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -45,7 +47,12 @@ const MarginHighlight = Schema.Struct({
   color: Schema.optionalKey(Schema.NullOr(Schema.String)),
   text: Schema.String,
   createdAt: Schema.Finite,
+  unitIndex: Schema.optionalKey(Schema.Finite),
 });
+
+const CurrentPart = Schema.NullOr(
+  Schema.Struct({ unitIndex: Schema.NullOr(Schema.Finite) }),
+);
 
 const MarginNote = Schema.Struct({
   _id: Schema.String,
@@ -77,6 +84,7 @@ const Message = UiSchema.TaggedEnum({
     annotations: Schema.Array(MarginAnnotation),
     highlights: Schema.Array(MarginHighlight),
     notes: Schema.Array(MarginNote),
+    unitIndex: Schema.NullOr(Schema.Finite),
   },
   LoadFailed: { message: Schema.String },
   SetTab: { tab: Schema.Finite },
@@ -95,11 +103,14 @@ const Message = UiSchema.TaggedEnum({
   HideDecision: { annotationId: Schema.String, confirmed: Schema.Boolean },
   AnnotationHidden: { annotationId: Schema.String },
   HideFailed: { message: Schema.String },
-  ChangeReplyDraft: { value: Schema.String },
+  ChangeReplyDraft: { annotationId: Schema.String, value: Schema.String },
   SaveReply: { annotationId: Schema.String, anchorText: Schema.String },
-  ReplySaved: {},
-  ReplyFailed: { message: Schema.String },
-  StartNewNote: { quote: Schema.String },
+  ReplySaved: { annotationId: Schema.String },
+  ReplyFailed: { annotationId: Schema.String, message: Schema.String },
+  StartNewNote: {
+    quote: Schema.String,
+    unitIndex: Schema.NullOr(Schema.Finite),
+  },
   CancelNewNote: {},
   ChangeNewQuote: { value: Schema.String },
   ChangeNewDraft: { value: Schema.String },
@@ -126,7 +137,7 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
       (api) =>
         ({ articleId }) =>
           Effect.gen(function* () {
-            const [headers, rawAnnotations, highlights, notes] =
+            const [headers, rawAnnotations, highlights, notes, part] =
               yield* Effect.all(
                 [
                   fetchArticleHeaders([articleId]).pipe(
@@ -148,8 +159,9 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
                     { articleId },
                     Schema.Array(MarginNote),
                   ),
+                  api.query("readerBootstrap:get", { articleId }, CurrentPart),
                 ],
-                { concurrency: 4 },
+                { concurrency: 5 },
               );
             const annotations = rawAnnotations
               .filter((row) => row.wasDismissed !== true)
@@ -159,6 +171,7 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
               annotations,
               highlights,
               notes,
+              unitIndex: part?.unitIndex ?? null,
             });
           }).pipe(
             Effect.catch((error) =>
@@ -305,6 +318,8 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
       annotationId: Schema.NullOr(Schema.String),
       contentPlain: Schema.String,
       isReply: Schema.Boolean,
+      unitIndex: Schema.NullOr(Schema.Finite),
+      clientKey: Schema.String,
     },
     success: Schema.Union([
       Message.cases.ReplySaved,
@@ -319,7 +334,15 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({ articleId, selectedText, annotationId, contentPlain, isReply }) =>
+        ({
+          articleId,
+          selectedText,
+          annotationId,
+          contentPlain,
+          isReply,
+          unitIndex,
+          clientKey,
+        }) =>
           api
             .mutation(
               "userNotes:create",
@@ -327,6 +350,8 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
                 articleId,
                 selectedText,
                 annotationId: annotationId ?? undefined,
+                unitIndex: unitIndex ?? undefined,
+                clientKey,
                 content: plainToHtml(contentPlain),
                 contentPlain,
               },
@@ -335,10 +360,17 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
             .pipe(
               Effect.match({
                 onSuccess: () =>
-                  isReply ? Message.ReplySaved() : Message.NewNoteSaved(),
+                  isReply
+                    ? Message.ReplySaved({
+                        annotationId: annotationId ?? "",
+                      })
+                    : Message.NewNoteSaved(),
                 onFailure: ({ message }) =>
                   isReply
-                    ? Message.ReplyFailed({ message })
+                    ? Message.ReplyFailed({
+                        annotationId: annotationId ?? "",
+                        message,
+                      })
                     : Message.NewNoteFailed({ message }),
               }),
             ),
@@ -376,7 +408,11 @@ class DeleteMarginItem extends Command.Service<DeleteMarginItem>()(
 
 const ArticleMarginView = Native.component({
   name: "ArticleMarginView",
-  props: Schema.Struct({ articleId: Schema.String, canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    articleId: Schema.String,
+    canGoBack: Schema.Boolean,
+    active: Schema.Boolean,
+  }),
   model: Schema.Struct({
     loading: Schema.Boolean,
     loaded: Schema.Boolean,
@@ -389,9 +425,15 @@ const ArticleMarginView = Native.component({
     expandedAnnotationId: Schema.NullOr(Schema.String),
     refArticle: Schema.NullOr(ReferencedArticle),
     keptAnnotationIds: Schema.Array(Schema.String),
-    replyDraft: Schema.String,
-    savingReply: Schema.Boolean,
-    replyProblem: Schema.NullOr(Schema.String),
+    unitIndex: Schema.NullOr(Schema.Finite),
+    replyDrafts: Schema.Record(Schema.String, Schema.String),
+    replyKeys: Schema.Record(Schema.String, Schema.String),
+    savingReplyId: Schema.NullOr(Schema.String),
+    replyProblem: Schema.NullOr(
+      Schema.Struct({ annotationId: Schema.String, message: Schema.String }),
+    ),
+    newUnitIndex: Schema.NullOr(Schema.Finite),
+    newKey: Schema.String,
     composing: Schema.Boolean,
     newQuote: Schema.String,
     newDraft: Schema.String,
@@ -416,9 +458,13 @@ const ArticleMarginView = Native.component({
       expandedAnnotationId: null,
       refArticle: null,
       keptAnnotationIds: [],
-      replyDraft: "",
-      savingReply: false,
+      unitIndex: null,
+      replyDrafts: {},
+      replyKeys: {},
+      savingReplyId: null,
       replyProblem: null,
+      newUnitIndex: null,
+      newKey: "",
       composing: false,
       newQuote: "",
       newDraft: "",
@@ -428,7 +474,7 @@ const ArticleMarginView = Native.component({
       actionProblem: null,
     }).run(LoadMargin.make({ articleId: $.props.articleId })),
   onPropsChange: (props, previous) =>
-    props.articleId !== previous.articleId
+    props.articleId !== previous.articleId || (props.active && !previous.active)
       ? Message.Load({ articleId: props.articleId })
       : undefined,
   update: {
@@ -438,7 +484,7 @@ const ArticleMarginView = Native.component({
         problem: null,
         actionProblem: null,
       }).run(LoadMargin.make({ articleId })),
-    Loaded: ($, { header, annotations, highlights, notes }) =>
+    Loaded: ($, { header, annotations, highlights, notes, unitIndex }) =>
       $.evolve({
         loading: false,
         loaded: true,
@@ -447,6 +493,7 @@ const ArticleMarginView = Native.component({
         annotations,
         highlights,
         notes,
+        unitIndex,
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({
@@ -459,8 +506,6 @@ const ArticleMarginView = Native.component({
         return $.evolve({
           expandedAnnotationId: null,
           refArticle: null,
-          replyDraft: "",
-          replyProblem: null,
         });
       }
       const found = $.model.annotations.find(
@@ -469,8 +514,6 @@ const ArticleMarginView = Native.component({
       return $.evolve({
         expandedAnnotationId: annotationId,
         refArticle: null,
-        replyDraft: "",
-        replyProblem: null,
         actionProblem: null,
       }).run(
         OpenAnnotationDetails.make({
@@ -557,14 +600,27 @@ const ArticleMarginView = Native.component({
       }),
     HideFailed: ($, { message }) =>
       $.evolve({ busyAction: false, actionProblem: message }),
-    ChangeReplyDraft: ($, { value }) =>
-      $.evolve({ replyDraft: value, replyProblem: null }),
+    ChangeReplyDraft: ($, { annotationId, value }) =>
+      $.evolve({
+        replyDrafts: { ...$.model.replyDrafts, [annotationId]: value },
+        replyKeys: { ...$.model.replyKeys, [annotationId]: "" },
+        replyProblem:
+          $.model.replyProblem?.annotationId === annotationId
+            ? null
+            : $.model.replyProblem,
+      }),
     SaveReply: ($, { annotationId, anchorText }) => {
-      if ($.model.savingReply) return $;
-      const trimmed = $.model.replyDraft.trim();
+      if ($.model.savingReplyId !== null) return $;
+      const trimmed = ($.model.replyDrafts[annotationId] ?? "").trim();
       if (trimmed.length === 0) return $;
+      const held = $.model.replyKeys[annotationId] ?? "";
+      const clientKey = held === "" ? uuid() : held;
+      const annotation = $.model.annotations.find(
+        (item) => item._id === annotationId,
+      );
       return $.evolve({
-        savingReply: true,
+        savingReplyId: annotationId,
+        replyKeys: { ...$.model.replyKeys, [annotationId]: clientKey },
         replyProblem: null,
       }).run(
         CreateMarginNote.make({
@@ -573,24 +629,29 @@ const ArticleMarginView = Native.component({
           annotationId,
           contentPlain: trimmed,
           isReply: true,
+          unitIndex: annotation?.unitIndex ?? null,
+          clientKey,
         }),
       );
     },
-    ReplySaved: ($) =>
+    ReplySaved: ($, { annotationId }) =>
       $.evolve({
-        savingReply: false,
-        replyDraft: "",
+        savingReplyId: null,
+        replyDrafts: { ...$.model.replyDrafts, [annotationId]: "" },
+        replyKeys: { ...$.model.replyKeys, [annotationId]: "" },
         replyProblem: null,
       }).run(LoadMargin.make({ articleId: $.props.articleId })),
-    ReplyFailed: ($, { message }) =>
+    ReplyFailed: ($, { annotationId, message }) =>
       $.evolve({
-        savingReply: false,
-        replyProblem: message,
+        savingReplyId: null,
+        replyProblem: { annotationId, message },
       }),
-    StartNewNote: ($, { quote }) =>
+    StartNewNote: ($, { quote, unitIndex }) =>
       $.evolve({
         composing: true,
         newQuote: quote,
+        newUnitIndex: unitIndex,
+        newKey: "",
         newProblem: null,
       }),
     CancelNewNote: ($) =>
@@ -601,15 +662,17 @@ const ArticleMarginView = Native.component({
             newProblem: null,
           }),
     ChangeNewQuote: ($, { value }) =>
-      $.evolve({ newQuote: value, newProblem: null }),
+      $.evolve({ newQuote: value, newKey: "", newProblem: null }),
     ChangeNewDraft: ($, { value }) =>
-      $.evolve({ newDraft: value, newProblem: null }),
+      $.evolve({ newDraft: value, newKey: "", newProblem: null }),
     SaveNewNote: ($) => {
-      if ($.model.savingNew) return $;
+      if ($.model.savingNew || !$.model.loaded) return $;
       const trimmed = $.model.newDraft.trim();
       if (trimmed.length === 0) return $;
+      const clientKey = $.model.newKey === "" ? uuid() : $.model.newKey;
       return $.evolve({
         savingNew: true,
+        newKey: clientKey,
         newProblem: null,
       }).run(
         CreateMarginNote.make({
@@ -618,6 +681,8 @@ const ArticleMarginView = Native.component({
           annotationId: null,
           contentPlain: trimmed,
           isReply: false,
+          unitIndex: $.model.newUnitIndex ?? $.model.unitIndex,
+          clientKey,
         }),
       );
     },
@@ -627,6 +692,8 @@ const ArticleMarginView = Native.component({
         composing: false,
         newQuote: "",
         newDraft: "",
+        newKey: "",
+        newUnitIndex: null,
         newProblem: null,
       }).run(LoadMargin.make({ articleId: $.props.articleId })),
     NewNoteFailed: ($, { message }) =>
@@ -716,7 +783,7 @@ const ArticleMarginView = Native.component({
               model.composing ? "Close new note" : "New note",
               model.composing
                 ? Message.CancelNewNote()
-                : Message.StartNewNote({ quote: "" }),
+                : Message.StartNewNote({ quote: "", unitIndex: null }),
               { primary: !model.composing, disabled: model.savingNew },
             ),
             button(
@@ -1020,10 +1087,13 @@ const ArticleMarginView = Native.component({
                           ),
                         ),
                       h.input
-                        .value(model.replyDraft)
+                        .value(model.replyDrafts[annotation._id] ?? "")
                         .placeholder(invitation)
                         .prop("multiline", true)
-                        .prop("editable", !model.savingReply)
+                        .prop(
+                          "editable",
+                          model.savingReplyId !== annotation._id,
+                        )
                         .prop("accessibilityLabel", invitation)
                         .style({
                           ...inputStyle,
@@ -1031,12 +1101,16 @@ const ArticleMarginView = Native.component({
                           textAlignVertical: "top",
                         })
                         .on("input", ({ value }) =>
-                          Message.ChangeReplyDraft({ value }),
+                          Message.ChangeReplyDraft({
+                            annotationId: annotation._id,
+                            value,
+                          }),
                         ),
-                      model.savingReply && caption(h, "Saving..."),
-                      model.replyProblem !== null &&
-                        alert(h, model.replyProblem),
-                      model.replyProblem !== null &&
+                      model.savingReplyId === annotation._id &&
+                        caption(h, "Saving..."),
+                      model.replyProblem?.annotationId === annotation._id &&
+                        alert(h, model.replyProblem.message),
+                      model.replyProblem?.annotationId === annotation._id &&
                         button(
                           h,
                           "Try again",
@@ -1044,7 +1118,7 @@ const ArticleMarginView = Native.component({
                             annotationId: annotation._id,
                             anchorText: annotation.anchorText,
                           }),
-                          { disabled: model.savingReply },
+                          { disabled: model.savingReplyId !== null },
                         ),
                       button(
                         h,
@@ -1056,8 +1130,9 @@ const ArticleMarginView = Native.component({
                         {
                           primary: true,
                           disabled:
-                            model.savingReply ||
-                            model.replyDraft.trim().length === 0,
+                            model.savingReplyId !== null ||
+                            (model.replyDrafts[annotation._id] ?? "").trim()
+                              .length === 0,
                         },
                       ),
                     ),
@@ -1100,7 +1175,10 @@ const ArticleMarginView = Native.component({
                     button(
                       h,
                       "Add note",
-                      Message.StartNewNote({ quote: mark.text }),
+                      Message.StartNewNote({
+                        quote: mark.text,
+                        unitIndex: mark.unitIndex ?? null,
+                      }),
                     ),
                     button(
                       h,

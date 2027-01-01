@@ -8,6 +8,8 @@ import { AccountSessionHostLive } from "./app/AccountSessionHost";
 import { AccountApiLive } from "./account/AccountApi";
 import { NativeOfflineReaderStoreLive } from "./auth/NativeOfflineReaderStore";
 import { DownloadsLive } from "./downloads/Downloads";
+import { AccountCleanupLive } from "./app/AccountCleanup";
+import { DocumentUploadLive } from "./library/DocumentUpload";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
 import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
@@ -30,7 +32,10 @@ const discoveryLayer = ServerDiscoveryLive.pipe(
 );
 const accountSessionLayer = Layer.merge(
   SelectServer.layer,
-  AccountApiLive,
+  AccountCleanupLive.pipe(
+    Layer.provideMerge(DocumentUploadLive),
+    Layer.provideMerge(AccountApiLive),
+  ),
 ).pipe(
   Layer.provideMerge(AccountSessionHostLive),
   Layer.provide([

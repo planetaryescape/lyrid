@@ -44,6 +44,12 @@ export const Message = UiSchema.TaggedEnum({
     scrolling: Schema.Boolean,
   },
   Saved: { ok: Schema.Boolean },
+  Returned: {},
+  Reloaded: {
+    unitIndex: Schema.NullOr(Schema.Finite),
+    marks: Schema.NullOr(Schema.Array(Mark)),
+    notes: Schema.NullOr(Schema.Array(ArticleNote)),
+  },
   Go: { to: ArticleDestination },
   Turned: { unitIndex: Schema.Finite },
   Opened: { index: Schema.Finite },

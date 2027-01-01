@@ -1,7 +1,12 @@
 import { Native } from "@effect/ui-native";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi, AccountStatus } from "../../account/AccountApi";
+import {
+  AccountApi,
+  AccountApiError,
+  AccountStatus,
+} from "../../account/AccountApi";
+import { watchActiveAccount } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
 import {
   alert,
@@ -65,6 +70,7 @@ const ReadwiseStatus = Schema.Struct({
 });
 
 const SourcesSnapshot = Schema.Struct({
+  account: Schema.NullOr(Schema.String),
   feeds: Schema.Array(FeedSubscription),
   check: Schema.NullOr(FeedCheck),
   suggestions: Schema.Array(FeedSuggestion),
@@ -108,7 +114,9 @@ const Message = UiSchema.TaggedEnum({
   Back: {},
   OpenServer: {},
   OpenSignIn: {},
-  Started: { status: AccountStatus },
+  Started: { status: AccountStatus, account: Schema.NullOr(Schema.String) },
+  BindingChanged: { binding: Schema.NullOr(Schema.Finite) },
+  Recheck: {},
   Loaded: { snapshot: SourcesSnapshot },
   LoadFailed: { message: Schema.String },
   Refresh: {},
@@ -149,8 +157,14 @@ const Message = UiSchema.TaggedEnum({
   ReadwiseDisconnected: { notice: Schema.String, snapshot: SourcesSnapshot },
 });
 
+const accountChanged = new AccountApiError({
+  reason: "failed",
+  message: "Your account changed. Try again.",
+});
+
 const fetchSources = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
+    const account = yield* api.account;
     const [feeds, check, suggestions, readwise] = yield* Effect.all(
       [
         api.query("feeds:list", {}, Schema.Array(FeedSubscription)),
@@ -160,7 +174,9 @@ const fetchSources = (api: typeof AccountApi.Service) =>
       ],
       { concurrency: "unbounded" },
     );
+    if ((yield* api.account) !== account) return yield* accountChanged;
     return {
+      account,
       feeds,
       check,
       suggestions,
@@ -177,7 +193,11 @@ class Start extends Command.Service<Start>()("Sources.start", {
     Effect.map(
       AccountApi,
       (api) => () =>
-        Effect.map(api.start, (status) => Message.Started({ status })),
+        Effect.gen(function* () {
+          const status = yield* api.start;
+          const account = yield* api.account;
+          return Message.Started({ status, account });
+        }),
     ),
   );
 }
@@ -649,66 +669,111 @@ function previewDetail(
   return `${quantity} ${noun} will leave your library.${overlap}${links} ${protectedNote}`;
 }
 
+const SourcesModel = Schema.Struct({
+  status: Schema.NullOr(AccountStatus),
+  account: Schema.NullOr(Schema.String),
+  binding: Schema.NullOr(Schema.Finite),
+  loading: Schema.Boolean,
+  problem: Schema.NullOr(Schema.String),
+  snapshot: Schema.NullOr(SourcesSnapshot),
+  feedUrl: Schema.String,
+  busy: Schema.Boolean,
+  notice: Schema.NullOr(Schema.String),
+  actionProblem: Schema.NullOr(Schema.String),
+  requestedRun: Schema.NullOr(Schema.Finite),
+  removingFeedId: Schema.NullOr(Schema.String),
+  removalChoice: RemovalChoice,
+  removalPreview: Schema.NullOr(FeedPreview),
+  removalPreviewLoading: Schema.Boolean,
+  removalPreviewProblem: Schema.NullOr(Schema.String),
+  removing: Schema.Boolean,
+  removeProblem: Schema.NullOr(Schema.String),
+  readwiseToken: Schema.Redacted(Schema.String),
+  confirmDisconnectReadwise: Schema.Boolean,
+});
+type SourcesModel = typeof SourcesModel.Type;
+
+const emptyAccount: Omit<SourcesModel, "status" | "account" | "binding"> = {
+  loading: false,
+  problem: null,
+  snapshot: null,
+  feedUrl: "",
+  busy: false,
+  notice: null,
+  actionProblem: null,
+  requestedRun: null,
+  removingFeedId: null,
+  removalChoice: "keep",
+  removalPreview: null,
+  removalPreviewLoading: false,
+  removalPreviewProblem: null,
+  removing: false,
+  removeProblem: null,
+  readwiseToken: Redacted.make(""),
+  confirmDisconnectReadwise: false,
+};
+
 const SourcesView = Native.component({
   name: "SourcesView",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
-  model: Schema.Struct({
-    status: Schema.NullOr(AccountStatus),
-    loading: Schema.Boolean,
-    problem: Schema.NullOr(Schema.String),
-    snapshot: Schema.NullOr(SourcesSnapshot),
-    feedUrl: Schema.String,
-    busy: Schema.Boolean,
-    notice: Schema.NullOr(Schema.String),
-    actionProblem: Schema.NullOr(Schema.String),
-    requestedRun: Schema.NullOr(Schema.Finite),
-    removingFeedId: Schema.NullOr(Schema.String),
-    removalChoice: RemovalChoice,
-    removalPreview: Schema.NullOr(FeedPreview),
-    removalPreviewLoading: Schema.Boolean,
-    removalPreviewProblem: Schema.NullOr(Schema.String),
-    removing: Schema.Boolean,
-    removeProblem: Schema.NullOr(Schema.String),
-    readwiseToken: Schema.Redacted(Schema.String),
-    confirmDisconnectReadwise: Schema.Boolean,
+  props: Schema.Struct({
+    canGoBack: Schema.Boolean,
+    active: Schema.Boolean,
   }),
+  model: SourcesModel,
   message: Message,
   restore: false,
 }).make({
   init: ($) =>
     $.set({
       status: null,
-      loading: false,
-      problem: null,
-      snapshot: null,
-      feedUrl: "",
-      busy: false,
-      notice: null,
-      actionProblem: null,
-      requestedRun: null,
-      removingFeedId: null,
-      removalChoice: "keep",
-      removalPreview: null,
-      removalPreviewLoading: false,
-      removalPreviewProblem: null,
-      removing: false,
-      removeProblem: null,
-      readwiseToken: Redacted.make(""),
-      confirmDisconnectReadwise: false,
+      account: null,
+      binding: null,
+      ...emptyAccount,
     }).run(Start.make({})),
+  onPropsChange: (props, previous) =>
+    props.active && !previous.active ? Message.Recheck() : undefined,
+  subscriptions: () => [
+    watchActiveAccount("sources-account", (account) =>
+      Message.BindingChanged({ binding: account?.id ?? null }),
+    ),
+  ],
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     OpenServer: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
     OpenSignIn: ($) =>
       $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
-    Started: ($, { status }) =>
-      status === "signed_in"
-        ? $.evolve({ status, loading: true, problem: null }).run(
+    Started: ($, { status, account }) => {
+      const kept =
+        account === $.model.account || status === "offline"
+          ? $.model
+          : { ...$.model, ...emptyAccount, account };
+      return status === "signed_in"
+        ? $.set({ ...kept, status, loading: true, problem: null }).run(
             LoadSources.make({}),
           )
-        : $.evolve({ status, loading: false, snapshot: null }),
+        : $.set({ ...kept, status, loading: false, snapshot: null });
+    },
+    BindingChanged: ($, { binding }) => {
+      if (binding === $.model.binding) return $;
+      const next = $.evolve({ binding });
+      return $.model.status === null
+        ? next
+        : next.evolve({ status: null, snapshot: null }).run(Start.make({}));
+    },
+    Recheck: ($) =>
+      $.evolve({
+        status: null,
+        snapshot: null,
+        problem: null,
+        removingFeedId: null,
+        removalPreview: null,
+        confirmDisconnectReadwise: false,
+      }).run(Start.make({})),
     Loaded: ($, { snapshot }) => {
+      if (snapshot.account !== $.model.account) {
+        return $.evolve({ status: null, snapshot: null }).run(Start.make({}));
+      }
       const checking = isCheckingNow(snapshot, $.model.requestedRun);
       return $.evolve({
         loading: false,
@@ -719,10 +784,7 @@ const SourcesView = Native.component({
     },
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, problem: message }),
-    Refresh: ($) =>
-      $.model.status === "signed_in"
-        ? $.evolve({ loading: true, problem: null }).run(LoadSources.make({}))
-        : $.evolve({ problem: null }).run(Start.make({})),
+    Refresh: ($) => $.evolve({ problem: null }).run(Start.make({})),
     UrlChanged: ($, { value }) =>
       $.evolve({ feedUrl: value, actionProblem: null }),
     AddFeed: ($) => {
@@ -748,13 +810,15 @@ const SourcesView = Native.component({
       );
     },
     FeedAdded: ($, { notice, cleared, snapshot }) =>
-      $.evolve({
-        busy: false,
-        notice,
-        actionProblem: null,
-        feedUrl: cleared ? "" : $.model.feedUrl,
-        snapshot,
-      }),
+      snapshot.account === $.model.account
+        ? $.evolve({
+            busy: false,
+            notice,
+            actionProblem: null,
+            feedUrl: cleared ? "" : $.model.feedUrl,
+            snapshot,
+          })
+        : $,
     ActionFailed: ($, { message }) =>
       $.evolve({ busy: false, actionProblem: message }),
     CheckNow: ($) => {
@@ -769,12 +833,14 @@ const SourcesView = Native.component({
       );
     },
     CheckStarted: ($, { requestedRun, snapshot }) =>
-      $.evolve({
-        busy: false,
-        requestedRun,
-        snapshot,
-        actionProblem: null,
-      }),
+      snapshot.account === $.model.account
+        ? $.evolve({
+            busy: false,
+            requestedRun,
+            snapshot,
+            actionProblem: null,
+          })
+        : $,
     ToggleFeed: ($, { feedId, title }) =>
       $.model.busy
         ? $
@@ -782,7 +848,9 @@ const SourcesView = Native.component({
             ToggleFeed.make({ feedId, title }),
           ),
     FeedToggled: ($, { snapshot }) =>
-      $.evolve({ busy: false, snapshot, actionProblem: null }),
+      snapshot.account === $.model.account
+        ? $.evolve({ busy: false, snapshot, actionProblem: null })
+        : $,
     KeepSuggestion: ($, { feedId, title }) =>
       $.model.busy
         ? $
@@ -790,7 +858,9 @@ const SourcesView = Native.component({
             KeepSuggestion.make({ feedId, title }),
           ),
     SuggestionKept: ($, { notice, snapshot }) =>
-      $.evolve({ busy: false, notice, snapshot, actionProblem: null }),
+      snapshot.account === $.model.account
+        ? $.evolve({ busy: false, notice, snapshot, actionProblem: null })
+        : $,
     OpenRemoval: ($, { feedId }) =>
       $.model.busy || $.model.removing
         ? $
@@ -854,17 +924,19 @@ const SourcesView = Native.component({
       );
     },
     FeedRemoved: ($, { notice, snapshot }) =>
-      $.evolve({
-        removingFeedId: null,
-        removalPreview: null,
-        removalPreviewLoading: false,
-        removalPreviewProblem: null,
-        removing: false,
-        removeProblem: null,
-        notice,
-        actionProblem: null,
-        snapshot,
-      }),
+      snapshot.account === $.model.account
+        ? $.evolve({
+            removingFeedId: null,
+            removalPreview: null,
+            removalPreviewLoading: false,
+            removalPreviewProblem: null,
+            removing: false,
+            removeProblem: null,
+            notice,
+            actionProblem: null,
+            snapshot,
+          })
+        : $,
     RemoveFailed: ($, { message }) =>
       $.evolve({ removing: false, removeProblem: message }),
     ReadwiseTokenChanged: ($, { value }) =>
@@ -877,13 +949,15 @@ const SourcesView = Native.component({
       );
     },
     ReadwiseConnected: ($, { notice, snapshot }) =>
-      $.evolve({
-        busy: false,
-        notice,
-        actionProblem: null,
-        readwiseToken: Redacted.make(""),
-        snapshot,
-      }),
+      snapshot.account === $.model.account
+        ? $.evolve({
+            busy: false,
+            notice,
+            actionProblem: null,
+            readwiseToken: Redacted.make(""),
+            snapshot,
+          })
+        : $,
     SyncReadwise: ($) =>
       $.model.busy
         ? $
@@ -891,7 +965,9 @@ const SourcesView = Native.component({
             SyncReadwise.make({}),
           ),
     ReadwiseSynced: ($, { notice, snapshot }) =>
-      $.evolve({ busy: false, notice, actionProblem: null, snapshot }),
+      snapshot.account === $.model.account
+        ? $.evolve({ busy: false, notice, actionProblem: null, snapshot })
+        : $,
     AskDisconnectReadwise: ($) =>
       $.model.busy ? $ : $.evolve({ confirmDisconnectReadwise: true }),
     CancelDisconnectReadwise: ($) =>
@@ -906,7 +982,9 @@ const SourcesView = Native.component({
             notice: null,
           }).run(DisconnectReadwise.make({})),
     ReadwiseDisconnected: ($, { notice, snapshot }) =>
-      $.evolve({ busy: false, notice, actionProblem: null, snapshot }),
+      snapshot.account === $.model.account
+        ? $.evolve({ busy: false, notice, actionProblem: null, snapshot })
+        : $,
   },
   view: (h, model) => {
     const snapshot = model.snapshot;

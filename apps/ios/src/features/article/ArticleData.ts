@@ -47,6 +47,7 @@ export const Change = Schema.Union([
     selectedText: Schema.String,
     words: Schema.String,
     paragraphIndex: Schema.Finite,
+    clientKey: Schema.String,
   }),
   Schema.TaggedStruct("Love", { loved: Schema.Boolean }),
   Schema.TaggedStruct("Finish", {}),

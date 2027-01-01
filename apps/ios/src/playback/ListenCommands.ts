@@ -104,6 +104,10 @@ const narrator = Effect.gen(function* () {
   };
 });
 
+export const clearNarrator = Effect.flatMap(narrator, (speech) =>
+  speech.send({ action: "clear" }),
+).pipe(Effect.ignore);
+
 export class OpenListening extends Command.Service<OpenListening>()(
   "Listen.open",
   {

@@ -59,6 +59,7 @@ function makeDevice() {
 
   const api = Layer.succeed(AccountApi, {
     start: Effect.succeed("offline" as const),
+    account: Effect.succeed(null),
     signOut: Effect.die("Unexpected sign out"),
     origin: Effect.die("Unexpected origin request"),
     query: (_path, _args, result) =>

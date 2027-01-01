@@ -14,7 +14,7 @@ import {
   Predicate,
 } from "effect";
 import { AccountSessionHost } from "../app/AccountSessionHost";
-import { sessionHandleFor } from "../auth/AuthModels";
+import { type AuthState, sessionHandleFor } from "../auth/AuthModels";
 import type { AuthSessionInterface } from "../auth/AuthSession";
 import { OfflineReaderStore } from "../auth/NativeOfflineReaderStore";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
@@ -53,6 +53,8 @@ export class AccountApi extends Context.Service<
     /** Restores the saved server and session once the app opens. */
     readonly start: Effect.Effect<AccountStatus>;
     readonly signOut: Effect.Effect<void, AccountApiError>;
+    /** Identifies the signed-in reader on the active server, or null. */
+    readonly account: Effect.Effect<string | null>;
     /** Absolute origin of the active server, for article and share links. */
     readonly origin: Effect.Effect<string, AccountApiError>;
     readonly query: Request;
@@ -60,6 +62,12 @@ export class AccountApi extends Context.Service<
     readonly action: Request;
   }
 >()("@lyrid/ios/AccountApi") {}
+
+export function accountKey(bindingId: number, state: AuthState) {
+  return state._tag === "Authenticated" || state._tag === "RenewalNeeded"
+    ? `${bindingId}:${state.scope.readerId}`
+    : null;
+}
 
 const WireValue = Schema.declare((value: unknown): value is JSONValue =>
   Predicate.isUnknown(value),
@@ -218,8 +226,16 @@ export const AccountApiLive = Layer.effect(
       return Option.isNone(ready) ? ("offline" as const) : yield* restore;
     });
 
+    const account = Effect.gen(function* () {
+      const binding = yield* host.currentBinding;
+      if (Option.isNone(binding)) return null;
+      const session = yield* host.sessionFor(binding.value.id);
+      return accountKey(binding.value.id, yield* session.currentState);
+    }).pipe(Effect.orElseSucceed(() => null));
+
     return AccountApi.of({
       start,
+      account,
       signOut: Effect.flatMap(active, (session) => session.signOut).pipe(
         Effect.mapError(() => failed),
         Effect.asVoid,
