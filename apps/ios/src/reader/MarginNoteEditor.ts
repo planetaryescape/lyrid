@@ -164,6 +164,13 @@ type EditorUpdate = Component.Update<
   MarginNoteEditorProps
 >;
 
+function targetOf(target: MarginNoteTarget): MarginNoteTarget {
+  return {
+    storyId: target.storyId,
+    paragraphIndex: target.paragraphIndex,
+  };
+}
+
 function sameTarget(a: MarginNoteTarget, b: MarginNoteTarget): boolean {
   return (
     a.storyId.toLowerCase() === b.storyId.toLowerCase() &&
@@ -279,28 +286,40 @@ function withWriteState(
   );
 }
 
+function rejectTargetSwitch<R>(
+  step: EditorStep<R>,
+  phase: LoadedEditorPhase,
+  rejectedTarget: MarginNoteTarget,
+): EditorStep<R> {
+  return step.emit(
+    MarginNoteEvents.TargetSwitchCancelled({
+      storyId: phase.storyId,
+      paragraphIndex: phase.paragraphIndex,
+      rejectedTarget: targetOf(rejectedTarget),
+    }),
+  );
+}
+
 function cancelPendingExit<R>(
   step: EditorStep<R>,
   phase: LoadedEditorPhase,
   pendingExit: ExitIntent | null,
+  reconcileProps?: MarginNoteTarget,
 ): EditorStep<R> {
   if (pendingExit === null) return step;
   return ExitIntent.match(pendingExit, {
-    SwitchTarget: ({ target }) =>
-      step.emit(
-        MarginNoteEvents.TargetSwitchCancelled({
-          storyId: phase.storyId,
-          paragraphIndex: phase.paragraphIndex,
-          rejectedTarget: target,
-        }),
-      ),
-    Close: () =>
-      step.emit(
+    SwitchTarget: ({ target }) => rejectTargetSwitch(step, phase, target),
+    Close: () => {
+      const cancelled = step.emit(
         MarginNoteEvents.CloseCancelled({
           storyId: phase.storyId,
           paragraphIndex: phase.paragraphIndex,
         }),
-      ),
+      );
+      return reconcileProps !== undefined && !sameTarget(phase, reconcileProps)
+        ? rejectTargetSwitch(cancelled, phase, reconcileProps)
+        : cancelled;
+    },
   });
 }
 
@@ -458,10 +477,19 @@ function requestExit(
   const cancelSupersededKind = <R>(
     step: EditorStep<R>,
     previousExit: ExitIntent | null,
-  ) =>
-    previousExit !== null && previousExit._tag !== intent._tag
+  ) => {
+    if (!isClose) {
+      return previousExit?._tag === "Close"
+        ? cancelPendingExit(step, phase, previousExit)
+        : step;
+    }
+    if (!sameTarget(phase, $.props)) {
+      return rejectTargetSwitch(step, phase, $.props);
+    }
+    return previousExit?._tag === "SwitchTarget"
       ? cancelPendingExit(step, phase, previousExit)
       : step;
+  };
   const promptExit = (
     nextState: NoteWriteState,
     previousExit: ExitIntent | null,
@@ -479,7 +507,10 @@ function requestExit(
     SavedOnDevice: () => finishNow("saved"),
     Editing: () =>
       hasUnsavedChanges(phase)
-        ? maybeDismiss(startSave($, phase, exitAfter))
+        ? cancelSupersededKind(
+            maybeDismiss(startSave($, phase, exitAfter)),
+            null,
+          )
         : finishNow(phase.hasSaved ? "saved" : "clean"),
     SavingOnDevice: (saving) =>
       cancelSupersededKind(
@@ -767,12 +798,7 @@ export const MarginNoteEditor = EditorDefinition.make({
     }
     return sameTarget(props, previous)
       ? undefined
-      : Message.TargetChanged({
-          target: {
-            storyId: props.storyId,
-            paragraphIndex: props.paragraphIndex,
-          },
-        });
+      : Message.TargetChanged({ target: targetOf(props) });
   },
   update: {
     TargetChanged: ($, { target }) =>
@@ -992,7 +1018,7 @@ export const MarginNoteEditor = EditorDefinition.make({
           ),
         );
         return pending?._tag === "Close"
-          ? cancelPendingExit(step, phase, pending)
+          ? cancelPendingExit(step, phase, pending, $.props)
           : step;
       };
 
@@ -1010,6 +1036,7 @@ export const MarginNoteEditor = EditorDefinition.make({
             withDraft(NoteWriteState.Editing()),
             phase,
             pendingExit,
+            $.props,
           ),
         Conflict: ({ pendingExit }) =>
           cancelPendingExit(
@@ -1023,6 +1050,7 @@ export const MarginNoteEditor = EditorDefinition.make({
             ),
             phase,
             pendingExit,
+            $.props,
           ),
         Editing: () => withDraft(NoteWriteState.Editing()),
         SavedOnDevice: () => withDraft(NoteWriteState.Editing()),
@@ -1105,6 +1133,7 @@ export const MarginNoteEditor = EditorDefinition.make({
               withWriteState($, phase, nextState),
               phase,
               pendingExit,
+              $.props,
             )
           : $;
       return NoteWriteState.match(phase.writeState, {
