@@ -19,8 +19,11 @@ import {
   type UnsupportedLibraryRevision,
 } from "../story/StoryCodec";
 import { StoryId } from "../story/SwiftPrimitives";
+import { ArticleAccess, BookUnitAccess } from "../sync/NoteAccess";
+import { reconcileParagraphNote } from "../sync/ParagraphNoteReconciliation";
 import {
   AccountEpoch,
+  type AccountParagraphNoteAction,
   type AccountLibrarySnapshot,
   type AccountStoryDocument,
   applyParagraphNote,
@@ -33,6 +36,8 @@ import {
   type LibraryOpenError,
   LibraryStoryNotFound,
   type LocalSave,
+  type PrepareAccountParagraphNoteInput,
+  type PreparedAccountParagraphNote,
   projectGuestStoryDocument,
   projectGuestStorySummary,
   type SaveNoteError,
@@ -104,6 +109,10 @@ export interface ReadingLibraryInterface {
     account: LocalAccountKey,
     input: SaveAccountNoteInput,
   ) => Effect.Effect<LocalSave, SaveNoteError>;
+  readonly prepareAccountParagraphNote: (
+    account: LocalAccountKey,
+    input: PrepareAccountParagraphNoteInput,
+  ) => Effect.Effect<PreparedAccountParagraphNote, SaveNoteError>;
   readonly unsentChanges: (
     account: LocalAccountKey,
   ) => Effect.Effect<UnsentLibraryChanges, LibraryLoadError>;
@@ -451,6 +460,80 @@ const runOpen = Effect.fn("ReadingLibrary.open")(function* (
   return projectGuestStoryDocument(entry.story, entry.rank, entry.generation);
 });
 
+const commitNoteStory = Effect.fnUntraced(function* (
+  rt: LibraryRuntime,
+  state: LoadedLibraryState,
+  entry: LoadedEntry,
+  updatedStory: Story,
+  paragraphIndex: number,
+  visibility?: AccountVisibility,
+) {
+  const encodedRow = yield* encodeStoredStoryRow(updatedStory, entry.rank).pipe(
+    Effect.mapError(corruptError),
+  );
+  const upsertRow = {
+    id: entry.rowId,
+    rank: encodedRow.rank,
+    body: encodedRow.body,
+  };
+
+  return yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      if (visibility !== undefined) yield* checkVisibility(rt, visibility);
+      const committed = yield* rt.persistence
+        .commit({
+          _tag: "upsert",
+          expectedRevision: state.revision,
+          rows: [upsertRow],
+        })
+        .pipe(
+          Effect.catch((error) =>
+            visibility === undefined
+              ? Effect.fail(error)
+              : failClosed(rt, error),
+          ),
+        );
+      if (
+        !isStoreRevision(committed.revision) ||
+        committed.revision <= state.revision
+      ) {
+        return yield* failClosed(rt, corruptError());
+      }
+      const nextRevision = committed.revision;
+      const nextGeneration = StoryGeneration.make(nextRevision, {
+        disableChecks: true,
+      });
+      const nextEntries = new Map(state.entries);
+      nextEntries.set(entry.story.id.toLowerCase(), {
+        rowId: entry.rowId,
+        rank: entry.rank,
+        generation: nextGeneration,
+        story: updatedStory,
+        twin: false,
+      });
+      yield* Ref.set(rt.stateRef, {
+        _tag: "Loaded",
+        revision: nextRevision,
+        entries: nextEntries,
+      });
+      if (visibility !== undefined) yield* checkVisibility(rt, visibility);
+      if (visibility === undefined)
+        yield* PubSub.publish(rt.events, {
+          _tag: "NoteSaved",
+          storyId: entry.story.id,
+          paragraphIndex,
+          revision: nextRevision,
+          generation: nextGeneration,
+        });
+      return {
+        _tag: "SavedOnDevice",
+        revision: nextRevision,
+        generation: nextGeneration,
+      } satisfies LocalSave;
+    }),
+  );
+});
+
 const saveNoteUnderVisibility = Effect.fnUntraced(function* (
   rt: LibraryRuntime,
   input: SaveNoteInput,
@@ -497,70 +580,13 @@ const saveNoteUnderVisibility = Effect.fnUntraced(function* (
         } satisfies LocalSave;
       }
 
-      const encodedRow = yield* encodeStoredStoryRow(
+      return yield* commitNoteStory(
+        rt,
+        state,
+        entry,
         updatedStory,
-        entry.rank,
-      ).pipe(Effect.mapError(corruptError));
-      const upsertRow = {
-        id: entry.rowId,
-        rank: encodedRow.rank,
-        body: encodedRow.body,
-      };
-
-      return yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          if (visibility !== undefined) yield* checkVisibility(rt, visibility);
-          const committed = yield* rt.persistence
-            .commit({
-              _tag: "upsert",
-              expectedRevision: state.revision,
-              rows: [upsertRow],
-            })
-            .pipe(
-              Effect.catch((error) =>
-                visibility === undefined
-                  ? Effect.fail(error)
-                  : failClosed(rt, error),
-              ),
-            );
-          if (
-            !isStoreRevision(committed.revision) ||
-            committed.revision <= state.revision
-          ) {
-            return yield* failClosed(rt, corruptError());
-          }
-          const nextRevision = committed.revision;
-          const nextGeneration = StoryGeneration.make(nextRevision, {
-            disableChecks: true,
-          });
-          const nextEntries = new Map(state.entries);
-          nextEntries.set(key, {
-            rowId: entry.rowId,
-            rank: entry.rank,
-            generation: nextGeneration,
-            story: updatedStory,
-            twin: false,
-          });
-          yield* Ref.set(rt.stateRef, {
-            _tag: "Loaded",
-            revision: nextRevision,
-            entries: nextEntries,
-          });
-          if (visibility !== undefined) yield* checkVisibility(rt, visibility);
-          if (visibility === undefined)
-            yield* PubSub.publish(rt.events, {
-              _tag: "NoteSaved",
-              storyId: entry.story.id,
-              paragraphIndex: input.paragraphIndex,
-              revision: nextRevision,
-              generation: nextGeneration,
-            });
-          return {
-            _tag: "SavedOnDevice",
-            revision: nextRevision,
-            generation: nextGeneration,
-          } satisfies LocalSave;
-        }),
+        input.paragraphIndex,
+        visibility,
       );
     }),
   );
@@ -586,6 +612,127 @@ const runSaveAccountNote = Effect.fn("ReadingLibrary.saveAccountNote")(
     return yield* saveNoteUnderVisibility(rt, input, visibility);
   },
 );
+
+const accountNoteTarget = Effect.fnUntraced(function* (
+  state: LoadedLibraryState,
+  account: LocalAccountKey,
+  input: PrepareAccountParagraphNoteInput,
+) {
+  const entry = state.entries.get(input.storyId.toLowerCase());
+  if (entry === undefined || entry.twin || entry.story.accountID !== account) {
+    return yield* new LibraryStoryNotFound({ storyId: input.storyId });
+  }
+  const sync = entry.story.sync;
+  const unit = "unitIndex" in input.scope ? input.scope.unitIndex : undefined;
+  const unitKey = "unitIndex" in input.scope ? input.scope.unitKey : undefined;
+  if (
+    entry.generation !== input.expectedGeneration ||
+    sync === undefined ||
+    sync.article !== input.scope.articleId ||
+    sync.unit !== unit ||
+    sync.unitKey !== unitKey
+  ) {
+    return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+  }
+  const quote = entry.story.paragraphs[input.paragraphIndex];
+  if (!Number.isSafeInteger(input.paragraphIndex) || quote === undefined) {
+    return yield* new LibraryInvalidAnchor({
+      storyId: entry.story.id,
+      paragraphIndex: Number.isFinite(input.paragraphIndex)
+        ? input.paragraphIndex
+        : -1,
+    });
+  }
+  return { entry, story: Struct.assign(entry.story, { sync }), quote };
+});
+
+const runPrepareAccountParagraphNote = Effect.fn(
+  "ReadingLibrary.prepareAccountParagraphNote",
+)(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+  input: PrepareAccountParagraphNoteInput,
+): Effect.fn.Return<PreparedAccountParagraphNote, SaveNoteError> {
+  const visibility = yield* accountVisibility(rt, account);
+  if (input.expectedAccountEpoch !== visibility.epoch) {
+    return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+  }
+  const scope = yield* (
+    "unitIndex" in input.scope
+      ? Schema.decodeEffect(BookUnitAccess)(input.scope)
+      : Schema.decodeEffect(ArticleAccess)(input.scope)
+  ).pipe(
+    Effect.mapError(
+      () => new LibraryPersistenceError({ reason: "stale_commit" }),
+    ),
+  );
+  const scopedInput = { ...input, scope };
+  return yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* checkVisibility(rt, visibility);
+      const state = yield* ensureLoadedUnderLock(rt);
+      yield* checkVisibility(rt, visibility);
+      const target = yield* accountNoteTarget(state, account, scopedInput);
+      const unit = "unitIndex" in scope ? scope.unitIndex : undefined;
+      if (
+        input.rows.some(
+          (row) => row.articleId !== scope.articleId || row.unitIndex !== unit,
+        )
+      ) {
+        return yield* new LibraryPersistenceError({ reason: "stale_commit" });
+      }
+      const rows = input.rows.map((row) =>
+        Struct.omit(row, ["articleId", "unitIndex"]),
+      );
+      const decision = reconcileParagraphNote(
+        target.story,
+        input.paragraphIndex,
+        rows,
+        input.nextKey,
+      );
+      const updatedStory = holdingOnlyItsOwnWords(decision.story);
+      const saved = yield* commitNoteStory(
+        rt,
+        state,
+        target.entry,
+        updatedStory,
+        input.paragraphIndex,
+        visibility,
+      );
+      const current = yield* ensureLoadedUnderLock(rt);
+      const committed = yield* accountNoteTarget(current, account, {
+        ...scopedInput,
+        expectedGeneration: saved.generation,
+      });
+      yield* checkVisibility(rt, visibility);
+      const action = Match.value(decision).pipe(
+        Match.tagsExhaustive({
+          Create: (value): AccountParagraphNoteAction => ({
+            ...Struct.omit(value, ["story", "rows", "paragraph"]),
+            earlier: [...value.earlier],
+            selectedText: committed.quote,
+          }),
+          Update: (value): AccountParagraphNoteAction =>
+            Struct.omit(value, ["story", "rows", "paragraph"]),
+          Remove: (value): AccountParagraphNoteAction =>
+            Struct.omit(value, ["story", "rows", "paragraph"]),
+          Settled: (): AccountParagraphNoteAction => ({ _tag: "Settled" }),
+          Pending: (): AccountParagraphNoteAction => ({ _tag: "Pending" }),
+          Uncertain: (): AccountParagraphNoteAction => ({ _tag: "Uncertain" }),
+          Unplaced: (): AccountParagraphNoteAction => ({ _tag: "Unplaced" }),
+        }),
+      );
+      return {
+        ...saved,
+        storyId: committed.entry.story.id,
+        paragraphIndex: input.paragraphIndex,
+        accountEpoch: visibility.epoch,
+        scope,
+        action,
+      };
+    }),
+  );
+});
 
 /** Live `ReadingLibrary` Layer composed over an injected `LibraryPersistence` boundary. */
 export const ReadingLibraryLive: Layer.Layer<
@@ -621,6 +768,8 @@ export const ReadingLibraryLive: Layer.Layer<
       openAccount: (account, storyId) => runOpenAccount(rt, account, storyId),
       saveAccountNote: (account, input) =>
         runSaveAccountNote(rt, account, input),
+      prepareAccountParagraphNote: (account, input) =>
+        runPrepareAccountParagraphNote(rt, account, input),
       unsentChanges: (account) => runUnsentChanges(rt, account),
       list: runList(rt),
       reload: runReload(rt),
