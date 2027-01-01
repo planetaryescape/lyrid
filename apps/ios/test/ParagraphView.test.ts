@@ -208,6 +208,19 @@ it("drops malformed UTF-16 ranges, split surrogate pairs, and disallowed link sc
         },
       },
       {
+        start: 5,
+        length: 3,
+        style: {
+          bold: false,
+          italic: false,
+          code: false,
+          struck: false,
+          raised: false,
+          lowered: false,
+          link: "http:example.com",
+        },
+      },
+      {
         start: 0,
         length: 4,
         style: {
@@ -245,19 +258,38 @@ it("drops malformed UTF-16 ranges, split surrogate pairs, and disallowed link sc
 
   const props = buildParagraphProps({
     storyId,
-    textVersion: 1,
+    textVersion: -3,
     paragraphIndex: 0,
     text,
     look,
     marks: [shiftedMark, badKindMark],
   });
 
+  expect(props.textVersion).toBe(0);
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1.5,
+      paragraphIndex: -2,
+      text,
+    }),
+  ).toMatchObject({ textVersion: 0, paragraphIndex: 0 });
   expect(props.spans).toEqual([
     {
       start: 28,
       length: 4,
       bold: false,
       italic: true,
+      code: false,
+      struck: false,
+      raised: false,
+      lowered: false,
+    },
+    {
+      start: 5,
+      length: 3,
+      bold: false,
+      italic: false,
       code: false,
       struck: false,
       raised: false,
@@ -280,11 +312,31 @@ it("drops malformed UTF-16 ranges, split surrogate pairs, and disallowed link sc
   ]);
 });
 
-it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercase code-unit order", () => {
+it("resolves marks across NFC/NFD/Hangul normalization, rejects mid-cluster marks, and sorts ties by uppercase code-unit order", () => {
   const storyId = StoryId.make("9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D");
   const nfdParagraph = "caf\u0065\u0301 日本 isn\u2019t";
-  const nfcMark = Schema.decodeSync(PassageInk)({
-    id: "b1111111-1111-4111-8111-111111111111",
+  // Uppercase order (Swift UUID.uuidString): "AAAAAAAA-..." < "BBBBBBBB-..." < "C1111111-..."
+  // Raw ASCII without uppercasing would sort "BBBBBBBB-..." before "aaaaaaaa-...".
+  const lowerA = Schema.decodeSync(PassageInk)({
+    id: "aaaaaaaa-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "caf\u00e9",
+    offset: 0,
+    kind: "highlight",
+    color: "pink",
+    imported: false,
+  });
+  const upperB = Schema.decodeSync(PassageInk)({
+    id: "BBBBBBBB-1111-4111-8111-111111111111",
+    paragraph: 0,
+    text: "caf\u00e9",
+    offset: 0,
+    kind: "highlight",
+    color: "blue",
+    imported: false,
+  });
+  const lowerC = Schema.decodeSync(PassageInk)({
+    id: "c1111111-1111-4111-8111-111111111111",
     paragraph: 0,
     text: "caf\u00e9",
     offset: 0,
@@ -293,7 +345,7 @@ it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercas
     imported: true,
   });
   const unaccentedMark = Schema.decodeSync(PassageInk)({
-    id: "c1111111-1111-4111-8111-111111111111",
+    id: "d1111111-1111-4111-8111-111111111111",
     paragraph: 0,
     text: "cafe",
     offset: 0,
@@ -301,22 +353,22 @@ it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercas
     color: "yellow",
     imported: false,
   });
-  const upperTieMark = Schema.decodeSync(PassageInk)({
-    id: "AAAAAAAA-1111-4111-8111-111111111111",
+  const midCombiningAtOffset = Schema.decodeSync(PassageInk)({
+    id: "e1111111-1111-4111-8111-111111111111",
     paragraph: 0,
-    text: "caf\u00e9",
-    offset: 0,
-    kind: "highlight",
-    color: "blue",
+    text: "\u0301",
+    offset: 4,
+    kind: "underline",
+    color: "cobalt",
     imported: false,
   });
-  const lowerTieMark = Schema.decodeSync(PassageInk)({
-    id: "aaaaaaaa-1111-4111-8111-111111111112",
+  const midCombiningFallback = Schema.decodeSync(PassageInk)({
+    id: "e2222222-1111-4111-8111-111111111111",
     paragraph: 0,
-    text: "caf\u00e9",
+    text: "\u0301",
     offset: 0,
-    kind: "highlight",
-    color: "pink",
+    kind: "underline",
+    color: "cobalt",
     imported: false,
   });
 
@@ -325,18 +377,25 @@ it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercas
     textVersion: 1,
     paragraphIndex: 0,
     text: nfdParagraph,
-    marks: [nfcMark, unaccentedMark, lowerTieMark, upperTieMark],
+    marks: [
+      lowerC,
+      upperB,
+      unaccentedMark,
+      midCombiningAtOffset,
+      midCombiningFallback,
+      lowerA,
+    ],
   });
   expect(nfdProps.marks).toEqual([
-    { start: 0, length: 5, kind: "highlight", color: "blue" },
     { start: 0, length: 5, kind: "highlight", color: "pink" },
+    { start: 0, length: 5, kind: "highlight", color: "blue" },
     { start: 0, length: 5, kind: "highlight", color: "green" },
   ]);
   expect(nfdParagraph.slice(0, 5)).toBe("caf\u0065\u0301");
 
   const nfcParagraph = "Warm caf\u00e9 morning";
   const nfdMark = Schema.decodeSync(PassageInk)({
-    id: "d1111111-1111-4111-8111-111111111111",
+    id: "f1111111-1111-4111-8111-111111111111",
     paragraph: 0,
     text: "caf\u0065\u0301",
     offset: 0,
@@ -353,6 +412,68 @@ it("resolves marks across NFC/NFD normalization forms and sorts ties by uppercas
       marks: [nfdMark],
     }).marks,
   ).toEqual([{ start: 5, length: 4, kind: "underline", color: "cobalt" }]);
+
+  // Hangul Jamo L+V, L+V+T, and LV+T canonical composition + mid-syllable rejection.
+  const hangulLv = "\u1100\u1161";
+  const hangulLvt = "hi \u1100\u1161\u11A8!";
+  const hangulLvPlusT = "hi \uAC00\u11A8!";
+  const hangulPrecomposed = "hi \uAC01!";
+  const makeHangulMark = (id: string, text: string, offset = 0) =>
+    Schema.decodeSync(PassageInk)({
+      id,
+      paragraph: 0,
+      text,
+      offset,
+      kind: "highlight",
+      color: "green",
+      imported: true,
+    });
+
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: hangulLv,
+      marks: [
+        makeHangulMark("11111111-1111-4111-8111-111111111111", "\uAC00"),
+        makeHangulMark("22222222-1111-4111-8111-111111111111", "\u1100", 0),
+        makeHangulMark("33333333-1111-4111-8111-111111111111", "\u1161", 1),
+      ],
+    }).marks,
+  ).toEqual([{ start: 0, length: 2, kind: "highlight", color: "green" }]);
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: hangulLvt,
+      marks: [makeHangulMark("11111111-1111-4111-8111-111111111111", "\uAC01")],
+    }).marks,
+  ).toEqual([{ start: 3, length: 3, kind: "highlight", color: "green" }]);
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: hangulLvPlusT,
+      marks: [makeHangulMark("11111111-1111-4111-8111-111111111111", "\uAC01")],
+    }).marks,
+  ).toEqual([{ start: 3, length: 2, kind: "highlight", color: "green" }]);
+  expect(
+    buildParagraphProps({
+      storyId,
+      textVersion: 1,
+      paragraphIndex: 0,
+      text: hangulPrecomposed,
+      marks: [
+        makeHangulMark(
+          "11111111-1111-4111-8111-111111111111",
+          "\u1100\u1161\u11A8",
+        ),
+      ],
+    }).marks,
+  ).toEqual([{ start: 3, length: 1, kind: "highlight", color: "green" }]);
 });
 
 it("validates event versions, story/text identity, UTF-16 bounds, surrogate boundaries, and link schemes", () => {
@@ -478,6 +599,8 @@ it("validates event versions, story/text identity, UTF-16 bounds, surrogate boun
     "javascript:alert(1)",
     "file:///etc/passwd",
     "data:text/html,hi",
+    "http:example.com",
+    "https:example.com/wait",
     "https://example.com/\n",
     "https://",
     " https://example.com/wait",

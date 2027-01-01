@@ -44,7 +44,7 @@ const isSafeLinkUrlString = (value: string): boolean => {
   try {
     const parsed = new URL(value);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.hostname.length > 0;
+      return /^https?:\/\//i.test(value) && parsed.hostname.length > 0;
     }
     if (parsed.protocol === "mailto:") {
       return parsed.pathname.length > 0;
@@ -369,62 +369,56 @@ const compareCodeUnits = (left: string, right: string): number => {
 
 const COMBINING_MARK = /^\p{M}/u;
 
-const endsOnCombiningBoundary = (text: string, end: number): boolean =>
-  end >= text.length || !COMBINING_MARK.test(text.slice(end, end + 2));
+interface CanonicalIndex {
+  readonly nfc: string;
+  readonly nfcToOrig: ReadonlyMap<number, number>;
+  readonly origBoundaries: ReadonlySet<number>;
+}
 
-const findCanonicalUtf16Range = (
-  text: string,
-  needle: string,
-): { readonly start: number; readonly length: number } | undefined => {
-  const target = needle.normalize("NFC");
-  if (target.length === 0) return undefined;
-  const boundaries = new Map<number, number>();
+const buildCanonicalIndex = (text: string): CanonicalIndex => {
+  const nfcToOrig = new Map<number, number>();
+  const origBoundaries = new Set<number>();
   let nfc = "";
   let origOffset = 0;
   let cluster = "";
+  let clusterNfc = "";
   let clusterStart = 0;
 
   for (const cp of text) {
-    if (cluster.length > 0 && COMBINING_MARK.test(cp)) {
-      cluster += cp;
-    } else {
-      if (cluster.length > 0) {
-        boundaries.set(nfc.length, clusterStart);
-        nfc += cluster.normalize("NFC");
+    const cpNfc = cp.normalize("NFC");
+    if (cluster.length > 0) {
+      const combined = (cluster + cp).normalize("NFC");
+      if (COMBINING_MARK.test(cp) || combined !== clusterNfc + cpNfc) {
+        cluster += cp;
+        clusterNfc = combined;
+        origOffset += cp.length;
+        continue;
       }
-      cluster = cp;
-      clusterStart = origOffset;
+      nfcToOrig.set(nfc.length, clusterStart);
+      origBoundaries.add(clusterStart);
+      nfc += clusterNfc;
     }
+    cluster = cp;
+    clusterNfc = cpNfc;
+    clusterStart = origOffset;
     origOffset += cp.length;
   }
   if (cluster.length > 0) {
-    boundaries.set(nfc.length, clusterStart);
-    nfc += cluster.normalize("NFC");
+    nfcToOrig.set(nfc.length, clusterStart);
+    origBoundaries.add(clusterStart);
+    nfc += clusterNfc;
   }
-  boundaries.set(nfc.length, origOffset);
+  nfcToOrig.set(nfc.length, origOffset);
+  origBoundaries.add(origOffset);
 
-  let from = 0;
-  while (from <= nfc.length) {
-    const match = nfc.indexOf(target, from);
-    if (match < 0) return undefined;
-    const origStart = boundaries.get(match);
-    const origEnd = boundaries.get(match + target.length);
-    if (
-      origStart !== undefined &&
-      origEnd !== undefined &&
-      origEnd > origStart
-    ) {
-      return { start: origStart, length: origEnd - origStart };
-    }
-    from = match + 1;
-  }
-  return undefined;
+  return { nfc, nfcToOrig, origBoundaries };
 };
 
 const resolveMarkRange = (
   mark: PassageInk,
   paragraphIndex: number,
   text: string,
+  canonicalIndex: CanonicalIndex,
 ): { readonly start: number; readonly length: number } | undefined => {
   if (mark.pieces !== undefined) {
     const piece = mark.pieces.find((item) => item.paragraph === paragraphIndex);
@@ -440,26 +434,33 @@ const resolveMarkRange = (
   if (mark.paragraph !== paragraphIndex || mark.text.length === 0) {
     return undefined;
   }
+  const { nfc, nfcToOrig, origBoundaries } = canonicalIndex;
+  const end = mark.offset + mark.text.length;
   if (
-    isValidUtf16Range(text, mark.offset, mark.text.length) &&
-    endsOnCombiningBoundary(text, mark.offset + mark.text.length) &&
-    text.slice(mark.offset, mark.offset + mark.text.length) === mark.text
+    origBoundaries.has(mark.offset) &&
+    origBoundaries.has(end) &&
+    text.slice(mark.offset, end) === mark.text
   ) {
     return { start: mark.offset, length: mark.text.length };
   }
-  let searchFrom = 0;
-  while (searchFrom <= text.length) {
-    const found = text.indexOf(mark.text, searchFrom);
-    if (found < 0) break;
+  const target = mark.text.normalize("NFC");
+  if (target.length === 0) return undefined;
+  let from = 0;
+  while (from <= nfc.length) {
+    const match = nfc.indexOf(target, from);
+    if (match < 0) return undefined;
+    const origStart = nfcToOrig.get(match);
+    const origEnd = nfcToOrig.get(match + target.length);
     if (
-      isValidUtf16Range(text, found, mark.text.length) &&
-      endsOnCombiningBoundary(text, found + mark.text.length)
+      origStart !== undefined &&
+      origEnd !== undefined &&
+      origEnd > origStart
     ) {
-      return { start: found, length: mark.text.length };
+      return { start: origStart, length: origEnd - origStart };
     }
-    searchFrom = found + 1;
+    from = match + 1;
   }
-  return findCanonicalUtf16Range(text, mark.text);
+  return undefined;
 };
 
 const encodeMarks = (
@@ -468,6 +469,7 @@ const encodeMarks = (
   marks: ReadonlyArray<PassageInk> | undefined,
 ): ReadonlyArray<ParagraphMarkProp> => {
   if (marks === undefined || marks.length === 0) return [];
+  const canonicalIndex = buildCanonicalIndex(text);
   const resolved: Array<{
     readonly id: string;
     readonly prop: ParagraphMarkProp;
@@ -475,7 +477,7 @@ const encodeMarks = (
   for (const mark of marks) {
     const kind = decodeMarkKind(mark.kind);
     if (Exit.isFailure(kind)) continue;
-    const range = resolveMarkRange(mark, paragraphIndex, text);
+    const range = resolveMarkRange(mark, paragraphIndex, text, canonicalIndex);
     if (range === undefined) continue;
     resolved.push({
       id: mark.id,
@@ -499,28 +501,34 @@ const encodeMarks = (
   return resolved.map((entry) => entry.prop);
 };
 
+const normalizeNonNegativeInt = (value: number): number =>
+  Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
 /** Encodes a `Story` paragraph, `LineLook`, and `PassageInk` list into wire props for `LyridParagraphView`. */
 export const buildParagraphProps = (
   input: ParagraphViewProps,
-): ParagraphWireProps => ({
-  storyId: input.storyId,
-  textVersion: input.textVersion,
-  paragraphIndex: input.paragraphIndex,
-  text: input.text,
-  block: encodeBlock(input.look),
-  spans: encodeSpans(input.text, input.look),
-  marks: encodeMarks(input.text, input.paragraphIndex, input.marks),
-  wash: input.wash ?? false,
-  theme: input.theme ?? "auto",
-  typeface: input.typeface ?? "serif",
-  fontSize: input.fontSize ?? 18,
-  lineSpacing: input.lineSpacing ?? 0.32,
-  justified: input.justified ?? false,
-  indented: input.indented ?? false,
-  selectable: input.selectable ?? true,
-  accessibilityLabel: input.accessibilityLabel,
-  accessibilityHint: input.accessibilityHint,
-});
+): ParagraphWireProps => {
+  const paragraphIndex = normalizeNonNegativeInt(input.paragraphIndex);
+  return {
+    storyId: input.storyId,
+    textVersion: normalizeNonNegativeInt(input.textVersion),
+    paragraphIndex,
+    text: input.text,
+    block: encodeBlock(input.look),
+    spans: encodeSpans(input.text, input.look),
+    marks: encodeMarks(input.text, paragraphIndex, input.marks),
+    wash: input.wash ?? false,
+    theme: input.theme ?? "auto",
+    typeface: input.typeface ?? "serif",
+    fontSize: input.fontSize ?? 18,
+    lineSpacing: input.lineSpacing ?? 0.32,
+    justified: input.justified ?? false,
+    indented: input.indented ?? false,
+    selectable: input.selectable ?? true,
+    accessibilityLabel: input.accessibilityLabel,
+    accessibilityHint: input.accessibilityHint,
+  };
+};
 
 interface RawParagraphEvents {
   readonly openMargin: unknown;
