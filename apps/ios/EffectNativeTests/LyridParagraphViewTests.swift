@@ -233,30 +233,43 @@ final class LyridParagraphViewTests: XCTestCase {
     let view = LyridParagraphView(emit: { _, _ in }, invalidateSize: {})
     view.update([
       "storyId": richStoryId,
-      "textVersion": 1,
-      "paragraphIndex": 0,
+      "textVersion": pow(2.0, 63.0),
+      "paragraphIndex": -pow(2.0, 64.0),
       "text": emojiParagraph,
+      "block": ["kind": "body", "level": pow(2.0, 63.0)],
       "spans": [
         ["start": -1, "length": 2, "bold": true],
         ["start": 15, "length": 1, "bold": true],
         ["start": 16, "length": 2, "bold": true],
         ["start": 30, "length": 10, "bold": true],
+        ["start": pow(2.0, 63.0), "length": 2, "bold": true],
         ["start": 0, "length": 4, "link": "javascript:alert(1)"],
         ["start": 5, "length": 3, "link": "file:///etc/passwd"],
+        ["start": 9, "length": 5, "link": "http:example.com"],
         ["start": 28, "length": 4, "link": "mailto:reader@example.com"],
       ],
       "marks": [
         ["start": 15, "length": 1, "kind": "highlight", "color": "yellow"],
         ["start": 0, "length": 999, "kind": "underline", "color": "cobalt"],
+        ["start": 0, "length": pow(2.0, 63.0), "kind": "underline", "color": "cobalt"],
       ],
     ])
 
     let attributed = try XCTUnwrap(view.activeTextView?.attributedText)
     XCTAssertNil(attributed.attribute(.link, at: 0, effectiveRange: nil))
     XCTAssertNil(attributed.attribute(.link, at: 5, effectiveRange: nil))
+    XCTAssertNil(attributed.attribute(.link, at: 9, effectiveRange: nil))
     let safeLink = attributed.attribute(.link, at: 28, effectiveRange: nil) as? URL
     XCTAssertEqual(safeLink?.absoluteString, "mailto:reader@example.com")
     XCTAssertNil(attributed.attribute(.backgroundColor, at: 15, effectiveRange: nil))
+    XCTAssertNil(attributed.attribute(.underlineStyle, at: 0, effectiveRange: nil))
+    for offset in [0, 15, 16, 17, 30] {
+      let font = try XCTUnwrap(attributed.attribute(.font, at: offset, effectiveRange: nil) as? UIFont)
+      XCTAssertFalse(
+        font.fontDescriptor.symbolicTraits.contains(.traitBold),
+        "Malformed bold span must not apply at UTF-16 offset \(offset)"
+      )
+    }
   }
 
   func testSelectionAccessibilityAndVersionedEvents() throws {
@@ -312,9 +325,25 @@ final class LyridParagraphViewTests: XCTestCase {
     view.textViewDidChangeSelection(textView)
     XCTAssertEqual(events.count, countAfterClear)
 
-    // Link activation enforces scheme allowlist.
+    // Identity-only update clears stale selection without re-typesetting or emitting stale events.
+    textView.selectedRange = NSRange(location: 9, length: 14)
+    view.textViewDidChangeSelection(textView)
+    let countBeforeIdentityUpdate = events.count
+    view.update(["textVersion": 8])
+    XCTAssertEqual(textView.selectedRange.length, 0)
+    XCTAssertEqual(events.count, countBeforeIdentityUpdate)
+
+    // Overflowing Double integer props fail closed to 0 without trapping.
+    view.update(["textVersion": pow(2.0, 63.0), "paragraphIndex": pow(2.0, 63.0)])
+    XCTAssertEqual(marginAction.actionHandler?(marginAction), true)
+    XCTAssertEqual(events.last?.0, "openMargin")
+    XCTAssertEqual(events.last?.1["textVersion"] as? Int, 0)
+    XCTAssertEqual(events.last?.1["paragraphIndex"] as? Int, 0)
+
+    // Link activation enforces scheme allowlist and explicit HTTP(S) authority.
     XCTAssertFalse(view.activateLink(try XCTUnwrap(URL(string: "javascript:alert(1)"))))
     XCTAssertFalse(view.activateLink(try XCTUnwrap(URL(string: "file:///tmp/secret"))))
+    XCTAssertFalse(view.activateLink(try XCTUnwrap(URL(string: "http:example.com"))))
     XCTAssertTrue(view.activateLink(try XCTUnwrap(URL(string: "https://example.com/wait"))))
     XCTAssertEqual(events.last?.0, "linkActivated")
     XCTAssertEqual(events.last?.1["url"] as? String, "https://example.com/wait")

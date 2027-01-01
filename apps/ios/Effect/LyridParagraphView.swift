@@ -181,6 +181,13 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       applyRenderedContent()
       needsHeightRemeasure = true
       updateMeasuredHeight(notifyHostIfChanged: false)
+    } else if identityChanged, let textView, textView.selectedRange.length > 0 {
+      isUpdatingContent = true
+      if textView.isFirstResponder {
+        textView.resignFirstResponder()
+      }
+      textView.selectedRange = NSRange(location: 0, length: 0)
+      isUpdatingContent = false
     }
 
     if accessibilityChanged || visualChanged {
@@ -460,10 +467,8 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
   }
 
   private static func parseInt(_ raw: Any?) -> Int? {
-    guard let value = parseDouble(raw), value.rounded(.towardZero) == value,
-      value >= Double(Int.min), value <= Double(Int.max)
-    else { return nil }
-    return Int(value)
+    guard let value = parseDouble(raw) else { return nil }
+    return Int(exactly: value)
   }
 
   private static func parseBlock(_ raw: Any?) -> ParagraphBlock {
