@@ -6,7 +6,13 @@ import {
   type Story,
 } from "../src/story/StoryCodec";
 import type { ReaderSync } from "../src/story/StoryParts";
-import { StoryId, SwiftDate, SwiftUuid } from "../src/story/SwiftPrimitives";
+import {
+  NonNegativeInt,
+  StoryId,
+  SwiftDate,
+  SwiftInt,
+  SwiftUuid,
+} from "../src/story/SwiftPrimitives";
 import {
   acknowledgeParagraphNote,
   reconcileParagraphNote,
@@ -72,6 +78,315 @@ function reloadAccountStory(value: AccountStory) {
 }
 
 describe("paragraph note reconciliation", () => {
+  it.effect(
+    "keeps equal-text replies separate from initial and pending paragraph notes",
+    () =>
+      Effect.gen(function* () {
+        const reply = {
+          ...row(),
+          _id: "reply",
+          annotationId: "annotation",
+          paragraphIndex: SwiftInt.make(0),
+          occurrence: NonNegativeInt.make(0),
+          highlightId: "highlight",
+        };
+        for (const pending of [false, true]) {
+          for (const cached of [false, true]) {
+            const original = story();
+            const started = pending
+              ? reconcileParagraphNote(original, 0, [], KEY).story
+              : original;
+            const restored = yield* reloadAccountStory(
+              Struct.assign(started, {
+                sync: Struct.assign(started.sync, {
+                  noteRows: cached ? [reply] : [],
+                }),
+              }),
+            );
+            const rows = cached ? (restored.sync.noteRows ?? []) : [reply];
+            const decision = reconcileParagraphNote(
+              restored,
+              0,
+              rows,
+              pending ? NEXT_KEY : KEY,
+            );
+            expect(decision).toMatchObject({
+              _tag: "Create",
+              clientKey: KEY,
+              retry: pending,
+              story: {
+                notes: { "0": "Hello" },
+                sync: { noteIDs: {}, noteRows: [reply] },
+              },
+            });
+            const pendingReload = yield* reloadAccountStory(decision.story);
+            expect(pendingReload.sync.noteRows).toEqual([reply]);
+            const own = { ...row(), _id: "legacy" };
+            const recovered = reconcileParagraphNote(
+              restored,
+              0,
+              [...rows, own],
+              NEXT_KEY,
+            );
+            expect(recovered).toMatchObject({
+              _tag: "Settled",
+              story: {
+                sync: { noteIDs: { "0": "legacy" }, noteRows: [reply] },
+              },
+            });
+            const saved = yield* reloadAccountStory(recovered.story);
+            const deletion = reconcileParagraphNote(
+              Struct.assign(saved, { notes: {} }),
+              0,
+              [reply, own],
+              NEXT_KEY,
+            );
+            expect(deletion).toMatchObject({
+              _tag: "Remove",
+              noteId: "legacy",
+            });
+            if (deletion._tag !== "Remove") throw new Error("Expected remove");
+            const removed = acknowledgeParagraphNote(deletion.story, {
+              _tag: "Removed",
+              decision: deletion,
+            });
+            expect(removed.story.sync.noteRows).toEqual([reply]);
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "releases stale reply IDs without replacing local writing or deleting replies",
+    () =>
+      Effect.gen(function* () {
+        const reply = { ...row(), annotationId: "annotation" };
+        for (const notes of [{ "0": "Hello" }, { "0": "Edited" }, {}]) {
+          const current = yield* reloadAccountStory(
+            story(notes, {
+              notes: { "0": "Hello" },
+              noteIDs: { "0": "note", "1": "note" },
+              sendingNotes: { "0": "Hello" },
+              noteRows: [reply],
+            }),
+          );
+          const decision = reconcileParagraphNote(current, 0, [reply], KEY);
+          expect(decision._tag).toBe("0" in notes ? "Create" : "Settled");
+          expect(decision.story.notes).toEqual(notes);
+          expect(decision.story.sync.noteIDs["0"]).toBeUndefined();
+          expect(decision.story.sync.noteRows).toEqual([reply]);
+        }
+      }),
+  );
+
+  it.effect(
+    "replaces reply key collisions and rejects reply IDs in create acknowledgements",
+    () =>
+      Effect.gen(function* () {
+        for (const identity of [{}, { clientKey: KEY }]) {
+          for (const retry of [false, true]) {
+            const reply = {
+              ...row(),
+              _id: "reply",
+              annotationId: "annotation",
+              ...identity,
+            };
+            const first = reconcileParagraphNote(story(), 0, [], KEY);
+            const decision = retry
+              ? reconcileParagraphNote(first.story, 0, [], NEXT_KEY)
+              : first;
+            if (decision._tag !== "Create") throw new Error("Expected create");
+            const current = yield* reloadAccountStory(
+              Struct.assign(decision.story, {
+                sync: Struct.assign(decision.story.sync, { noteRows: [reply] }),
+              }),
+            );
+            if ("clientKey" in identity) {
+              const collision = reconcileParagraphNote(
+                current,
+                0,
+                [reply],
+                NEXT_KEY,
+              );
+              expect(collision).toMatchObject({
+                _tag: "Create",
+                clientKey: NEXT_KEY,
+                retry: false,
+              });
+              expect(collision.story.sync.noteRows).toEqual([reply]);
+            }
+            for (const content of ["<p>Hello</p>", "<p>Foreign</p>"]) {
+              const replacement = acknowledgeParagraphNote(current, {
+                _tag: "Created",
+                decision,
+                noteId: "reply",
+                body: { content },
+                nextKey: NEXT_KEY,
+              });
+              expect(replacement).toMatchObject({
+                _tag: "Create",
+                clientKey: NEXT_KEY,
+                retry: false,
+                story: {
+                  sync: {
+                    noteIDs: {},
+                    noteRows: [reply],
+                    noteTries: { "0": ["Hello"] },
+                  },
+                },
+              });
+              if (replacement._tag !== "Create")
+                throw new Error("Expected replacement");
+              const reopened = yield* reloadAccountStory(replacement.story);
+              const late = acknowledgeParagraphNote(reopened, {
+                _tag: "Created",
+                decision,
+                noteId: "reply",
+                body: { content },
+                nextKey: SPARE_KEY,
+              });
+              expect(late.story).toEqual(reopened);
+              const accepted = acknowledgeParagraphNote(reopened, {
+                _tag: "Created",
+                decision: replacement,
+                noteId: "own",
+                body: null,
+                nextKey: SPARE_KEY,
+              });
+              expect(accepted.story.sync.noteRows).toEqual([reply]);
+              const own = { ...row(), _id: "own", clientKey: NEXT_KEY };
+              const deleted = reconcileParagraphNote(
+                Struct.assign(accepted.story, { notes: {} }),
+                0,
+                [reply, own],
+                SPARE_KEY,
+              );
+              expect(deleted).toMatchObject({ _tag: "Remove", noteId: "own" });
+            }
+            const deleted = acknowledgeParagraphNote(
+              Struct.assign(current, { notes: {} }),
+              {
+                _tag: "Created",
+                decision,
+                noteId: "reply",
+                body: null,
+                nextKey: NEXT_KEY,
+              },
+            );
+            expect(deleted).toMatchObject({
+              _tag: "Settled",
+              story: { sync: { noteIDs: {}, noteRows: [reply] } },
+            });
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "does not let update or removal replies consume a newly identified annotation reply",
+    () =>
+      Effect.gen(function* () {
+        const original = story(
+          { "0": "Edited" },
+          { notes: { "0": "Hello" }, noteIDs: { "0": "note" } },
+        );
+        const update = reconcileParagraphNote(original, 0, [row()], KEY);
+        const removal = reconcileParagraphNote(
+          Struct.assign(original, { notes: {} }),
+          0,
+          [row()],
+          KEY,
+        );
+        if (update._tag !== "Update" || removal._tag !== "Remove")
+          throw new Error("Expected writes");
+        const reply = { ...row(), annotationId: "annotation" };
+        for (const decision of [update, removal]) {
+          const current = yield* reloadAccountStory(
+            Struct.assign(decision.story, {
+              sync: Struct.assign(decision.story.sync, { noteRows: [reply] }),
+            }),
+          );
+          const acknowledged =
+            decision._tag === "Update"
+              ? acknowledgeParagraphNote(current, { _tag: "Updated", decision })
+              : acknowledgeParagraphNote(current, {
+                  _tag: "Removed",
+                  decision,
+                });
+          expect(acknowledged.story).toEqual(current);
+          const next = reconcileParagraphNote(
+            acknowledged.story,
+            0,
+            [reply],
+            NEXT_KEY,
+          );
+          expect(next._tag).toBe(
+            decision._tag === "Update" ? "Create" : "Settled",
+          );
+          expect(next.story.sync.noteRows).toEqual([reply]);
+        }
+      }),
+  );
+
+  it.effect(
+    "respects explicit paragraph placement without rejecting legacy standalone rows",
+    () =>
+      Effect.gen(function* () {
+        for (const paragraphIndex of [0, 1, -1, 99]) {
+          const placed = {
+            ...row(),
+            paragraphIndex: SwiftInt.make(paragraphIndex),
+            occurrence: NonNegativeInt.make(1),
+          };
+          const restored = yield* reloadAccountStory(
+            story(undefined, { noteRows: [placed] }),
+          );
+          const decision = reconcileParagraphNote(restored, 0, [placed], KEY);
+          expect(decision._tag).toBe(
+            paragraphIndex === 1 ? "Create" : "Settled",
+          );
+          if (paragraphIndex === 1)
+            expect(decision.story.sync.noteRows).toEqual([placed]);
+        }
+        const source = {
+          sourceId: "source",
+          paragraphWords: [],
+          nativeIndices: [SwiftInt.make(1), SwiftInt.make(0)],
+          coverage: "whole",
+          timeZone: "UTC",
+        };
+        const mapped = { ...row(), paragraphIndex: SwiftInt.make(1) };
+        const original = yield* reloadAccountStory(
+          Struct.assign(story(), { pageSource: source }),
+        );
+        expect(reconcileParagraphNote(original, 0, [mapped], KEY)._tag).toBe(
+          "Settled",
+        );
+        const highlight = {
+          ...row(),
+          selectedText: "",
+          highlightId: "highlight",
+        };
+        const scripture = yield* reloadAccountStory(
+          Struct.assign(story(undefined, { noteRows: [highlight] }), {
+            scripture: { reference: "Synthetic" },
+          }),
+        );
+        const sent = reconcileParagraphNote(scripture, 0, [], KEY);
+        expect(
+          reconcileParagraphNote(
+            sent.story,
+            0,
+            [{ ...highlight, clientKey: KEY }],
+            NEXT_KEY,
+          ),
+        ).toMatchObject({
+          _tag: "Create",
+          clientKey: NEXT_KEY,
+        });
+      }),
+  );
+
   it("records escaped attempted words and Swift key spelling before create", () => {
     const original = story({ "0": "<Tea & water>\nYes" });
     const decision = reconcileParagraphNote(original, 0, [], KEY);

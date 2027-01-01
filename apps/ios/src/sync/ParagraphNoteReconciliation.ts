@@ -60,6 +60,46 @@ function noteHTML(words: string): string {
   return `<p>${words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>")}</p>`;
 }
 
+function isParagraphNote(
+  story: AccountStory,
+  paragraph: number,
+  row: NoteRow,
+): boolean {
+  if (row.annotationId !== undefined) return false;
+  if (
+    story.scripture !== undefined &&
+    row.selectedText === "" &&
+    row.highlightId !== undefined
+  ) {
+    return false;
+  }
+  const hint = row.paragraphIndex;
+  const native =
+    hint === undefined
+      ? undefined
+      : (story.pageSource?.nativeIndices?.[hint] ?? hint);
+  return (
+    native === undefined ||
+    story.paragraphs[native] === undefined ||
+    native === paragraph
+  );
+}
+
+function unownedRows(
+  story: AccountStory,
+  noteIDs: ReaderSync["noteIDs"],
+  rows: ReadonlyArray<NoteRow>,
+): ReadonlyArray<NoteRow> {
+  const owned = Object.entries(noteIDs);
+  return rows.filter(
+    (row) =>
+      !owned.some(
+        ([index, id]) =>
+          row._id === id && isParagraphNote(story, Number(index), row),
+      ),
+  );
+}
+
 function finish(
   story: AccountStory,
   paragraph: number,
@@ -74,7 +114,6 @@ function finish(
   else notes[key] = words;
   if (noteId === undefined) delete noteIDs[key];
   else noteIDs[key] = noteId;
-  const owned = new Set(Object.values(noteIDs));
   return {
     _tag: story.notes[key] === words ? "Settled" : "Pending",
     paragraph,
@@ -86,7 +125,7 @@ function finish(
         sendingNotes: Struct.omit(story.sync.sendingNotes ?? {}, [key]),
         noteKeys: Struct.omit(story.sync.noteKeys ?? {}, [key]),
         noteTries: Struct.omit(story.sync.noteTries ?? {}, [key]),
-        noteRows: rows.filter((row) => !owned.has(row._id)),
+        noteRows: unownedRows(story, noteIDs, rows),
       }),
     }),
   };
@@ -102,28 +141,36 @@ export function reconcileParagraphNote(
   const quote = story.paragraphs[paragraph];
   if (quote === undefined) return { ...context, _tag: "Unplaced" };
   const index = String(paragraph);
-  const attempted = story.sync.sendingNotes?.[index];
-  const key = story.sync.noteKeys?.[index]?.toUpperCase();
+  let sync = story.sync;
+  const pendingKey = sync.noteKeys?.[index]?.toUpperCase();
+  if (
+    rows.some(
+      (row) =>
+        !isParagraphNote(story, paragraph, row) &&
+        (row._id === sync.noteIDs[index] ||
+          (pendingKey !== undefined && row.clientKey === pendingKey)),
+    )
+  ) {
+    sync = finish(story, paragraph, undefined, undefined, rows).story.sync;
+  }
+  const attempted = sync.sendingNotes?.[index];
+  const key = sync.noteKeys?.[index]?.toUpperCase();
+  const noteId = sync.noteIDs[index];
   const tries =
-    story.sync.noteTries?.[index] ??
-    (attempted === undefined ? [] : [attempted]);
+    sync.noteTries?.[index] ?? (attempted === undefined ? [] : [attempted]);
   const canAdopt = (candidate: NoteRow): boolean => {
+    if (!isParagraphNote(story, paragraph, candidate)) return false;
     if (key === undefined) {
-      if (attempted !== undefined && story.sync.noteIDs[index] !== undefined) {
-        return candidate._id === story.sync.noteIDs[index];
+      if (attempted !== undefined && noteId !== undefined) {
+        return candidate._id === noteId;
       }
-      return (
-        candidate.clientKey === undefined ||
-        candidate._id === story.sync.noteIDs[index]
-      );
+      return candidate.clientKey === undefined || candidate._id === noteId;
     }
     return (
       candidate.clientKey === key ||
-      (candidate.clientKey === undefined &&
-        candidate._id !== story.sync.noteIDs[index])
+      (candidate.clientKey === undefined && candidate._id !== noteId)
     );
   };
-  let sync = story.sync;
   if (attempted !== undefined || key !== undefined) {
     const accepted =
       rows.find((row) => key !== undefined && row.clientKey === key) ??
@@ -152,6 +199,9 @@ export function reconcileParagraphNote(
       });
     }
   }
+  sync = Struct.assign(sync, {
+    noteRows: unownedRows(story, sync.noteIDs, rows),
+  });
   const updated = Struct.assign(story, { sync });
   const local = story.notes[index];
   const old = sync.notes[index];
@@ -247,6 +297,10 @@ export function acknowledgeParagraphNote(
     ? (current.sync.noteRows ?? [])
     : acknowledgement.decision.rows;
   const context = { story: current, paragraph, rows };
+  const conflicts = (noteId: string): boolean =>
+    rows.some(
+      (row) => row._id === noteId && !isParagraphNote(current, paragraph, row),
+    );
   return Match.value(acknowledgement).pipe(
     Match.tagsExhaustive({
       Created: ({ decision, noteId, body, nextKey }): ParagraphNoteDecision => {
@@ -255,6 +309,14 @@ export function acknowledgeParagraphNote(
           current.sync.sendingNotes?.[index] !== decision.words
         ) {
           return { ...context, _tag: "Pending" };
+        }
+        if (conflicts(noteId)) {
+          return reconcileParagraphNote(
+            finish(current, paragraph, undefined, undefined, rows).story,
+            paragraph,
+            rows,
+            nextKey,
+          );
         }
         if (
           decision.retry &&
@@ -315,7 +377,8 @@ export function acknowledgeParagraphNote(
         if (
           key !== undefined ||
           current.sync.noteIDs[index] !== decision.noteId ||
-          current.sync.sendingNotes?.[index] !== decision.words
+          current.sync.sendingNotes?.[index] !== decision.words ||
+          conflicts(decision.noteId)
         ) {
           return { ...context, _tag: "Pending" };
         }
@@ -330,7 +393,8 @@ export function acknowledgeParagraphNote(
       Removed: ({ decision }): ParagraphNoteDecision => {
         if (
           key !== undefined ||
-          current.sync.noteIDs[index] !== decision.noteId
+          current.sync.noteIDs[index] !== decision.noteId ||
+          conflicts(decision.noteId)
         ) {
           return { ...context, _tag: "Pending" };
         }
