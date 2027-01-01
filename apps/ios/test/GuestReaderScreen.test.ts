@@ -778,6 +778,63 @@ describe("GuestReaderScreen (Integrated Play)", () => {
   );
 
   it.effect(
+    "keeps a rejected note draft without reporting a save or changing committed state",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSyntheticHarness();
+        yield* Effect.gen(function* () {
+          const library = yield* ReadingLibrary;
+          const before = yield* library.list;
+          const document = yield* library.open(FERRY_GUEST_ID);
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+            canGoBack: true,
+          });
+          yield* play
+            .expect(Locator.testId("guest-reader-title"))
+            .toHaveText("The Ferry at Dawn");
+          yield* play.fire(
+            Locator.testId("guest-reader-paragraph-1"),
+            "openMargin",
+            {
+              version: PARAGRAPH_EVENT_VERSION,
+              storyId: FERRY_GUEST_ID,
+              textVersion: 1,
+              paragraphIndex: 1,
+            },
+          );
+          const draft = "Unsaved synthetic note café 日本 👋";
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: draft,
+          });
+          harness.setCommitFailure("corrupt");
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText(
+              "Your local library could not be read safely. Your note wasn't saved, and your text is still here.",
+            );
+          expect(
+            play.root.get(Locator.testId("margin-note-input")).props?.value,
+          ).toBe(draft);
+          expect(yield* library.list).toEqual(before);
+          expect(yield* library.open(FERRY_GUEST_ID)).toEqual(document);
+          harness.setCommitFailure(undefined);
+          yield* play.fire(Locator.testId("margin-note-input"), "input", {
+            value: "Smaller retry",
+          });
+          yield* play.fire(Locator.testId("margin-note-save"), "activate", {});
+          yield* play
+            .expect(Locator.testId("margin-note-status"))
+            .toHaveText("Saved on this device.");
+          expect((yield* library.open(FERRY_GUEST_ID)).notes["1"]).toBe(
+            "Smaller retry",
+          );
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "routes back and modal dismiss through MarginNoteEditor, cancels cleanly, retries truthfully, and persists across reopen",
     () =>
       Effect.gen(function* () {
