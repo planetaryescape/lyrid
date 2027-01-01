@@ -933,12 +933,15 @@ final class AuthTransportTests: XCTestCase {
     )
     addTeardownBlock { await engine.invalidate() }
 
-    do {
-      _ = try await engine.beginStagedAttempt(
+    let interrupted = Task {
+      try await engine.beginStagedAttempt(
         serverOrigin: fixture.origin, sessionHandle: handle, authBase: fixture.origin + "/api/auth"
       )
+    }
+    switch await interrupted.result {
+    case .success:
       XCTFail("Interrupted begin after store creation must throw cancelled")
-    } catch {
+    case .failure(let error):
       XCTAssertEqual(error as? AuthTransportFailure, .cancelled)
     }
 
