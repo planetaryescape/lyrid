@@ -6,6 +6,8 @@ import { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { DEFAULT_SERVER_ORIGIN } from "../discovery/ServerOrigin";
 import { ActiveAccountSummary, watchActiveAccount } from "./AccountSessionHost";
 import { AppRoute } from "./Routes";
+import { SavedServerState, watchSavedServer } from "./SavedServerHost";
+import { SavedServerNotice } from "./SavedServerNotice";
 import {
   CheckServer,
   SelectServer,
@@ -29,6 +31,7 @@ const Status = UiSchema.TaggedEnum({
 });
 
 const Message = UiSchema.TaggedEnum({
+  SavedServerObserved: { state: SavedServerState },
   ActiveAccountObserved: { account: Schema.NullOr(ActiveAccountSummary) },
   AddressChanged: { address: Schema.Redacted(Schema.String) },
   Hosted: {},
@@ -47,32 +50,47 @@ export const ServerScreen = Native.component({
   props: Schema.Struct({ canGoBack: Schema.optionalKey(Schema.Boolean) }),
   model: Schema.Struct({
     address: Schema.Redacted(Schema.String),
+    draftChanged: Schema.Boolean,
+    savedServer: SavedServerState,
     status: Status,
     activeAccount: Schema.NullOr(ActiveAccountSummary),
   }),
   message: Message,
 }).make({
   init: () => ({
-    address: Redacted.make(DEFAULT_SERVER_ORIGIN),
+    address: Redacted.make(""),
+    draftChanged: false,
+    savedServer: SavedServerState.Loading(),
     status: Status.Idle(),
     activeAccount: null,
   }),
   update: {
+    SavedServerObserved: ($, { state }) => {
+      if ($.model.draftChanged) return $.evolve({ savedServer: state });
+      const address = SavedServerState.match(state, {
+        Saved: ({ origin }) => origin,
+        Missing: () => Redacted.make(DEFAULT_SERVER_ORIGIN),
+        Loading: () => $.model.address,
+        ReadFailed: () => $.model.address,
+      });
+      return $.evolve({ savedServer: state, address });
+    },
     ActiveAccountObserved: ($, { account }) =>
       $.evolve({ activeAccount: account }),
     AddressChanged: ($, { address }) =>
-      $.evolve({ address, status: Status.Idle() })
+      $.evolve({ address, draftChanged: true, status: Status.Idle() })
         .run(Command.interrupt(CheckServer))
         .run(Command.interrupt(SelectServer)),
     Hosted: ($) =>
       $.evolve({
         address: Redacted.make(DEFAULT_SERVER_ORIGIN),
+        draftChanged: true,
         status: Status.Idle(),
       })
         .run(Command.interrupt(CheckServer))
         .run(Command.interrupt(SelectServer)),
     Check: ($) =>
-      $.evolve({ status: Status.Checking() })
+      $.evolve({ status: Status.Checking(), draftChanged: true })
         .run(Command.interrupt(SelectServer))
         .run(CheckServer.make({ address: $.model.address })),
     ContinueToSignIn: ($) =>
@@ -165,6 +183,9 @@ export const ServerScreen = Native.component({
     Active: ($) => $,
   },
   subscriptions: () => [
+    watchSavedServer("server-saved-origin", (state) =>
+      Message.SavedServerObserved({ state }),
+    ),
     watchActiveAccount("server-active-account", (account) =>
       Message.ActiveAccountObserved({ account }),
     ),
@@ -195,6 +216,10 @@ export const ServerScreen = Native.component({
             h.text.children(
               "Check the hosted server or enter your own. No sign-in details are needed. Nothing connects until you check.",
             ),
+            SavedServerNotice(h, {
+              key: "saved-server",
+              props: { state: model.savedServer },
+            }),
             h.input
               .prop("testID", "server-address")
               .prop("accessibilityLabel", "Server address")

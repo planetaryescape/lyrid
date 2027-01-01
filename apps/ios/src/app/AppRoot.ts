@@ -21,6 +21,7 @@ import { AppRoute } from "./Routes";
 import { RuntimeScreen } from "./RuntimeScreen";
 import { ServerScreen } from "./ServerScreen";
 import type { CheckServer, SelectServer } from "./ServerSelection";
+import type { RetrySavedServer, SavedServerHost } from "./SavedServerHost";
 import { SignInRoute } from "./SignInRoute";
 
 const Message = UiSchema.TaggedEnum({
@@ -57,6 +58,8 @@ export const AppRoot = Native.component({
         | Router.Back
         | CheckServer
         | SelectServer
+        | SavedServerHost
+        | RetrySavedServer
         | AccountSessionHost
         | GuestReadingHost
         | SelectGuestStory

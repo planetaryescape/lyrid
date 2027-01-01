@@ -35,6 +35,7 @@ import {
   parseServerOrigin,
   type ServerOrigin,
 } from "../src/discovery/ServerOrigin";
+import { emptySavedServerLayer } from "./SavedServerFixture";
 
 const server = (origin: ServerOrigin = DEFAULT_SERVER_ORIGIN) =>
   parseMobileServerConfig(origin, {
@@ -90,6 +91,7 @@ function testLayer(
   return Layer.mergeAll(
     TestHost.layer(),
     accountLayer,
+    emptySavedServerLayer,
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
     CheckServer.layer.pipe(
       Layer.provide(
@@ -383,6 +385,7 @@ it.effect(
 
       const activationLayer = Layer.mergeAll(
         TestHost.layer(),
+        emptySavedServerLayer,
         TestDevice.layer("ios"),
         AccountSessionHostLive.pipe(
           Layer.provide(NativeDeviceOwnerAuthenticationLive),
