@@ -66,7 +66,9 @@ export const loadAppearance = Effect.gen(function* () {
         Struct.assign(stored.value, { theme: currentTheme() }),
       );
   }
-  return yield* SubscriptionRef.get(ref);
+  return Struct.assign(yield* SubscriptionRef.get(ref), {
+    theme: currentTheme(),
+  });
 });
 
 export const saveAppearance = Effect.fnUntraced(function* (

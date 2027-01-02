@@ -138,7 +138,9 @@ const SetupView = Native.component({
       return loaded.run(
         Router.push(
           AppRoute,
-          next === "Sources" ? AppRoute.Sources() : AppRoute.AddLink(),
+          next === "Sources"
+            ? AppRoute.Sources()
+            : AppRoute.AddLink({ search: {} }),
         ).pipe(Command.asNoop),
       );
     },

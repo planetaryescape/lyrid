@@ -1,4 +1,5 @@
 import { Native } from "@effect/ui-native";
+import { Alert } from "@effect/ui-native/kit";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
@@ -22,6 +23,7 @@ const DeletionMessage = UiSchema.TaggedEnum({
   Delete: {},
   Rechecked: { preview: Schema.NullOr(DeletionPreview) },
   Deleted: {},
+  CopyLeft: {},
   DeleteFailed: { message: Schema.String },
   Keep: {},
 });
@@ -30,6 +32,8 @@ export const DeletionEvents = UiSchema.TaggedEnum({
   Closed: {},
   Deleted: {},
 });
+
+const GONE = "This article is no longer in your library.";
 
 const preview = (api: typeof AccountApi.Service, articleId: string) =>
   api.query(
@@ -73,6 +77,7 @@ class DeleteArticle extends Command.Service<DeleteArticle>()(
     args: { articleId: Schema.String },
     success: Schema.Union([
       DeletionMessage.cases.Deleted,
+      DeletionMessage.cases.CopyLeft,
       DeletionMessage.cases.DeleteFailed,
     ]),
     mode: "queue",
@@ -85,10 +90,15 @@ class DeleteArticle extends Command.Service<DeleteArticle>()(
         ({ articleId }) =>
           api.mutation("articles:remove", { articleId }, Schema.Unknown).pipe(
             Effect.andThen(
-              downloads.remove(articleId, true).pipe(Effect.ignore),
+              downloads.remove(articleId, true).pipe(
+                Effect.match({
+                  onSuccess: () => DeletionMessage.Deleted(),
+                  onFailure: () => DeletionMessage.CopyLeft(),
+                }),
+              ),
             ),
             Effect.match({
-              onSuccess: () => DeletionMessage.Deleted(),
+              onSuccess: (done) => done,
               onFailure: ({ message }) =>
                 DeletionMessage.DeleteFailed({ message }),
             }),
@@ -131,7 +141,7 @@ const View = Native.component({
       ),
     Checked: ($, { preview }) =>
       preview === null
-        ? $.evolve({ failed: "This article is no longer in your library." })
+        ? $.evolve({ preview: null, failed: GONE })
         : $.evolve({ preview }),
     CheckFailed: ($) =>
       $.evolve({
@@ -145,6 +155,8 @@ const View = Native.component({
             CheckDeletion.make({ articleId: $.props.articleId, again: true }),
           ),
     Rechecked: ($, { preview }) => {
+      if (preview === null)
+        return $.evolve({ deleting: false, preview: null, failed: GONE });
       if (JSON.stringify(preview) !== JSON.stringify($.model.preview))
         return $.evolve({
           deleting: false,
@@ -155,6 +167,15 @@ const View = Native.component({
       return $.run(DeleteArticle.make({ articleId: $.props.articleId }));
     },
     Deleted: ($) => $.emit(DeletionEvents.Deleted()),
+    CopyLeft: ($) =>
+      $.run(
+        Alert.Alert.make({
+          title: "The copy on this device is still here",
+          message:
+            "It was deleted from your library, but this device could not remove its download. Remove it from Downloaded articles.",
+          buttons: [{ id: "ok", text: "OK" }],
+        }).pipe(Command.map(() => DeletionMessage.Deleted())),
+      ),
     DeleteFailed: ($, { message }) =>
       $.evolve({ deleting: false, notice: message }),
     Keep: ($) => ($.model.deleting ? $ : $.emit(DeletionEvents.Closed())),

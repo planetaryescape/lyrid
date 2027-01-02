@@ -85,6 +85,7 @@ function bookFoot(h: Native.H<Message>, article: LoadedArticle) {
     hairline(h),
     count > 1 &&
       text(h, `Part ${unit + 1} of ${count}`, type.caption, theme.muted),
+    count > 0 && unit + 1 >= count && text(h, "That’s the end of the book."),
     unit + 1 < count &&
       Pressable(h, {
         props: { pressedStyle: { opacity: 0.7 } },

@@ -78,6 +78,7 @@ export const VerseItem = Schema.Struct({
   verse: Schema.Finite,
   label: Schema.String,
   text: Schema.String,
+  webText: Schema.optionalKey(Schema.String),
   heading: Schema.NullOr(Schema.String),
   notes: Schema.Array(Schema.String),
   paragraphIndex: Schema.Finite,
@@ -432,6 +433,7 @@ export const BibleModel = Schema.Struct({
   keepingCitationKey: Schema.NullOr(Schema.String),
   keptCitationKeys: Schema.Array(Schema.String),
   followUpInput: Schema.String,
+  followUpStudyId: Schema.NullOr(Schema.String),
   followUpSending: Schema.Boolean,
   followUpProblem: Schema.NullOr(Schema.String),
   cancellingFollowUpId: Schema.NullOr(Schema.String),
@@ -498,6 +500,7 @@ export const BibleMessage = UiSchema.TaggedEnum({
   HighlightRemoveFailed: { message: Schema.String },
   RefreshKept: {},
   KeptLoaded: {
+    currentArticleId: Schema.NullOr(Schema.String),
     keptPassages: Schema.Array(KeptPassage),
     keptVerses: Schema.Array(KeptVerseEntry),
     chapterHighlights: Schema.NullOr(Schema.Array(HighlightItem)),

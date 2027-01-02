@@ -51,6 +51,7 @@ const sendRequest = Effect.fnUntraced(function* (
       status: reply.status,
       body: reply.body,
       model: reply.headers["x-companion-model"] ?? null,
+      signInAgain: reply.headers["x-reader-prework-rejection"] === "auth",
     })),
     Effect.mapError(() => offline),
     Effect.timeoutOrElse({
@@ -95,7 +96,7 @@ export const postSiteEndpoint = (
       .pipe(Effect.mapError(() => signedOut));
 
     let response = yield* sendRequest(session, path, payload);
-    if (response.status === 401) {
+    if (response.status === 401 && response.signInAgain) {
       yield* session.invalidateToken(
         response.credential.scope,
         response.credential.token,
@@ -103,7 +104,7 @@ export const postSiteEndpoint = (
       response = yield* sendRequest(session, path, payload);
     }
 
-    if (response.status === 401) {
+    if (response.status === 401 && response.signInAgain) {
       return yield* signedOut;
     }
 

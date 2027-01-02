@@ -462,7 +462,10 @@ export const SignInScreen = Native.component({
     ChooseServer: ($) => {
       if (isBusyStatus($.model.status) || $.model.step !== "Password") return $;
       return $.evolve(CLEARED_CREDENTIALS).run(
-        Router.replace(AppRoute, AppRoute.Server()).pipe(Command.asNoop),
+        Router.replace(
+          AppRoute,
+          AppRoute.Server({ search: { signIn: true } }),
+        ).pipe(Command.asNoop),
       );
     },
     OpenPrivacy: ($) =>
@@ -842,6 +845,7 @@ export const SignInScreen = Native.component({
                   .prop("testID", "sign-in-cancel"),
               textButton(h, {
                 label: "Privacy policy",
+                disabled: isBusy,
                 onPress: Message.OpenPrivacy(),
               }),
             ),

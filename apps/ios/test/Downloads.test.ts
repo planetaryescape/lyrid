@@ -278,6 +278,24 @@ describe("Downloads", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("lists unsent notes that have no downloaded copy", () => {
+    const { device, layer } = makeDevice();
+    const place = { articleId: "ferry", unitIndex: null, paragraphIndex: 0 };
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      const waiting = Effect.map(downloads.listing, (found) =>
+        found._tag === "Ready"
+          ? found.items.filter((item) => item.unsent).map((i) => i.articleId)
+          : found._tag,
+      );
+      yield* downloads.keepDraft(place, "words from a");
+      expect(yield* titles).toEqual([]);
+      expect(yield* waiting).toEqual(["ferry"]);
+      device.reader = "reader-b";
+      expect(yield* waiting).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect(
     "finishes an interrupted account cleanup at the next launch",
     () => {

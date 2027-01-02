@@ -17,7 +17,11 @@ import {
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
 import { clipText, postSiteEndpoint } from "../ask/AskTransport";
-import { definitionContext, definitionSense } from "./ArticleDefinition";
+import {
+  definitionContext,
+  definitionSense,
+  passageWords,
+} from "./ArticleDefinition";
 import { uuid } from "./ArticleSource";
 
 const Meaning = Schema.Struct({
@@ -50,7 +54,7 @@ const Context = Schema.Struct({
 type Context = typeof Context.Type;
 
 const DefineMessage = UiSchema.TaggedEnum({
-  Chosen: { word: Schema.String },
+  Chosen: { word: Schema.String, offset: Schema.Finite },
   Typed: { words: Schema.String },
   Submitted: {},
   Found: { senses: Schema.Array(Sense), source: Schema.String },
@@ -60,10 +64,10 @@ const DefineMessage = UiSchema.TaggedEnum({
     problem: Schema.NullOr(Schema.String),
   },
   Retry: {},
-  Recorded: { ok: Schema.Boolean },
+  Recorded: { ok: Schema.Boolean, round: Schema.Finite },
   RecordAgain: {},
   Keep: {},
-  Kept: { ok: Schema.Boolean },
+  Kept: { ok: Schema.Boolean, round: Schema.Finite },
   Others: {},
   Another: {},
   Follow: {},
@@ -166,6 +170,7 @@ class RecordDefinition extends Command.Service<RecordDefinition>()(
       word: Schema.String,
       sentence: Schema.String,
       sense: Schema.String,
+      round: Schema.Finite,
     },
     success: DefineMessage.cases.Recorded,
     mode: "queue",
@@ -175,7 +180,7 @@ class RecordDefinition extends Command.Service<RecordDefinition>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({ unitIndex, ...args }) =>
+        ({ unitIndex, round, ...args }) =>
           api
             .mutation(
               "lookups:record",
@@ -184,8 +189,8 @@ class RecordDefinition extends Command.Service<RecordDefinition>()(
             )
             .pipe(
               Effect.match({
-                onSuccess: () => DefineMessage.Recorded({ ok: true }),
-                onFailure: () => DefineMessage.Recorded({ ok: false }),
+                onSuccess: () => DefineMessage.Recorded({ ok: true, round }),
+                onFailure: () => DefineMessage.Recorded({ ok: false, round }),
               }),
             ),
     ),
@@ -201,6 +206,7 @@ class KeepDefinition extends Command.Service<KeepDefinition>()(
       paragraphIndex: Schema.Finite,
       selection: Schema.String,
       content: Schema.String,
+      round: Schema.Finite,
     },
     success: DefineMessage.cases.Kept,
     mode: "queue",
@@ -210,7 +216,7 @@ class KeepDefinition extends Command.Service<KeepDefinition>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({ unitIndex, content, ...args }) =>
+        ({ unitIndex, content, round, ...args }) =>
           api
             .mutation(
               "companionThreads:keep",
@@ -225,8 +231,8 @@ class KeepDefinition extends Command.Service<KeepDefinition>()(
             )
             .pipe(
               Effect.match({
-                onSuccess: () => DefineMessage.Kept({ ok: true }),
-                onFailure: () => DefineMessage.Kept({ ok: false }),
+                onSuccess: () => DefineMessage.Kept({ ok: true, round }),
+                onFailure: () => DefineMessage.Kept({ ok: false, round }),
               }),
             ),
     ),
@@ -246,6 +252,7 @@ const Model = Schema.Struct({
   unsaved: Schema.Boolean,
   kept: Schema.Boolean,
   others: Schema.Boolean,
+  round: Schema.Finite,
 });
 
 const blank = {
@@ -271,8 +278,14 @@ const Props = Schema.Struct({
   paragraph: Schema.String,
 });
 
-const record = (props: typeof Props.Type, context: Context, answer: string) =>
+const record = (
+  props: typeof Props.Type,
+  context: Context,
+  answer: string,
+  round: number,
+) =>
   RecordDefinition.make({
+    round,
     articleId: props.articleId,
     unitIndex: props.unitIndex,
     paragraphIndex: props.paragraphIndex,
@@ -299,15 +312,20 @@ const View = Native.component({
   events: DefineEvents,
   restore: false,
 }).make({
-  init: ($) => $.set(blank),
+  init: ($) => $.set({ ...blank, round: 0 }),
   update: {
-    Chosen: ($, { word }) => {
-      const context = definitionContext($.props.paragraph, word);
+    Chosen: ($, { word, offset }) => {
+      const context = definitionContext($.props.paragraph, word, offset);
       if (context === null)
         return $.evolve({
           problem: "Select a word or phrase up to 200 characters long.",
         });
-      return $.evolve({ ...blank, context, working: true })
+      return $.evolve({
+        ...blank,
+        context,
+        working: true,
+        round: $.model.round + 1,
+      })
         .run(LookUp.make({ word: context.word }))
         .run(answerFor($.props, context));
     },
@@ -320,7 +338,12 @@ const View = Native.component({
         return $.evolve({
           problem: `“${term}” wasn’t found in this passage.`,
         });
-      return $.evolve({ ...blank, context, working: true })
+      return $.evolve({
+        ...blank,
+        context,
+        working: true,
+        round: $.model.round + 1,
+      })
         .run(LookUp.make({ word: context.word }))
         .run(answerFor($.props, context));
     },
@@ -331,7 +354,7 @@ const View = Native.component({
       const next = $.evolve({ answer, problem, working: false });
       return answer === null || context === null || !definitionSense(answer)
         ? next
-        : next.run(record($.props, context, answer));
+        : next.run(record($.props, context, answer, $.model.round));
     },
     Retry: ($) => {
       const { context } = $.model;
@@ -341,12 +364,15 @@ const View = Native.component({
             answerFor($.props, context),
           );
     },
-    Recorded: ($, { ok }) => $.evolve({ recorded: ok, unsaved: !ok }),
+    Recorded: ($, { ok, round }) =>
+      round === $.model.round ? $.evolve({ recorded: ok, unsaved: !ok }) : $,
     RecordAgain: ($) => {
       const { context, answer } = $.model;
       return context === null || answer === null
         ? $
-        : $.evolve({ unsaved: false }).run(record($.props, context, answer));
+        : $.evolve({ unsaved: false }).run(
+            record($.props, context, answer, $.model.round),
+          );
     },
     Keep: ($) => {
       const { context, answer, senses } = $.model;
@@ -359,15 +385,16 @@ const View = Native.component({
           paragraphIndex: $.props.paragraphIndex,
           selection: context.word,
           content,
+          round: $.model.round,
         }),
       );
     },
-    Kept: ($, { ok }) =>
-      ok
+    Kept: ($, { ok, round }) =>
+      ok || round !== $.model.round
         ? $
         : $.evolve({ kept: false, problem: "Couldn’t keep it. Try again." }),
     Others: ($) => $.evolve({ others: !$.model.others }),
-    Another: ($) => $.evolve(blank),
+    Another: ($) => $.evolve({ ...blank, round: $.model.round + 1 }),
     Follow: ($) => $.emit(DefineEvents.Followed()),
   },
   view: (h, model) => {
@@ -391,21 +418,18 @@ const View = Native.component({
           .prop("testID", "definition-passage")
           .style({ flexDirection: "row", flexWrap: "wrap", columnGap: 5 })
           .children(
-            ...h.props.paragraph
-              .split(/\s+/)
-              .filter((word) => word !== "")
-              .map((word, at) =>
-                Pressable(h, {
-                  props: { pressedStyle: { opacity: 0.55 } },
-                  onPress: DefineMessage.Chosen({ word }),
-                })
-                  .key(`word-${at}`)
-                  .prop("testID", `definition-word-${at}`)
-                  .prop("accessible", true)
-                  .prop("role", "button")
-                  .prop("accessibilityLabel", word)
-                  .children(text(h, word, reading)),
-              ),
+            ...passageWords(h.props.paragraph).map(({ word, offset }, at) =>
+              Pressable(h, {
+                props: { pressedStyle: { opacity: 0.55 } },
+                onPress: DefineMessage.Chosen({ word, offset }),
+              })
+                .key(`word-${at}`)
+                .prop("testID", `definition-word-${at}`)
+                .prop("accessible", true)
+                .prop("role", "button")
+                .prop("accessibilityLabel", word)
+                .children(text(h, word, reading)),
+            ),
           ),
         field(h, {
           id: "definition-typed",

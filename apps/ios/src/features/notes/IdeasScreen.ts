@@ -164,6 +164,7 @@ const Message = UiSchema.TaggedEnum({
   Loaded: {
     graph: IdeaGraphResult,
     detail: Schema.NullOr(IdeaDetail),
+    missing: Schema.optionalKey(Schema.Boolean),
   },
   LoadFailed: { message: Schema.String },
   Focus: { target: IdeaRef },
@@ -276,6 +277,20 @@ class LoadIdea extends Command.Service<LoadIdea>()("Ideas.load", {
               ],
               { concurrency: 2 },
             );
+            if (graph.centre !== centreKey) {
+              const fallback = graph.nodes.find(
+                (item) => item.key === graph.centre,
+              );
+              const other =
+                fallback === undefined
+                  ? null
+                  : yield* api.query(
+                      "ideaGraph:node",
+                      { key: fallback.key, via: fallback.via ?? undefined },
+                      Schema.NullOr(IdeaDetail),
+                    );
+              return Message.Loaded({ graph, detail: other, missing: true });
+            }
             return Message.Loaded({ graph, detail });
           }).pipe(
             Effect.catch((error) =>
@@ -529,6 +544,7 @@ const IdeasView = Native.component({
     loaded: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
     requestedTarget: Schema.NullOr(IdeaRef),
+    requestedPin: Schema.NullOr(Schema.String),
     graph: Schema.NullOr(IdeaGraphResult),
     detail: Schema.NullOr(IdeaDetail),
     history: Schema.Array(IdeaRef),
@@ -546,6 +562,9 @@ const IdeasView = Native.component({
     linkProblem: Schema.NullOr(Schema.String),
     composing: Schema.Boolean,
     composePrompt: Schema.NullOr(Schema.String),
+    composeFrom: Schema.NullOr(
+      Schema.Struct({ key: Schema.String, label: Schema.String }),
+    ),
     composeDraft: Schema.String,
     savingCompose: Schema.Boolean,
     composeProblem: Schema.NullOr(Schema.String),
@@ -577,6 +596,7 @@ const IdeasView = Native.component({
       loaded: false,
       problem: null,
       requestedTarget: null,
+      requestedPin: null,
       graph: null,
       detail: null,
       history: [],
@@ -594,6 +614,7 @@ const IdeasView = Native.component({
       linkProblem: null,
       composing: false,
       composePrompt: null,
+      composeFrom: null,
       composeDraft: "",
       savingCompose: false,
       composeProblem: null,
@@ -620,9 +641,12 @@ const IdeasView = Native.component({
   update: {
     Returned: ($) => {
       const target = currentRefOf($.model.graph);
-      return $.evolve({ loading: true, problem: null }).run(
-        LoadIdea.make({ target, pin: null }),
-      );
+      return $.evolve({
+        loading: true,
+        problem: null,
+        requestedTarget: target,
+        requestedPin: null,
+      }).run(LoadIdea.make({ target, pin: null }));
     },
     CanvasSized: ($, { width }) =>
       width > 0 && width !== $.model.width ? $.evolve({ width }) : $,
@@ -682,8 +706,9 @@ const IdeasView = Native.component({
         loading: true,
         problem: null,
         requestedTarget: target,
+        requestedPin: pin,
       }).run(LoadIdea.make({ target, pin })),
-    Loaded: ($, { graph, detail }) => {
+    Loaded: ($, { graph, detail, missing }) => {
       const from = $.model.graph?.centre ?? null;
       const to = graph.centre;
       const moved = from !== null && to !== null && from !== to;
@@ -691,7 +716,9 @@ const IdeasView = Native.component({
       const next = $.evolve({
         loading: false,
         loaded: true,
-        problem: null,
+        problem:
+          missing === true ? "That idea is no longer on your map." : null,
+        requestedTarget: missing === true ? null : $.model.requestedTarget,
         graph,
         detail,
         linkProblem: null,
@@ -724,6 +751,7 @@ const IdeasView = Native.component({
         loading: true,
         problem: null,
         requestedTarget: target,
+        requestedPin: null,
         history: nextHistory,
         forwardHistory: [],
         query: "",
@@ -751,6 +779,7 @@ const IdeasView = Native.component({
         loading: true,
         problem: null,
         requestedTarget: target,
+        requestedPin: null,
         history: remaining,
         forwardHistory: nextForward,
         composing: false,
@@ -768,6 +797,7 @@ const IdeasView = Native.component({
         loading: true,
         problem: null,
         requestedTarget: target,
+        requestedPin: null,
         history: nextHistory,
         forwardHistory: remaining,
         composing: false,
@@ -787,6 +817,7 @@ const IdeasView = Native.component({
       return $.evolve({
         query: value,
         searching: true,
+        searchHits: [],
         searchProblem: null,
       }).run(SearchIdeas.make({ query: trimmed }));
     },
@@ -889,6 +920,8 @@ const IdeasView = Native.component({
         linkProblem: null,
         connection: null,
         loading: true,
+        requestedTarget: target,
+        requestedPin: null,
       }).run(LoadIdea.make({ target, pin: null }));
     },
     LinkFailed: ($, { message }) =>
@@ -896,12 +929,18 @@ const IdeasView = Native.component({
         linking: false,
         linkProblem: message,
       }),
-    StartCompose: ($, { prompt }) =>
-      $.evolve({
+    StartCompose: ($, { prompt }) => {
+      const key = $.model.graph?.centre ?? null;
+      const node = $.model.graph?.nodes.find((item) => item.key === key);
+      if (key === null || node === undefined) return $;
+      return $.evolve({
         composing: true,
         composePrompt: prompt,
+        composeFrom: { key, label: node.label },
+        composeDraft: "",
         composeProblem: null,
-      }),
+      });
+    },
     ChangeDraft: ($, { value }) =>
       $.evolve({
         composeDraft: value,
@@ -909,15 +948,15 @@ const IdeasView = Native.component({
       }),
     SaveConnected: ($) => {
       if ($.model.savingCompose) return $;
-      const centre = $.model.graph?.centre ?? null;
+      const from = $.model.composeFrom?.key ?? null;
       const trimmed = $.model.composeDraft.trim();
-      if (centre === null || trimmed.length === 0) return $;
+      if (from === null || trimmed.length === 0) return $;
       return $.evolve({
         savingCompose: true,
         composeProblem: null,
       }).run(
         WriteConnectedNote.make({
-          from: centre,
+          from,
           contentPlain: trimmed,
           prompt: $.model.composePrompt,
         }),
@@ -932,6 +971,8 @@ const IdeasView = Native.component({
         composeDraft: "",
         composeProblem: null,
         loading: true,
+        requestedTarget: target,
+        requestedPin: pinnedKey,
       }).run(LoadIdea.make({ target, pin: pinnedKey }));
     },
     ConnectedFailed: ($, { message }) =>
@@ -1422,7 +1463,8 @@ const IdeasView = Native.component({
     };
 
     const compose = () => {
-      if (!model.composing || centre === null) return false;
+      const from = model.composeFrom;
+      if (!model.composing || from === null) return false;
       return editorSheet(h, {
         title: model.composePrompt === null ? "Connected note" : "Reply",
         closeTitle: "Close",
@@ -1435,7 +1477,7 @@ const IdeasView = Native.component({
         children: [
           text(
             h,
-            model.composePrompt ?? centre.label,
+            model.composePrompt ?? from.label,
             { ...type.body, fontFamily: serif },
             theme.muted,
           ).prop("numberOfLines", 6),
@@ -1593,7 +1635,7 @@ const IdeasView = Native.component({
             problem(h, model.problem, {
               onPress: Message.Load({
                 target: model.requestedTarget,
-                pin: null,
+                pin: model.requestedPin,
               }),
             }),
           trimmedQuery === "" ? map() : results(),

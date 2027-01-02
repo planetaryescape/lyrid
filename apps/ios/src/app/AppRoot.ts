@@ -177,8 +177,11 @@ export const AppRoot = Native.component({
         const view = AppRoute.match(entry.route, {
           Runtime: () => DeskScreen(screen, { key: "desk", props: { active } }),
           Build: () => BuildScreen(screen, { key: "build" }),
-          Server: () =>
-            ServerScreen(screen, { key: "server", props: { canGoBack } }),
+          Server: ({ search }) =>
+            ServerScreen(screen, {
+              key: "server",
+              props: { canGoBack, toSignIn: search.signIn === true },
+            }),
           SignIn: () =>
             SignInRoute(screen, { key: "sign-in", props: { canGoBack } }),
           GuestLibrary: () =>
@@ -198,22 +201,25 @@ export const AppRoot = Native.component({
               key: "downloads",
               props: { canGoBack, active },
             }),
-          AddLink: () =>
-            AddLinkScreen(screen, { key: "addLink", props: { canGoBack } }),
+          AddLink: ({ search }) =>
+            AddLinkScreen(screen, {
+              key: "addLink",
+              props: { ...search, canGoBack },
+            }),
           Article: ({ params: { articleId }, search }) =>
             ArticleScreen(screen, {
               key: `article-${articleId}`,
               props: { ...search, articleId, canGoBack, active },
             }),
-          ArticleAsk: ({ params: { articleId } }) =>
+          ArticleAsk: ({ params: { articleId }, search }) =>
             ArticleAskScreen(screen, {
               key: `articleAsk-${articleId}`,
-              props: { articleId, canGoBack },
+              props: { ...search, articleId, canGoBack },
             }),
-          ArticleMargin: ({ params: { articleId } }) =>
+          ArticleMargin: ({ params: { articleId }, search }) =>
             ArticleMarginScreen(screen, {
               key: `articleMargin-${articleId}`,
-              props: { articleId, canGoBack, active },
+              props: { ...search, articleId, canGoBack, active },
             }),
           ArticleReflect: ({ params: { articleId } }) =>
             ArticleReflectScreen(screen, {
@@ -296,6 +302,7 @@ export const AppRoot = Native.component({
                 props: {
                   current,
                   route: entry.route._tag,
+                  depth: below.length - 1,
                   sidebar: wide,
                   theme: chosen,
                 },
@@ -317,7 +324,10 @@ export const AppRoot = Native.component({
               ? AskScreen(h, { key: "askSheet", props: { canGoBack: true } })
               : AddLinkScreen(h, {
                   key: "addLinkSheet",
-                  props: { canGoBack: true },
+                  props: {
+                    ...(top?.route._tag === "AddLink" ? top.route.search : {}),
+                    canGoBack: true,
+                  },
                 }),
           ),
         ),

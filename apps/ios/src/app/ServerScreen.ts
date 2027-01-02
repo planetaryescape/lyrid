@@ -55,9 +55,23 @@ const Message = UiSchema.TaggedEnum({
   ...serverActivationResultFields,
 });
 
+const leave = (props: {
+  readonly canGoBack?: boolean;
+  readonly toSignIn?: boolean;
+}) => {
+  if (props.toSignIn === true)
+    return Router.replace(AppRoute, AppRoute.SignIn());
+  return props.canGoBack === false
+    ? Router.replace(AppRoute, AppRoute.Runtime())
+    : Router.Back.make();
+};
+
 export const ServerScreen = Native.component({
   name: "ServerScreen",
-  props: Schema.Struct({ canGoBack: Schema.optionalKey(Schema.Boolean) }),
+  props: Schema.Struct({
+    canGoBack: Schema.optionalKey(Schema.Boolean),
+    toSignIn: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({
     address: Schema.Redacted(Schema.String),
     draftChanged: Schema.Boolean,
@@ -160,12 +174,7 @@ export const ServerScreen = Native.component({
       })
         .run(Command.interrupt(CheckServer))
         .run(Command.interrupt(SelectServer))
-        .run(
-          ($.props.canGoBack === false
-            ? Router.replace(AppRoute, AppRoute.Runtime())
-            : Router.Back.make()
-          ).pipe(Command.asNoop),
-        ),
+        .run(leave($.props).pipe(Command.asNoop)),
     Ready: ($, { server }) =>
       $.model.status._tag === "Checking"
         ? $.evolve({ status: Status.Ready({ server }) })

@@ -52,7 +52,9 @@ export const notesOn = (
 ): ReadonlyArray<ArticleNote> =>
   notes.filter(
     (note) =>
-      note.selectedText !== "" && block.text.includes(note.selectedText),
+      note.selectedText !== "" &&
+      (block.text.includes(note.selectedText) ||
+        note.selectedText.startsWith(`${block.text}\n`)),
   );
 
 export const remarksOn = (
@@ -65,6 +67,69 @@ export const remarksOn = (
       remark.anchorText !== "" &&
       block.text.includes(remark.anchorText),
   );
+
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function placeOf(
+  blocks: ReadonlyArray<TextBlock>,
+  quote: string,
+  hint: number | undefined,
+): TextBlock | undefined {
+  const target = squash(quote);
+  if (target === "") return undefined;
+  const holds = (block: TextBlock) => squash(block.text).includes(target);
+  const found =
+    blocks.find((block) => block.index === hint && holds(block)) ??
+    blocks.find((block) => squash(block.text) === target) ??
+    blocks.find(holds);
+  if (found !== undefined || !quote.includes("\n")) return found;
+  return placeOf(blocks, quote.split("\n")[0] ?? "", hint);
+}
+
+export function markedPassages(article: LoadedArticle) {
+  const blocks = textBlocks(article);
+  const marked = article.marks.flatMap((mark) =>
+    mark.text
+      .split("\n")
+      .map((line, at) =>
+        placeOf(
+          blocks,
+          line,
+          mark.paragraphIndex === undefined
+            ? undefined
+            : mark.paragraphIndex + at,
+        ),
+      ),
+  );
+  const noted = article.notes.map((note) =>
+    placeOf(
+      blocks,
+      note.selectedText,
+      article.marks.find((mark) => mark._id === note.highlightId)
+        ?.paragraphIndex ?? note.paragraphIndex,
+    ),
+  );
+  const answered = article.threads
+    .filter(
+      (thread) =>
+        thread.keptAt !== undefined &&
+        thread.mode !== "article" &&
+        (thread.mode !== "define" || thread.paragraphIndex !== undefined),
+    )
+    .map(
+      (thread) =>
+        placeOf(blocks, thread.selection, thread.paragraphIndex) ??
+        blocks.find((block) => block.index === thread.paragraphIndex),
+    );
+  const held = new Set([...marked, ...noted, ...answered]);
+  return blocks
+    .filter((block) => held.has(block))
+    .slice(0, 5)
+    .map((block) => ({
+      row: article.blocks.indexOf(block) + 1,
+      title: `¶ ${block.index + 1}  ${Array.from(block.text).slice(0, 30).join("")}`,
+    }));
+}
 
 export function mapMatches(
   article: LoadedArticle,

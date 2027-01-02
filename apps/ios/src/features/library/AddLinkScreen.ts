@@ -65,7 +65,10 @@ const leave = (canGoBack: boolean) =>
 
 const AddView = Native.component({
   name: "AddLinkScreen",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    canGoBack: Schema.Boolean,
+    articleId: Schema.optionalKey(Schema.String),
+  }),
   model: Schema.Struct({
     pasting: Schema.Boolean,
     leaving: Schema.Boolean,
@@ -77,7 +80,7 @@ const AddView = Native.component({
     addedId: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
-    signedIn: Schema.Boolean,
+    signedIn: Schema.NullOr(Schema.Boolean),
     deviceOnly: Schema.Boolean,
     storyId: Schema.NullOr(Schema.Redacted(StoryId)),
   }),
@@ -86,17 +89,17 @@ const AddView = Native.component({
 }).make({
   init: ($) =>
     $.set({
-      pasting: false,
+      pasting: $.props.articleId !== undefined,
       leaving: false,
       url: "",
       title: "",
       text: "",
-      linkedId: null,
+      linkedId: $.props.articleId ?? null,
       savedId: null,
       addedId: null,
       saving: false,
       problem: null,
-      signedIn: false,
+      signedIn: null,
       deviceOnly: false,
       storyId: null,
     }).run(Start.make({})),
@@ -128,7 +131,8 @@ const AddView = Native.component({
     KeepWriting: ($) => $.evolve({ leaving: false }),
     Source: ($, { pasting }) =>
       $.model.saving ? $ : $.evolve({ pasting, problem: null }),
-    UrlChanged: ($, { url }) => ($.model.saving ? $ : $.evolve({ url })),
+    UrlChanged: ($, { url }) =>
+      $.model.saving ? $ : $.evolve({ url, linkedId: null, savedId: null }),
     TitleChanged: ($, { title }) =>
       $.model.saving ? $ : $.evolve({ title, savedId: null, storyId: null }),
     TextChanged: ($, { text }) =>
@@ -151,7 +155,7 @@ const AddView = Native.component({
     },
     SubmitText: ($) => {
       const { saving, title, text, linkedId, savedId } = $.model;
-      if (saving || text.trim() === "") return $;
+      if (saving || $.model.signedIn === null || text.trim() === "") return $;
       const next = $.evolve({ saving: true, problem: null, addedId: null });
       const { signedIn, deviceOnly, linkedId: linked, storyId } = $.model;
       if (linked === null && (deviceOnly || !signedIn)) {
@@ -219,7 +223,10 @@ const AddView = Native.component({
         confirm: {
           id: "add-save",
           label: "Save",
-          disabled: model.saving || draft.trim() === "",
+          disabled:
+            model.saving ||
+            draft.trim() === "" ||
+            (model.pasting && model.signedIn === null),
           onPress: model.pasting ? Message.SubmitText() : Message.SubmitLink(),
         },
       }),
@@ -260,7 +267,7 @@ const AddView = Native.component({
                   .prop("accessibilityLabel", "Source"),
               ),
               model.pasting &&
-                model.signedIn &&
+                model.signedIn === true &&
                 model.linkedId === null &&
                 h.view
                   .style({

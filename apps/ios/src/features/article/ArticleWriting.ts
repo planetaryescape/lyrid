@@ -5,7 +5,7 @@ import { AccountApi } from "../../account/AccountApi";
 import { Remark } from "./ArticleData";
 import { Message } from "./ArticleMessage";
 
-const WAIT_MS = 4_000;
+const WAIT_MS = 8_000;
 const ATTEMPTS = 45;
 
 const args = (articleId: string, unitIndex: number | null) => ({
@@ -94,12 +94,17 @@ export class ReplaceNotes extends Command.Service<ReplaceNotes>()(
               });
             for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
               yield* Effect.sleep(WAIT_MS);
-              const remarks = yield* api.query(
-                "annotations:listByArticle",
-                { articleId },
-                Schema.Array(Remark),
-              );
-              if (remarks.map((remark) => remark._id).join() !== known.join())
+              const remarks = yield* api
+                .query(
+                  "annotations:listByArticle",
+                  { articleId },
+                  Schema.Array(Remark),
+                )
+                .pipe(Effect.orElseSucceed(() => null));
+              if (
+                remarks !== null &&
+                remarks.map((remark) => remark._id).join() !== known.join()
+              )
                 return Message.NotesWritten({ remarks, notice: null });
             }
             return Message.NotesWritten({

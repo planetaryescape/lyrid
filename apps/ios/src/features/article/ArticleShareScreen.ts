@@ -184,7 +184,7 @@ const fetchSnapshot = (api: AccountApi["Service"], articleId: string) =>
     ]);
     const notes: Array<typeof UncheckedNote.Type> = [];
     let cursor: string | null = null;
-    for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+    for (;;) {
       const pageResult: typeof UncheckedNotesPage.Type = yield* api.query(
         "shares:unchecked",
         { articleId, paginationOpts: { numItems: 50, cursor } },
@@ -711,9 +711,12 @@ const ArticleShareView = Native.component({
             ),
           ),
           model.problem !== null &&
-            h.view
-              .style({ ...sectionCard(), padding: 16 })
-              .children(problem(h, model.problem)),
+            h.view.style({ ...sectionCard(), padding: 16 }).children(
+              problem(h, model.problem, {
+                onPress: Message.Load(),
+                disabled: model.busy,
+              }),
+            ),
         ),
       );
     }

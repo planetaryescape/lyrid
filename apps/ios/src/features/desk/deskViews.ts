@@ -173,6 +173,32 @@ export function offerCard<M>(
   );
 }
 
+function importStep(step: string) {
+  if (step === "point") return "Opening it for reading…";
+  return step === "sections" ? "Finding its sections…" : "Reading the text…";
+}
+
+function importFailure(reason: string | null | undefined, kind: string) {
+  switch (reason) {
+    case "scanned":
+      return "This PDF is scanned pages, with no text to read.";
+    case "too_long":
+      return `This ${kind} is larger or more complex than Lyrid can read.`;
+    case "empty":
+      return `Lyrid found no text it could read in this ${kind}.`;
+    case "too_slow":
+      return `This ${kind} took too long to read.`;
+    case "protected":
+      return "This file is protected. Choose a file without copy protection.";
+    case "not_epub":
+      return "This file isn’t a valid EPUB.";
+    case null:
+    case undefined:
+    default:
+      return `Lyrid couldn’t open this ${kind}. It may be damaged or protected.`;
+  }
+}
+
 export function importCard<M>(
   h: Native.H<M>,
   item: Import,
@@ -231,13 +257,13 @@ export function importCard<M>(
     failed &&
       text(
         h,
-        "Nothing was added to your library.",
+        `${importFailure(item.failure, kind)} Nothing was added to your library.`,
         type.subheadline,
         theme.pencil,
       ),
     !ready &&
       !failed &&
-      text(h, "Reading the text…", type.subheadline, theme.pencil),
+      text(h, importStep(item.step), type.subheadline, theme.pencil),
     ready &&
       item.articleId !== undefined &&
       h.view

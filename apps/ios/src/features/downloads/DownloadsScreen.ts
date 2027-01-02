@@ -138,7 +138,7 @@ const View = Native.component({
           gap: 12,
         })
         .children(
-          items.length > 0 &&
+          (items.length > 0 || model.search !== "") &&
             pillSearch(h, {
               id: "downloads-search",
               value: model.search,

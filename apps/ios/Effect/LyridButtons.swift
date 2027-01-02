@@ -25,6 +25,9 @@ final class LyridButtons: UIView, EffectUIHostedView {
   init(context: EffectUIContext) {
     self.context = context
     super.init(frame: .zero)
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+      (view: LyridButtons, _: UITraitCollection) in view.update([:])
+    }
   }
 
   @available(*, unavailable)
@@ -162,7 +165,7 @@ final class LyridButtons: UIView, EffectUIHostedView {
     let id = item["id"] as? String ?? ""
     let title = item["title"] as? String ?? ""
     let image = (item["symbol"] as? String).flatMap { UIImage(systemName: $0) }
-    if let nested = item["menu"] as? [[String: Any]] {
+    if let nested = item["menu"] as? [[String: Any]], item["disabled"] as? Bool != true {
       return UIMenu(title: title, image: image, children: sections(nested))
     }
     var attributes: UIMenuElement.Attributes = []

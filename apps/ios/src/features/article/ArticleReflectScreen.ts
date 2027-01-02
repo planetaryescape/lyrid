@@ -62,6 +62,24 @@ const ImpressionDoc = Schema.Struct({
   note: Schema.optionalKey(Schema.String),
 });
 
+const Impression = Schema.Struct({
+  rating: Schema.NullOr(Schema.Finite),
+  tags: Schema.Array(Schema.String),
+  note: Schema.String,
+});
+
+function mergedWords(mine: string, base: string, theirs: string): string {
+  const [local, before, remote] = [mine, base, theirs].map((words) =>
+    words.trim(),
+  );
+  if (remote === before) return mine;
+  if (local === before) return theirs;
+  if (remote === local || !remote) return mine;
+  if (!local || remote.endsWith(local)) return theirs;
+  if (local.startsWith(remote)) return mine;
+  return `${remote}\n\n${local}`;
+}
+
 const ArchiveResult = Schema.Struct({
   changed: Schema.Boolean,
   finishedAt: Schema.Finite,
@@ -81,13 +99,13 @@ const Message = UiSchema.TaggedEnum({
   LoadFailed: { message: Schema.String },
   ResponseChanged: { text: Schema.String },
   SaveResponse: {},
-  ResponseSaved: {},
+  ResponseSaved: { userResponse: Schema.String },
   ResponseFailed: { message: Schema.String },
   SetRating: { value: Schema.Finite },
   ToggleTag: { tag: Schema.String },
   NoteChanged: { text: Schema.String },
   SaveImpression: {},
-  ImpressionSaved: {},
+  ImpressionSaved: { impression: Impression },
   ImpressionFailed: { message: Schema.String },
   ToggleFinished: {},
   FinishUpdated: { finishedAt: Schema.NullOr(Schema.Finite) },
@@ -146,8 +164,10 @@ class SaveReflectionResponse extends Command.Service<SaveReflectionResponse>()(
   "ArticleReflect.saveResponse",
   {
     args: {
+      articleId: Schema.String,
       reflectionId: Schema.String,
       userResponse: Schema.String,
+      base: Schema.String,
     },
     success: Schema.Union([
       Message.cases.ResponseSaved,
@@ -160,25 +180,28 @@ class SaveReflectionResponse extends Command.Service<SaveReflectionResponse>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({
-          reflectionId,
-          userResponse,
-        }: {
-          readonly reflectionId: string;
-          readonly userResponse: string;
-        }) =>
-          api
-            .mutation(
-              "reflections:saveResponse",
-              { reflectionId, userResponse },
-              Schema.Unknown,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () => Message.ResponseSaved(),
-                onFailure: ({ message }) => Message.ResponseFailed({ message }),
-              }),
+        ({ articleId, reflectionId, userResponse, base }) =>
+          Effect.gen(function* () {
+            const remote = yield* api.query(
+              "reflections:getByArticle",
+              { articleId },
+              Schema.NullOr(ReflectionDoc),
+            );
+            const theirs = remote?.userResponse ?? "";
+            const merged = mergedWords(userResponse, base, theirs);
+            if (merged !== theirs) {
+              yield* api.mutation(
+                "reflections:saveResponse",
+                { reflectionId, userResponse: merged },
+                Schema.Unknown,
+              );
+            }
+            return Message.ResponseSaved({ userResponse: merged });
+          }).pipe(
+            Effect.catch(({ message }) =>
+              Effect.succeed(Message.ResponseFailed({ message })),
             ),
+          ),
     ),
   );
 }
@@ -188,9 +211,8 @@ class SaveImpression extends Command.Service<SaveImpression>()(
   {
     args: {
       articleId: Schema.String,
-      rating: Schema.NullOr(Schema.Finite),
-      tags: Schema.Array(Schema.String),
-      note: Schema.String,
+      mine: Impression,
+      base: Impression,
     },
     success: Schema.Union([
       Message.cases.ImpressionSaved,
@@ -203,35 +225,51 @@ class SaveImpression extends Command.Service<SaveImpression>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({
-          articleId,
-          rating,
-          tags,
-          note,
-        }: {
-          readonly articleId: string;
-          readonly rating: number | null;
-          readonly tags: ReadonlyArray<string>;
-          readonly note: string;
-        }) =>
-          api
-            .mutation(
-              "impressions:save",
-              {
-                articleId,
-                rating,
-                tags: [...tags],
-                note,
-              },
-              Schema.Unknown,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () => Message.ImpressionSaved(),
-                onFailure: ({ message }) =>
-                  Message.ImpressionFailed({ message }),
-              }),
+        ({ articleId, mine, base }) =>
+          Effect.gen(function* () {
+            const remote = yield* api.query(
+              "impressions:getByArticle",
+              { articleId },
+              Schema.NullOr(ImpressionDoc),
+            );
+            const theirs = {
+              rating: remote?.rating ?? null,
+              tags: remote?.tags ?? [],
+              note: remote?.note ?? "",
+            };
+            const added = mine.tags.filter((tag) => !base.tags.includes(tag));
+            const removed = base.tags.filter((tag) => !mine.tags.includes(tag));
+            const rated = mine.rating !== base.rating;
+            const tagged = added.length > 0 || removed.length > 0;
+            const impression = {
+              rating: rated ? mine.rating : theirs.rating,
+              tags: [
+                ...theirs.tags.filter(
+                  (tag) => !removed.includes(tag) && !added.includes(tag),
+                ),
+                ...added,
+              ],
+              note: mergedWords(mine.note, base.note, theirs.note),
+            };
+            const noted = impression.note.trim() !== theirs.note.trim();
+            if (rated || tagged || noted) {
+              yield* api.mutation(
+                "impressions:save",
+                {
+                  articleId,
+                  ...(rated ? { rating: impression.rating } : {}),
+                  ...(tagged ? { tags: impression.tags } : {}),
+                  ...(noted ? { note: impression.note } : {}),
+                },
+                Schema.Unknown,
+              );
+            }
+            return Message.ImpressionSaved({ impression });
+          }).pipe(
+            Effect.catch(({ message }) =>
+              Effect.succeed(Message.ImpressionFailed({ message })),
             ),
+          ),
     ),
   );
 }
@@ -254,13 +292,7 @@ class ToggleArticleFinished extends Command.Service<ToggleArticleFinished>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({
-          articleId,
-          finishedAt,
-        }: {
-          readonly articleId: string;
-          readonly finishedAt: number | null;
-        }) =>
+        ({ articleId, finishedAt }) =>
           finishedAt === null
             ? api
                 .mutation("articles:archive", { articleId }, ArchiveResult)
@@ -314,6 +346,27 @@ function finishLabel(toggling: boolean, finished: boolean): string {
   return finished ? "Mark unread" : "Done";
 }
 
+const saveImpression = (
+  articleId: string,
+  model: {
+    readonly rating: number | null;
+    readonly tags: ReadonlyArray<string>;
+    readonly noteDraft: string;
+    readonly impressionBase: typeof Impression.Type;
+  },
+  changes: Partial<typeof Impression.Type> = {},
+) =>
+  SaveImpression.make({
+    articleId,
+    mine: {
+      rating: model.rating,
+      tags: model.tags,
+      note: model.noteDraft,
+      ...changes,
+    },
+    base: model.impressionBase,
+  });
+
 const ArticleReflectView = Native.component({
   name: "ArticleReflectView",
   props: Schema.Struct({ articleId: Schema.String, canGoBack: Schema.Boolean }),
@@ -330,6 +383,7 @@ const ArticleReflectView = Native.component({
     rating: Schema.NullOr(Schema.Finite),
     tags: Schema.Array(Schema.String),
     noteDraft: Schema.String,
+    impressionBase: Impression,
     savingImpression: Schema.Boolean,
     impressionSaved: Schema.Boolean,
     impressionProblem: Schema.NullOr(Schema.String),
@@ -353,6 +407,7 @@ const ArticleReflectView = Native.component({
       rating: null,
       tags: [],
       noteDraft: "",
+      impressionBase: { rating: null, tags: [], note: "" },
       savingImpression: false,
       impressionSaved: false,
       impressionProblem: null,
@@ -378,6 +433,7 @@ const ArticleReflectView = Native.component({
         rating,
         tags,
         noteDraft: note,
+        impressionBase: { rating, tags, note },
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, loadProblem: message }),
@@ -396,13 +452,20 @@ const ArticleReflectView = Native.component({
       }).run(
         Keyboard.Dismiss.make().pipe(Command.asNoop),
         SaveReflectionResponse.make({
+          articleId: $.props.articleId,
           reflectionId: $.model.reflection._id,
           userResponse: $.model.responseDraft,
+          base: $.model.reflection.userResponse ?? "",
         }),
       );
     },
-    ResponseSaved: ($) =>
+    ResponseSaved: ($, { userResponse }) =>
       $.evolve({
+        reflection:
+          $.model.reflection === null
+            ? null
+            : { ...$.model.reflection, userResponse },
+        responseDraft: userResponse,
         savingResponse: false,
         responseSaved: true,
         responseProblem: null,
@@ -422,12 +485,7 @@ const ArticleReflectView = Native.component({
         impressionSaved: false,
         impressionProblem: null,
       }).run(
-        SaveImpression.make({
-          articleId: $.props.articleId,
-          rating: nextRating,
-          tags: $.model.tags,
-          note: $.model.noteDraft,
-        }),
+        saveImpression($.props.articleId, $.model, { rating: nextRating }),
       );
     },
     ToggleTag: ($, { tag }) => {
@@ -442,14 +500,7 @@ const ArticleReflectView = Native.component({
         savingImpression: true,
         impressionSaved: false,
         impressionProblem: null,
-      }).run(
-        SaveImpression.make({
-          articleId: $.props.articleId,
-          rating: $.model.rating,
-          tags: nextTags,
-          note: $.model.noteDraft,
-        }),
-      );
+      }).run(saveImpression($.props.articleId, $.model, { tags: nextTags }));
     },
     NoteChanged: ($, { text: value }) =>
       $.evolve({
@@ -465,16 +516,15 @@ const ArticleReflectView = Native.component({
         impressionProblem: null,
       }).run(
         Keyboard.Dismiss.make().pipe(Command.asNoop),
-        SaveImpression.make({
-          articleId: $.props.articleId,
-          rating: $.model.rating,
-          tags: $.model.tags,
-          note: $.model.noteDraft,
-        }),
+        saveImpression($.props.articleId, $.model),
       );
     },
-    ImpressionSaved: ($) =>
+    ImpressionSaved: ($, { impression }) =>
       $.evolve({
+        rating: impression.rating,
+        tags: impression.tags,
+        noteDraft: impression.note,
+        impressionBase: impression,
         savingImpression: false,
         impressionSaved: true,
         impressionProblem: null,

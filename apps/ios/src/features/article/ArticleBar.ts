@@ -56,7 +56,9 @@ function menu({
       ? []
       : [{ id: "back-to", title: back, symbol: "arrow.uturn.backward" }]),
     { id: "beginning", title: "Beginning", symbol: "arrow.up.to.line" },
-    { id: "end", title: "Reflection", symbol: "square.and.pencil" },
+    ...(online
+      ? [{ id: "end", title: "Reflection", symbol: "square.and.pencil" }]
+      : []),
     ...landmarks.map(({ row, title }) => ({ id: `row-${row}`, title })),
   ];
   const more = !online || article.remarks.length === 0 || article.scripture;

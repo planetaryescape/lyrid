@@ -34,6 +34,7 @@ const answers: Readonly<Record<string, unknown>> = {
       contentPlain: "Correct the paper",
     },
   ],
+  "companionThreads:listByArticle": [],
   "annotations:listByArticle": [
     {
       _id: "remark",

@@ -159,7 +159,13 @@ export function articleRow<M>(
         .prop("role", "button")
         .prop(
           "accessibilityLabel",
-          [options.title, options.detail, note, options.offline]
+          [
+            options.title,
+            rating >= 1 && `Rated ${rating} of 5`,
+            options.detail,
+            note,
+            options.offline,
+          ]
             .filter(Boolean)
             .join(", "),
         )

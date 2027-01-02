@@ -29,7 +29,6 @@ import {
   edgeScreen,
 } from "../../ui/pieces";
 import { currentTheme, themeChanges } from "../../ui/theme";
-import { clipText } from "../ask/AskTransport";
 import { articleBar } from "./ArticleBar";
 import {
   ClosingState,
@@ -64,6 +63,7 @@ import { ArticlePanelName, Message } from "./ArticleMessage";
 import { panel } from "./ArticlePanel";
 import {
   highlightsOn,
+  markedPassages,
   paragraphPlace,
   findArrival,
   textBlocks,
@@ -173,13 +173,6 @@ const saveWords = (articleId: string, closing: ClosingState, delay: number) =>
     delay,
   });
 
-const landmarks = (article: LoadedArticle) =>
-  article.blocks.flatMap((block, at) =>
-    block.kind === "text" && block.look.block._tag === "heading"
-      ? [{ row: at + 1, title: clipText(block.text, 60) }]
-      : [],
-  );
-
 const backTitle = (paragraph: number | null) => {
   if (paragraph === null) return null;
   return paragraph === 0
@@ -226,6 +219,7 @@ const place = (articleId: string, article: LoadedArticle, model: Model) => ({
     startedAt: article.startedAt,
   },
   unitIndex: article.unitIndex,
+  unitKey: article.unitKey,
   percent: model.percent,
   paragraphIndex: model.paragraph,
   activeMs: model.activeMs,
@@ -298,7 +292,7 @@ const View = Native.component({
         }),
       ),
   onPropsChange: (props, previous) => {
-    if (props.articleId !== previous.articleId) return Message.Retry();
+    if (props.articleId !== previous.articleId) return Message.Replaced();
     return props.active && !previous.active ? Message.Returned() : undefined;
   },
   update: {
@@ -307,6 +301,19 @@ const View = Native.component({
         LoadArticle.make({
           articleId: $.props.articleId,
           unitIndex: $.model.article?.unitIndex ?? $.props.unit ?? null,
+        }),
+      ),
+    Replaced: ($) =>
+      $.evolve({
+        ...fresh,
+        arrived: false,
+        drafts: {},
+        noteKeys: {},
+        answers: {},
+      }).run(
+        LoadArticle.make({
+          articleId: $.props.articleId,
+          unitIndex: $.props.unit ?? null,
         }),
       ),
     Answered: ($, { outcome }) => {
@@ -353,7 +360,7 @@ const View = Native.component({
     },
     ArrivalFaded: ($) => $.evolve({ arrival: null }),
     Scrolled: ($, { first, last, atEnd, scrolling }) => {
-      const { article, movedAt, activeMs, moved } = $.model;
+      const { article, movedAt, moved } = $.model;
       if (article === null) return $;
       const { closing } = $.model;
       const ask =
@@ -382,14 +389,22 @@ const View = Native.component({
       const count = article.blocks.length;
       const percent = atEnd
         ? 100
-        : Math.min(100, Math.round((Math.min(last, count) / count) * 100));
+        : Math.min(99, Math.round((Math.min(last, count) / count) * 100));
+      const newDay =
+        new Date(article.startedAt).toDateString() !==
+        new Date(now).toDateString();
+      const visited = newDay
+        ? { ...article, visitId: uuid(), startedAt: now }
+        : article;
+      const activeMs = newDay ? 0 : $.model.activeMs + spent;
       const further = percent >= $.model.percent;
       const next = $.evolve({
         line,
         top: first,
         moved: true,
         movedAt: now,
-        activeMs: activeMs + spent,
+        article: visited,
+        activeMs,
         percent: further ? percent : $.model.percent,
         paragraph:
           further && top?.kind === "text" ? top.index : $.model.paragraph,
@@ -399,7 +414,7 @@ const View = Native.component({
       const thinking = ask ? next.run(suggest) : next;
       if (scrolling) return thinking;
       return thinking.run(
-        SavePlace.make(place($.props.articleId, article, next.model)),
+        SavePlace.make(place($.props.articleId, visited, next.model)),
       );
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
@@ -412,7 +427,7 @@ const View = Native.component({
               unitIndex: $.model.article.unitIndex,
             }),
           ),
-    Reloaded: ($, { unitIndex, marks, notes }) => {
+    Reloaded: ($, { unitIndex, marks, notes, threads }) => {
       const { article } = $.model;
       if (article === null || article.unitIndex !== unitIndex) return $;
       return $.evolve({
@@ -420,6 +435,7 @@ const View = Native.component({
           ...article,
           marks: marks ?? article.marks,
           notes: notes ?? article.notes,
+          threads: threads ?? article.threads,
         },
       });
     },
@@ -449,7 +465,13 @@ const View = Native.component({
       const params = { articleId: $.props.articleId };
       const route = {
         ask: () => AppRoute.ArticleAsk({ params }),
-        margin: () => AppRoute.ArticleMargin({ params }),
+        margin: () => {
+          const unit = $.model.article?.unitIndex ?? null;
+          return AppRoute.ArticleMargin({
+            params,
+            search: unit === null ? {} : { unit },
+          });
+        },
         share: () => AppRoute.ArticleShare({ params }),
         listen: () => AppRoute.ArticleListen({ params }),
         "sign-in": () => AppRoute.SignIn(),
@@ -483,9 +505,18 @@ const View = Native.component({
         problem: null,
       });
       const words = $.model.drafts[draftKey($.model)];
-      return article === null || open === null || words === undefined
+      if (article === null || open === null) return next;
+      const reread = article.offline
         ? next
         : next.run(
+            ReloadMarks.make({
+              articleId: $.props.articleId,
+              unitIndex: article.unitIndex,
+            }),
+          );
+      return words === undefined
+        ? reread
+        : reread.run(
             keepDraft(
               $.props.articleId,
               article,
@@ -808,11 +839,16 @@ const View = Native.component({
     },
     NoticeDismissed: ($) => $.evolve({ notice: null }),
     ClosingLoaded: ($, { loaded }) =>
-      loaded === null
-        ? $
-        : $.evolve({
-            closing: { ...$.model.closing, ...loaded, loaded: true },
-          }),
+      $.evolve({
+        closing:
+          loaded === null
+            ? { ...$.model.closing, failed: true }
+            : { ...$.model.closing, ...loaded, loaded: true, failed: false },
+      }),
+    ReloadClosing: ($) =>
+      $.evolve({ closing: { ...$.model.closing, failed: false } }).run(
+        LoadClosing.make({ articleId: $.props.articleId }),
+      ),
     PromptsSuggested: ($, { prompts }) =>
       $.evolve({
         closing: {
@@ -1025,7 +1061,7 @@ const View = Native.component({
             endRow: article.blocks.length + 1,
             writing: model.writing,
             back: backTitle(model.trail),
-            landmarks: landmarks(article),
+            landmarks: markedPassages(article),
           }),
           model.notice !== null &&
             h.view

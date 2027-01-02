@@ -22,6 +22,7 @@ export const Bootstrap = Schema.NullOr(
     ),
     isBook: Schema.Boolean,
     unitIndex: Schema.NullOr(Schema.Finite),
+    unitKey: Schema.optionalKey(Schema.NullOr(Schema.String)),
     unitTitle: Schema.NullOr(Schema.String),
   }),
 );

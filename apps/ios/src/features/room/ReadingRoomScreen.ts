@@ -1064,7 +1064,11 @@ const ReadingRoomView = Native.component({
         ),
       ),
     OpenAddLink: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.AddLink()).pipe(Command.asNoop)),
+      $.run(
+        Router.push(AppRoute, AppRoute.AddLink({ search: {} })).pipe(
+          Command.asNoop,
+        ),
+      ),
     OpenSignIn: ($) =>
       $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
     OpenServer: ($) =>

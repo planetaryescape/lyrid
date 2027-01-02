@@ -87,7 +87,7 @@ const DeleteTarget = Schema.Struct({
 });
 
 const Message = UiSchema.TaggedEnum({
-  Load: { articleId: Schema.String },
+  Load: { articleId: Schema.String, unit: Schema.NullOr(Schema.Finite) },
   Loaded: {
     header: Schema.NullOr(ArticleHeader),
     annotations: Schema.Array(MarginAnnotation),
@@ -136,7 +136,7 @@ const Message = UiSchema.TaggedEnum({
 });
 
 class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
-  args: { articleId: Schema.String },
+  args: { articleId: Schema.String, unit: Schema.NullOr(Schema.Finite) },
   success: Schema.Union([Message.cases.Loaded, Message.cases.LoadFailed]),
   mode: "switch",
 }) {
@@ -144,9 +144,19 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
     Effect.map(
       AccountApi,
       (api) =>
-        ({ articleId }) =>
+        ({ articleId, unit }) =>
           Effect.gen(function* () {
-            const [headers, rawAnnotations, highlights, notes, part] =
+            const unitIndex =
+              unit ??
+              (yield* api.query(
+                "readerBootstrap:get",
+                { articleId },
+                CurrentPart,
+              ))?.unitIndex ??
+              null;
+            const scope =
+              unitIndex === null ? { articleId } : { articleId, unitIndex };
+            const [headers, rawAnnotations, highlights, notes] =
               yield* Effect.all(
                 [
                   fetchArticleHeaders([articleId]).pipe(
@@ -155,22 +165,21 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
                   ),
                   api.query(
                     "annotations:listByArticle",
-                    { articleId },
+                    scope,
                     Schema.Array(MarginAnnotation),
                   ),
                   api.query(
                     "highlights:listByArticle",
-                    { articleId },
+                    scope,
                     Schema.Array(MarginHighlight),
                   ),
                   api.query(
                     "userNotes:listByArticle",
-                    { articleId },
+                    scope,
                     Schema.Array(MarginNote),
                   ),
-                  api.query("readerBootstrap:get", { articleId }, CurrentPart),
                 ],
-                { concurrency: 5 },
+                { concurrency: 4 },
               );
             const annotations = rawAnnotations
               .filter((row) => row.wasDismissed !== true)
@@ -180,7 +189,7 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
               annotations,
               highlights,
               notes,
-              unitIndex: part?.unitIndex ?? null,
+              unitIndex,
             });
           }).pipe(
             Effect.catch((error) =>
@@ -415,10 +424,16 @@ class DeleteMarginItem extends Command.Service<DeleteMarginItem>()(
   );
 }
 
+const loadMargin = (props: {
+  readonly articleId: string;
+  readonly unit?: number;
+}) => LoadMargin.make({ articleId: props.articleId, unit: props.unit ?? null });
+
 const ArticleMarginView = Native.component({
   name: "ArticleMarginView",
   props: Schema.Struct({
     articleId: Schema.String,
+    unit: Schema.optionalKey(Schema.Finite),
     canGoBack: Schema.Boolean,
     active: Schema.Boolean,
   }),
@@ -446,6 +461,15 @@ const ArticleMarginView = Native.component({
     composing: Schema.Boolean,
     newQuote: Schema.String,
     newDraft: Schema.String,
+    draftPlace: Schema.String,
+    heldDrafts: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        quote: Schema.String,
+        draft: Schema.String,
+        clientKey: Schema.String,
+      }),
+    ),
     savingNew: Schema.Boolean,
     newProblem: Schema.NullOr(Schema.String),
     busyAction: Schema.Boolean,
@@ -477,22 +501,29 @@ const ArticleMarginView = Native.component({
       composing: false,
       newQuote: "",
       newDraft: "",
+      draftPlace: "",
+      heldDrafts: {},
       savingNew: false,
       newProblem: null,
       busyAction: false,
       actionProblem: null,
-    }).run(LoadMargin.make({ articleId: $.props.articleId })),
+    }).run(loadMargin($.props)),
   onPropsChange: (props, previous) =>
-    props.articleId !== previous.articleId || (props.active && !previous.active)
-      ? Message.Load({ articleId: props.articleId })
+    props.articleId !== previous.articleId ||
+    props.unit !== previous.unit ||
+    (props.active && !previous.active)
+      ? Message.Load({
+          articleId: props.articleId,
+          unit: props.unit ?? null,
+        })
       : undefined,
   update: {
-    Load: ($, { articleId }) =>
+    Load: ($, { articleId, unit }) =>
       $.evolve({
         loading: true,
         problem: null,
         actionProblem: null,
-      }).run(LoadMargin.make({ articleId })),
+      }).run(LoadMargin.make({ articleId, unit })),
     Loaded: ($, { header, annotations, highlights, notes, unitIndex }) =>
       $.evolve({
         loading: false,
@@ -649,20 +680,42 @@ const ArticleMarginView = Native.component({
         replyDrafts: { ...$.model.replyDrafts, [annotationId]: "" },
         replyKeys: { ...$.model.replyKeys, [annotationId]: "" },
         replyProblem: null,
-      }).run(LoadMargin.make({ articleId: $.props.articleId })),
+      }).run(loadMargin($.props)),
     ReplyFailed: ($, { annotationId, message }) =>
       $.evolve({
         savingReplyId: null,
         replyProblem: { annotationId, message },
       }),
-    StartNewNote: ($, { quote, unitIndex }) =>
-      $.evolve({
+    StartNewNote: ($, { quote, unitIndex }) => {
+      if ($.model.savingNew) return $;
+      const unit = unitIndex ?? $.model.unitIndex;
+      const place = JSON.stringify([unit, quote]);
+      if (place === $.model.draftPlace) {
+        return $.evolve({
+          composing: true,
+          newUnitIndex: unit,
+          newProblem: null,
+        });
+      }
+      const held = $.model.heldDrafts[place];
+      return $.evolve({
         composing: true,
-        newQuote: quote,
-        newUnitIndex: unitIndex,
-        newKey: "",
+        heldDrafts: {
+          ...$.model.heldDrafts,
+          [$.model.draftPlace]: {
+            quote: $.model.newQuote,
+            draft: $.model.newDraft,
+            clientKey: $.model.newKey,
+          },
+        },
+        draftPlace: place,
+        newQuote: held?.quote ?? quote,
+        newDraft: held?.draft ?? "",
+        newKey: held?.clientKey ?? "",
+        newUnitIndex: unit,
         newProblem: null,
-      }),
+      });
+    },
     CancelNewNote: ($) =>
       $.model.savingNew
         ? $
@@ -690,7 +743,7 @@ const ArticleMarginView = Native.component({
           annotationId: null,
           contentPlain: trimmed,
           isReply: false,
-          unitIndex: $.model.newUnitIndex ?? $.model.unitIndex,
+          unitIndex: $.model.newUnitIndex,
           clientKey,
         }),
       );
@@ -702,9 +755,15 @@ const ArticleMarginView = Native.component({
         newQuote: "",
         newDraft: "",
         newKey: "",
+        draftPlace: "",
+        heldDrafts: Object.fromEntries(
+          Object.entries($.model.heldDrafts).filter(
+            ([place]) => place !== $.model.draftPlace,
+          ),
+        ),
         newUnitIndex: null,
         newProblem: null,
-      }).run(LoadMargin.make({ articleId: $.props.articleId })),
+      }).run(loadMargin($.props)),
     NewNoteFailed: ($, { message }) =>
       $.evolve({
         savingNew: false,
@@ -778,6 +837,7 @@ const ArticleMarginView = Native.component({
     const totalCount =
       model.annotations.length + model.highlights.length + model.notes.length;
     const articleId = h.props.articleId;
+    const reload = Message.Load({ articleId, unit: h.props.unit ?? null });
 
     const pressRow = (options: {
       readonly id: string;
@@ -1068,9 +1128,7 @@ const ArticleMarginView = Native.component({
       if (id === "new") {
         return Message.StartNewNote({ quote: "", unitIndex: null });
       }
-      return id === "article"
-        ? Message.OpenArticle({ articleId })
-        : Message.Load({ articleId });
+      return id === "article" ? Message.OpenArticle({ articleId }) : reload;
     };
     return screen(h).children(
       topBar(h, {
@@ -1121,9 +1179,7 @@ const ArticleMarginView = Native.component({
         .children(
           model.loading && !model.loaded && loading(h, "Loading margin"),
           model.problem !== null &&
-            problem(h, model.problem, {
-              onPress: Message.Load({ articleId }),
-            }),
+            problem(h, model.problem, { onPress: reload }),
           model.actionProblem !== null && problem(h, model.actionProblem),
           model.loaded &&
             model.problem === null &&

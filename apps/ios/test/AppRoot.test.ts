@@ -1,3 +1,4 @@
+import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
@@ -773,3 +774,90 @@ it.effect(
       }).pipe(Effect.provide(platform.layer));
     }).pipe(Effect.scoped),
 );
+
+const margin = (saved: Array<unknown>): typeof AccountApi.Service => ({
+  start: Effect.succeed("signed_in"),
+  account: Effect.succeed("reader"),
+  signOut: Effect.void,
+  origin: Effect.succeed("https://server.example.test"),
+  query: (path, args, result) =>
+    Effect.sync(() => {
+      if (path.endsWith(":listByArticle")) saved.push(args.unitIndex);
+    }).pipe(Effect.andThen(Schema.decodeEffect(result)([])), Effect.orDie),
+  mutation: (_path, args, result) =>
+    Effect.sync(() => saved.push(args.unitIndex)).pipe(
+      Effect.andThen(Schema.decodeEffect(result)("note")),
+      Effect.orDie,
+    ),
+  action: () => Effect.die("Unexpected action"),
+});
+
+it.effect("keeps a chapter's margin to that chapter", () => {
+  const units: Array<unknown> = [];
+  const platform = makeAppTestPlatform({
+    initialURL: "lyrid-effect://article/book/margin?unit=3",
+  });
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    yield* play.fire(Locator.testId("bar-trailing"), "select", { id: "new" });
+    yield* play.fire(
+      Locator.make("new note text", (root) =>
+        Locator.elements(root).filter(
+          (node) => node.props?.accessibilityLabel === "New note text",
+        ),
+      ),
+      "input",
+      { value: "In this chapter" },
+    );
+    yield* play.fire(Locator.testId("sheet-save"), "activate", { id: "save" });
+    yield* TestHost.settle;
+    expect(units.length).toBeGreaterThan(3);
+    expect(new Set(units)).toEqual(new Set([3]));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(platform.layer, Layer.succeed(AccountApi, margin(units))),
+    ),
+    Effect.scoped,
+  );
+});
+
+it.effect("leaves no old screen behind a tab", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const router = yield* Router.Router;
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* router.navigate("/bible");
+    yield* router.navigate("/settings");
+    yield* TestHost.settle;
+    expect(play.root.model()?.stack).toHaveLength(3);
+    const tabBars = Locator.make("tab bar", (root) =>
+      Locator.elements(root)
+        .filter((node) => node.props?.selected === "Runtime")
+        .slice(-1),
+    );
+    yield* play.fire(tabBars, "select", { id: "Notes" });
+    yield* TestHost.settle;
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Notes",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        Layer.succeed(AccountApi, {
+          ...margin([]),
+          start: Effect.succeed<"signed_out">("signed_out"),
+          query: () =>
+            Effect.fail(
+              new AccountApiError({
+                reason: "signed_out",
+                message: "Sign in.",
+              }),
+            ),
+        }),
+      ),
+    ),
+    Effect.scoped,
+  );
+});

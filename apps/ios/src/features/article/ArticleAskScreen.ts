@@ -37,6 +37,8 @@ const Turn = Schema.Struct({
   content: Schema.String,
 });
 
+const MAX_TURNS = 64;
+
 const ThreadMode = Schema.Literals([
   "explain",
   "simplify",
@@ -56,6 +58,11 @@ const SavedThread = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   answerId: Schema.optionalKey(Schema.String),
   updatedAt: Schema.Finite,
+});
+
+const ThreadPlace = Schema.Struct({
+  articleId: Schema.String,
+  unitIndex: Schema.optionalKey(Schema.Finite),
 });
 
 const ArticleDoc = Schema.Struct({
@@ -179,7 +186,10 @@ const Message = UiSchema.TaggedEnum({
 class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
   "ArticleAsk.load",
   {
-    args: { articleId: Schema.String },
+    args: {
+      articleId: Schema.String,
+      thread: Schema.NullOr(Schema.String),
+    },
     success: Schema.Union([Message.cases.Loaded, Message.cases.LoadFailed]),
     mode: "switch",
   },
@@ -188,7 +198,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({ articleId }: { readonly articleId: string }) =>
+        ({ articleId, thread }) =>
           Effect.gen(function* () {
             const article = yield* api.query(
               "articles:getById",
@@ -214,7 +224,22 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
               const book = yield* api
                 .query("books:get", { articleId }, Schema.NullOr(BookInfo))
                 .pipe(Effect.orElseSucceed(() => null));
-              unitIndex = book?.nextUnit ?? 0;
+              const asked =
+                thread === null
+                  ? null
+                  : yield* api
+                      .query(
+                        "companionThreads:getBody",
+                        { threadId: thread },
+                        Schema.NullOr(ThreadPlace),
+                      )
+                      .pipe(Effect.orElseSucceed(() => null));
+              unitIndex =
+                (asked?.articleId === articleId
+                  ? asked.unitIndex
+                  : undefined) ??
+                book?.nextUnit ??
+                0;
               const unit = yield* api
                 .query(
                   "books:unit",
@@ -573,7 +598,11 @@ function cardStyle(): Native.ViewStyle {
 
 const ArticleAskView = Native.component({
   name: "ArticleAskView",
-  props: Schema.Struct({ articleId: Schema.String, canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    articleId: Schema.String,
+    canGoBack: Schema.Boolean,
+    thread: Schema.optionalKey(Schema.String),
+  }),
   model: Schema.Struct({
     loading: Schema.Boolean,
     loadProblem: Schema.NullOr(Schema.String),
@@ -631,14 +660,22 @@ const ArticleAskView = Native.component({
       summarising: false,
       summaryProblem: null,
       nextAnswer: 1,
-    }).run(LoadArticleAsk.make({ articleId: $.props.articleId })),
+    }).run(
+      LoadArticleAsk.make({
+        articleId: $.props.articleId,
+        thread: $.props.thread ?? null,
+      }),
+    ),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     Load: ($) =>
       $.model.loading
         ? $
         : $.evolve({ loading: true, loadProblem: null }).run(
-            LoadArticleAsk.make({ articleId: $.props.articleId }),
+            LoadArticleAsk.make({
+              articleId: $.props.articleId,
+              thread: $.props.thread ?? null,
+            }),
           ),
     Loaded: (
       $,
@@ -661,7 +698,9 @@ const ArticleAskView = Native.component({
         unitIndex,
         paragraphs,
         threads,
-        selectedThreadId: threads[0]?._id ?? null,
+        selectedThreadId:
+          (threads.find((item) => item._id === $.props.thread) ?? threads[0])
+            ?._id ?? null,
         summaryId,
         summaryThesis,
         summaryGist,
@@ -705,7 +744,7 @@ const ArticleAskView = Native.component({
               $.model.draft.trim().length > 0
                 ? $.model.draft
                 : ($.model.waitingQuestion ?? ""),
-          }),
+          }).run(Command.interrupt(AskArticle)),
     Asked: ($, { answerId, thread, saveProblem }) =>
       answerId !== $.model.activeAnswerId
         ? $
@@ -810,6 +849,12 @@ const ArticleAskView = Native.component({
       if (!thread) return $;
       const question = clipText($.model.followUpDraft.trim(), 2000);
       if (!question) return $;
+      if (thread.turns.length + 2 > MAX_TURNS) {
+        return $.evolve({
+          followUpProblem:
+            "This conversation is full. Ask a new question to keep going.",
+        });
+      }
       return $.evolve({
         followUpDraft: "",
         followingUpId: threadId,

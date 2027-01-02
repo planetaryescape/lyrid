@@ -85,7 +85,8 @@ const Message = UiSchema.TaggedEnum({
   ReadLink: {},
   KeepLink: {},
   LinkKept: { articleId: Schema.String, read: Schema.Boolean },
-  LinkNeedsText: {},
+  LinkNeedsText: { articleId: Schema.String },
+  AddText: {},
   LinkFailed: { message: Schema.String },
   Synced: { notice: Schema.String },
   Retry: {},
@@ -317,6 +318,7 @@ class FindDownloads extends Command.Service<FindDownloads>()("Desk.downloads", {
   args: {
     time: Schema.NullOr(Minutes),
     topic: Schema.String,
+    scope: Scope,
     unlock: Schema.Boolean,
   },
   success: Message.cases.DownloadsFound,
@@ -326,10 +328,10 @@ class FindDownloads extends Command.Service<FindDownloads>()("Desk.downloads", {
     Effect.map(
       Downloads,
       (downloads) =>
-        ({ time, topic, unlock }) =>
+        ({ time, topic, scope, unlock }) =>
           Effect.gen(function* () {
             if (unlock) yield* Effect.ignore(downloads.unlock);
-            const found = yield* downloadedOffers({ time, topic });
+            const found = yield* downloadedOffers({ time, topic, scope });
             return Message.DownloadsFound(found);
           }).pipe(Effect.provideService(Downloads, downloads), onDevice),
     ),
@@ -407,7 +409,7 @@ class AddPasted extends Command.Service<AddPasted>()("Desk.link", {
               { url },
               Added,
             );
-            if (needsText === true) return Message.LinkNeedsText();
+            if (needsText === true) return Message.LinkNeedsText({ articleId });
             if (!read) {
               yield* api.mutation(
                 "savedArticles:save",
@@ -425,6 +427,8 @@ class AddPasted extends Command.Service<AddPasted>()("Desk.link", {
   );
 }
 
+const UNCHECKED = "Lyrid couldn’t check the notes on this device.";
+
 class SyncChanges extends Command.Service<SyncChanges>()("Desk.sync", {
   success: Message.cases.Synced,
   mode: "switch",
@@ -434,14 +438,12 @@ class SyncChanges extends Command.Service<SyncChanges>()("Desk.sync", {
       Downloads,
       (downloads) => () =>
         Effect.gen(function* () {
-          const shelf = yield* downloads.shelf;
-          const items = shelf._tag === "Ready" ? shelf.items : [];
-          const drafts = yield* Effect.forEach(items, (item) =>
-            downloads.drafts(item.articleId),
-          );
-          const waiting = drafts.some((notes) =>
-            Object.values(notes).some((draft) => draft.words.trim() !== ""),
-          );
+          const listing = yield* downloads.listing;
+          if (listing._tag === "Locked")
+            return Message.Synced({ notice: UNCHECKED });
+          const waiting =
+            listing._tag === "Ready" &&
+            listing.items.some((item) => item.unsent);
           return Message.Synced({
             notice: waiting
               ? "Some notes are only on this device. Open their article to send them."
@@ -449,11 +451,7 @@ class SyncChanges extends Command.Service<SyncChanges>()("Desk.sync", {
           });
         }).pipe(
           Effect.catchCause(() =>
-            Effect.succeed(
-              Message.Synced({
-                notice: "Lyrid couldn’t check the notes on this device.",
-              }),
-            ),
+            Effect.succeed(Message.Synced({ notice: UNCHECKED })),
           ),
         ),
     ),
@@ -482,7 +480,7 @@ const Model = Schema.Struct({
   reviewing: Schema.Boolean,
   linkBusy: Schema.Boolean,
   linkProblem: Schema.NullOr(Schema.String),
-  needsText: Schema.Boolean,
+  needsTextFor: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   upload: UploadStage,
 });
@@ -510,7 +508,7 @@ const initialModel: Model = {
   reviewing: false,
   linkBusy: false,
   linkProblem: null,
-  needsText: false,
+  needsTextFor: null,
   notice: null,
   upload: UploadStage.Idle(),
 };
@@ -529,7 +527,7 @@ const search = (model: Model, changes: Partial<Model>) => {
       revisit: null,
       reviewing: false,
       linkProblem: null,
-      needsText: false,
+      needsTextFor: null,
       notice: null,
     },
     command: Find.make({
@@ -551,7 +549,7 @@ const routes = {
   ask: AppRoute.Ask(),
   signIn: AppRoute.SignIn(),
   server: AppRoute.Server(),
-  add: AppRoute.AddLink(),
+  add: AppRoute.AddLink({ search: {} }),
 };
 const isRoute = (item: string): item is keyof typeof routes =>
   Object.hasOwn(routes, item);
@@ -559,8 +557,13 @@ const isRoute = (item: string): item is keyof typeof routes =>
 const go = (route: Parameters<typeof Router.push<typeof AppRoute>>[1]) =>
   Router.push(AppRoute, route).pipe(Command.asNoop);
 
-const article = (articleId: string) =>
-  go(AppRoute.Article({ params: { articleId } }));
+const article = (articleId: string, unit?: number) =>
+  go(
+    AppRoute.Article({
+      params: { articleId },
+      ...(unit === undefined ? {} : { search: { unit } }),
+    }),
+  );
 
 function accountMenu(status: AccountStatus | null): ReadonlyArray<MenuItem> {
   const account: ReadonlyArray<MenuItem> =
@@ -624,6 +627,7 @@ const local = (model: Model, changes: Partial<Model>, unlock = false) => {
   return FindDownloads.make({
     time: next.time,
     topic: isLink(next.query) ? "" : next.query.trim(),
+    scope: next.scope,
     unlock,
   });
 };
@@ -696,15 +700,19 @@ const DeskView = Native.component({
     ReadLink: ($) =>
       $.model.linkBusy
         ? $
-        : $.evolve({ linkBusy: true, linkProblem: null, needsText: false }).run(
-            AddPasted.make({ url: $.model.query.trim(), read: true }),
-          ),
+        : $.evolve({
+            linkBusy: true,
+            linkProblem: null,
+            needsTextFor: null,
+          }).run(AddPasted.make({ url: $.model.query.trim(), read: true })),
     KeepLink: ($) =>
       $.model.linkBusy
         ? $
-        : $.evolve({ linkBusy: true, linkProblem: null, needsText: false }).run(
-            AddPasted.make({ url: $.model.query.trim(), read: false }),
-          ),
+        : $.evolve({
+            linkBusy: true,
+            linkProblem: null,
+            needsTextFor: null,
+          }).run(AddPasted.make({ url: $.model.query.trim(), read: false })),
     LinkKept: ($, { articleId, read }) => {
       const { changes, command } = search($.model, { query: "" });
       const next = $.evolve({
@@ -714,10 +722,20 @@ const DeskView = Native.component({
       });
       return read ? next.run(command, article(articleId)) : next.run(command);
     },
-    LinkNeedsText: ($) =>
+    AddText: ($) =>
+      $.model.needsTextFor === null
+        ? $
+        : $.run(
+            go(
+              AppRoute.AddLink({
+                search: { articleId: $.model.needsTextFor },
+              }),
+            ),
+          ),
+    LinkNeedsText: ($, { articleId }) =>
       $.evolve({
         linkBusy: false,
-        needsText: true,
+        needsTextFor: articleId,
         linkProblem: "Lyrid couldn’t read that page.",
       }),
     LinkFailed: ($, { message }) =>
@@ -774,7 +792,7 @@ const DeskView = Native.component({
       const edited = {
         query,
         linkProblem: null,
-        needsText: false,
+        needsTextFor: null,
         notice: null,
       };
       if (isLink(query)) return $.evolve(edited);
@@ -801,7 +819,8 @@ const DeskView = Native.component({
     Read: ($) => {
       const offer = $.model.offers[$.model.index];
       if (offer === undefined || $.model.opening) return $;
-      if (offer.articleId !== null) return $.run(article(offer.articleId));
+      if (offer.articleId !== null)
+        return $.run(article(offer.articleId, offer.unit));
       return offer.reference === null
         ? $
         : $.evolve({ opening: true, actionProblem: null }).run(
@@ -905,13 +924,13 @@ const DeskView = Native.component({
           signedIn,
           busy: model.linkBusy,
           problem: model.linkProblem,
-          needsText: model.needsText,
+          needsText: model.needsTextFor !== null,
           onRead: Message.ReadLink(),
           onKeep: Message.KeepLink(),
           onSignIn: Message.MenuChosen({
             item: model.status === "no_server" ? "server" : "signIn",
           }),
-          onAddText: Message.MenuChosen({ item: "add" }),
+          onAddText: Message.AddText(),
         });
       }
       if (!signedIn && offer !== undefined) return card(offer);

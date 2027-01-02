@@ -33,7 +33,14 @@ export function mapPanel(
       .prop("testID", `map-row-${block.index}`)
       .prop("accessible", true)
       .prop("role", "button")
-      .prop("accessibilityLabel", `Paragraph ${block.index + 1}`)
+      .prop(
+        "accessibilityLabel",
+        [
+          `Paragraph ${block.index + 1}`,
+          block.text,
+          ...notes.map((note) => note.contentPlain),
+        ].join(". "),
+      )
       .style({
         gap: 5,
         paddingVertical: 14,

@@ -373,30 +373,36 @@ export function field<M>(
     readonly placeholder?: string;
     readonly multiline?: boolean;
     readonly secure?: boolean;
+    readonly editable?: boolean;
     readonly onInput: (value: string) => NoInfer<M>;
+    readonly onSubmit?: M;
   },
 ) {
+  const submit = options.onSubmit;
+  let input = h.input
+    .key(options.id)
+    .prop("testID", options.id)
+    .prop("value", options.value)
+    .prop("placeholder", options.placeholder ?? "")
+    .prop("placeholderTextColor", theme.muted)
+    .prop("multiline", options.multiline === true)
+    .prop("secureTextEntry", options.secure === true)
+    .prop("editable", options.editable !== false)
+    .prop("accessibilityLabel", options.label)
+    .on("input", ({ value }) => options.onInput(value));
+  if (submit !== undefined) input = input.on("submit", () => submit);
+
   return h.view.style({ gap: 8 }).children(
     text(h, options.label, type.subheadline, theme.soft),
-    h.input
-      .key(options.id)
-      .prop("testID", options.id)
-      .prop("value", options.value)
-      .prop("placeholder", options.placeholder ?? "")
-      .prop("placeholderTextColor", theme.muted)
-      .prop("multiline", options.multiline === true)
-      .prop("secureTextEntry", options.secure === true)
-      .prop("accessibilityLabel", options.label)
-      .on("input", ({ value }) => options.onInput(value))
-      .style({
-        ...box(),
-        borderRadius: 6,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        minHeight: options.multiline === true ? 120 : 48,
-        color: theme.ink,
-        fontSize: 17,
-      }),
+    input.style({
+      ...box(),
+      borderRadius: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      minHeight: options.multiline === true ? 120 : 48,
+      color: theme.ink,
+      fontSize: 17,
+    }),
   );
 }
 

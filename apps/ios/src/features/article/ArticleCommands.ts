@@ -21,6 +21,7 @@ import {
   Chapter,
   Mark,
   Remark,
+  Thread,
 } from "./ArticleData";
 import { Message } from "./ArticleMessage";
 import { sourceName } from "./ArticlePlace";
@@ -74,12 +75,14 @@ const downloadedArticle = (
             },
           })),
           unitIndex: found.unitIndex,
+          unitKey: null,
           unitCount: found.unitCount,
           unitTitle: copy.unitTitle ?? null,
           finished: false,
           loved: false,
           marks: [],
           notes: [],
+          threads: [],
           resumeAt: 0,
           percent: 0,
           visitId: uuid(),
@@ -214,6 +217,13 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                   { articleId, unitIndex: unit ?? undefined },
                   Schema.Array(ArticleNote),
                 ),
+                threads: api
+                  .query(
+                    "companionThreads:listByArticle",
+                    { articleId, unitIndex: unit ?? undefined },
+                    Schema.Array(Thread),
+                  )
+                  .pipe(Effect.orElseSucceed(() => [])),
                 saved: api
                   .query("savedArticles:isSaved", { articleId }, Schema.Boolean)
                   .pipe(Effect.orElseSucceed(() => false)),
@@ -292,12 +302,14 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                     article.url ?? "",
                   ),
                   unitIndex: source.isBook ? unit : null,
+                  unitKey: source.unitKey ?? null,
                   unitCount: article.bookUnitCount ?? 0,
                   unitTitle: source.unitTitle,
                   finished: article.finishedAt !== undefined,
                   loved: extras.loved,
                   marks: extras.marks,
                   notes: extras.notes,
+                  threads: extras.threads,
                   resumeAt: extras.place?.paragraphIndex ?? 0,
                   percent: extras.place?.percent ?? 0,
                   visitId: uuid(),
@@ -503,6 +515,9 @@ export class ReloadMarks extends Command.Service<ReloadMarks>()(
           notes: api
             .query("userNotes:listByArticle", args, Schema.Array(ArticleNote))
             .pipe(Effect.orElseSucceed(() => null)),
+          threads: api
+            .query("companionThreads:listByArticle", args, Schema.Array(Thread))
+            .pipe(Effect.orElseSucceed(() => null)),
         },
         { concurrency: "unbounded" },
       ).pipe(Effect.map((fresh) => Message.Reloaded({ unitIndex, ...fresh })));
@@ -514,6 +529,7 @@ export class SavePlace extends Command.Service<SavePlace>()("Article.save", {
   args: {
     visit: Visit,
     unitIndex: Schema.NullOr(Schema.Finite),
+    unitKey: Schema.NullOr(Schema.String),
     percent: Schema.Finite,
     paragraphIndex: Schema.Finite,
     activeMs: Schema.Finite,
@@ -525,7 +541,7 @@ export class SavePlace extends Command.Service<SavePlace>()("Article.save", {
     Effect.map(
       AccountApi,
       (api) =>
-        ({ visit, unitIndex, percent, paragraphIndex, activeMs }) =>
+        ({ visit, unitIndex, unitKey, percent, paragraphIndex, activeMs }) =>
           (unitIndex === null
             ? api.mutation(
                 "readingActivity:checkpoint",
@@ -537,6 +553,7 @@ export class SavePlace extends Command.Service<SavePlace>()("Article.save", {
                 {
                   articleId: visit.articleId,
                   unitIndex,
+                  ...(unitKey === null ? {} : { unitKey }),
                   scrollPercent: percent,
                   paragraphIndex,
                 },

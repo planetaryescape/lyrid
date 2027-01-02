@@ -27,7 +27,9 @@ function confirmation(
       };
     case "unsave":
       return {
-        question: "Remove this article from Saved?",
+        question: book
+          ? "Remove this book from Saved?"
+          : "Remove this article from Saved?",
         answer: "Remove from Saved",
       };
     case "restore":
@@ -171,7 +173,8 @@ export function rowSheet<M>(
                           ? messages.confirm("finish")
                           : messages.act("finish"),
                       ),
-                    choice("Delete", "trash", messages.askDelete, true),
+                    !details.bible &&
+                      choice("Delete", "trash", messages.askDelete, true),
                   ]),
             ),
           panel.problem !== null &&

@@ -523,6 +523,8 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
           }),
       ),
     model.keepProblem !== null && problem(h, model.keepProblem),
+    passage.editionProblem !== null &&
+      text(h, passage.editionProblem, type.footnote, theme.muted),
     passage.verses.length === 0 &&
       text(
         h,
@@ -1091,6 +1093,7 @@ function renderStudyDetail(
             value: model.followUpInput,
             placeholder: "Ask about this study and its sources",
             multiline: true,
+            editable: !model.followUpSending,
             onInput: (value) => BibleMessage.FollowUpInputChanged({ value }),
           }),
           filledButton(h, {
@@ -1410,6 +1413,8 @@ function renderWords(h: Native.H<BibleMessage>, model: BibleModel) {
         label: "English word",
         value: model.wordInput,
         placeholder: "One word from the verse",
+        editable: !model.wordLoading,
+        onSubmit: BibleMessage.DefineWord({ word: model.wordInput }),
         onInput: (value) => BibleMessage.WordInputChanged({ value }),
       }),
       quietButton(h, {
@@ -1489,6 +1494,10 @@ function renderWords(h: Native.H<BibleMessage>, model: BibleModel) {
         label: "Verse",
         value: model.originalRefInput,
         placeholder: "John 3:16",
+        editable: !model.originalLoading,
+        onSubmit: BibleMessage.LoadOriginalWords({
+          reference: model.originalRefInput,
+        }),
         onInput: (value) => BibleMessage.OriginalRefChanged({ value }),
       }),
       quietButton(h, {

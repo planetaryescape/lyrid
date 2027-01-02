@@ -66,7 +66,7 @@ function attribute(tag: string, name: string) {
 }
 
 function absolute(value: string | undefined, base: string) {
-  if (!value) return undefined;
+  if (!value || value.startsWith("#")) return undefined;
   try {
     const url = new URL(value, base || undefined).href;
     return /^(https?|mailto):/i.test(url) ? url : undefined;
@@ -186,8 +186,9 @@ function fromHtml(html: string, base: string): ReadonlyArray<ArticleBlock> {
       continue;
     }
     if (breaking.has(name)) flush();
-    if (name === "br") push("\n");
-    else if (name === "img") {
+    if (name === "br") {
+      if (text !== "") text += "\n";
+    } else if (name === "img") {
       const url = absolute(attribute(token, "src"), base);
       if (url) {
         flush();
@@ -199,7 +200,13 @@ function fromHtml(html: string, base: string): ReadonlyArray<ArticleBlock> {
       }
     } else if (name === "ul" || name === "ol") {
       if (closing) lists.pop();
-      else lists.push({ ordered: name === "ol", count: 0 });
+      else {
+        const start = Number.parseInt(attribute(token, "start") ?? "", 10);
+        lists.push({
+          ordered: name === "ol",
+          count: Number.isNaN(start) ? 0 : start - 1,
+        });
+      }
       marker = null;
     } else if (name === "li") {
       const list = lists.at(-1);

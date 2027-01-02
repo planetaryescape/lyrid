@@ -10,6 +10,7 @@ import {
   LoadedArticle,
   Mark,
   Remark,
+  Thread,
 } from "./ArticleData";
 import { Prompts } from "./ArticlePrompts";
 
@@ -62,6 +63,8 @@ export const Message = UiSchema.TaggedEnum({
   ArrivalFaded: {},
   Back: {},
   Retry: {},
+  Replaced: {},
+  ReloadClosing: {},
   Answered: { outcome: Outcome },
   Scrolled: {
     first: Schema.Finite,
@@ -75,6 +78,7 @@ export const Message = UiSchema.TaggedEnum({
     unitIndex: Schema.NullOr(Schema.Finite),
     marks: Schema.NullOr(Schema.Array(Mark)),
     notes: Schema.NullOr(Schema.Array(ArticleNote)),
+    threads: Schema.NullOr(Schema.Array(Thread)),
   },
   Go: { to: ArticleDestination },
   Turned: { unitIndex: Schema.Finite },

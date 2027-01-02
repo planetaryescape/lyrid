@@ -33,6 +33,7 @@ export const fetchArticleHeaders = (articleIds: ReadonlyArray<string>) =>
 export function hostOf(url: string): string | null {
   try {
     const host = new URL(url).hostname;
+    if (host === "") return null;
     return host.startsWith("www.") ? host.slice(4) : host;
   } catch {
     return null;

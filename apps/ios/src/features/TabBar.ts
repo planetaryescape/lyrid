@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
 import { Pressable, SafeArea } from "@effect/ui-native/kit";
-import { Schema } from "effect";
-import { Command, Router, UiSchema } from "effect/ui";
+import { Effect, Schema } from "effect";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../app/Routes";
 import { nativeTabBar, type TabItem } from "../ui/native";
 import { symbol, text } from "../ui/pieces";
@@ -26,11 +26,30 @@ const items: ReadonlyArray<TabItem> = tabs.map((tab) => ({
   symbol: tab.symbol,
 }));
 
-export const TabBar = Native.component({
+/** The router has no reset, so this goes back to the first screen and replaces it. */
+class SwitchTab extends Command.Service<SwitchTab>()("Tabs.switch", {
+  args: { tab: Tab, depth: Schema.Finite },
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ tab, depth }) =>
+          Effect.gen(function* () {
+            for (let left = depth; left > 0; left -= 1) yield* router.back;
+            yield* router.replace(AppRoute[tab]());
+          }),
+    ),
+  );
+}
+
+const TabView = Native.component({
   name: "TabBar",
   props: Schema.Struct({
     current: Schema.String,
     route: Schema.String,
+    depth: Schema.Finite,
     sidebar: Schema.Boolean,
     theme: ThemeName,
   }),
@@ -41,9 +60,11 @@ export const TabBar = Native.component({
   init: () => null,
   update: {
     Select: ($, { tab }) =>
-      tab === $.props.route
+      tab === $.props.route && $.props.depth === 0
         ? $
-        : $.run(Router.replace(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)),
+        : $.run(
+            SwitchTab.make({ tab, depth: $.props.depth }).pipe(Command.asNoop),
+          ),
   },
   view: (h) => {
     const { current, sidebar } = h.props;
@@ -93,3 +114,5 @@ export const TabBar = Native.component({
       );
   },
 });
+
+export const TabBar = Component.provide(TabView, SwitchTab.layer);

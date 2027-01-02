@@ -75,6 +75,7 @@ function emptyMessage(
   emptyShelf: string,
 ): string {
   if (term.length === 1 && !byTopic) return "Enter at least two characters.";
+  if (term.length > 2000 && !byTopic) return "Try a shorter search.";
   if (loaded > 0) return "Nothing loaded is that short.";
   return term !== "" ? `No results for “${term}”` : emptyShelf;
 }
@@ -90,6 +91,7 @@ const Model = Schema.Struct({
   loadingMore: Schema.Boolean,
   refreshing: Schema.Boolean,
   problem: Schema.NullOr(Schema.String),
+  leftover: Schema.Boolean,
   selected: Schema.NullOr(
     Schema.Struct({ id: Schema.String, title: Schema.String }),
   ),
@@ -180,6 +182,7 @@ const ShelvesView = Native.component({
       offline: [],
       attempt: 0,
       passagesEmpty: false,
+      leftover: false,
       archived: null,
       undoing: false,
       undoError: null,
@@ -271,7 +274,7 @@ const ShelvesView = Native.component({
         : $.evolve({ loadingMore: true, problem: null }).run(
             load($.model, $.model.cursor),
           ),
-    Loaded: ($, { rows, cursor, append }) => {
+    Loaded: ($, { rows, cursor, append, partial }) => {
       const seen = new Set(append ? $.model.rows.map((item) => item.id) : []);
       return $.evolve({
         rows: [
@@ -282,7 +285,9 @@ const ShelvesView = Native.component({
         loading: false,
         loadingMore: false,
         refreshing: false,
-        problem: null,
+        problem: partial
+          ? "Some searches failed. Results may be incomplete."
+          : null,
       });
     },
     Failed: ($, { message }) =>
@@ -311,7 +316,12 @@ const ShelvesView = Native.component({
             confirming: "delete",
             warning: null,
             panelProblem: null,
-          }).run(PreviewDeletion.make({ id: $.model.details.id })),
+          }).run(
+            PreviewDeletion.make({
+              id: $.model.details.id,
+              book: $.model.details.book,
+            }),
+          ),
     Previewed: ($, { warning }) => $.evolve({ warning }),
     Act: ($, { action }) =>
       $.model.busy || $.model.undoing || $.model.details === null
@@ -319,11 +329,14 @@ const ShelvesView = Native.component({
         : $.evolve({ busy: true, panelProblem: null }).run(
             ActOnRow.make({
               id: $.model.details.id,
-              action,
+              action:
+                action === "finish" && $.model.details.book
+                  ? "archive"
+                  : action,
               finishedAt: $.model.details.finishedAt,
             }),
           ),
-    Acted: ($, { archivedAt }) => {
+    Acted: ($, { archivedAt, leftover }) => {
       const { selected, archived, confirming } = $.model;
       const gone =
         archived?.id === selected?.id &&
@@ -339,6 +352,7 @@ const ShelvesView = Native.component({
       };
       return $.evolve({
         ...closed,
+        leftover,
         loadingMore: false,
         refreshing: true,
         attempt: $.model.attempt + 1,
@@ -462,7 +476,7 @@ const ShelvesView = Native.component({
                 ),
             model.undoError !== null &&
               text(h, model.undoError, type.footnote, theme.muted),
-            model.search === ""
+            term === ""
               ? h.view
                   .style({
                     minHeight: 64,
@@ -516,6 +530,11 @@ const ShelvesView = Native.component({
                   .prop("testID", "library-match")
                   .prop("accessibilityLabel", "Match"),
           ),
+          model.leftover &&
+            problem(
+              h,
+              "It’s deleted from your account, but this device couldn’t remove its copy.",
+            ),
           model.problem !== null &&
             problem(h, model.problem, { onPress: Message.Refresh() }),
           model.loading &&

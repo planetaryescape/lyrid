@@ -1,11 +1,11 @@
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schedule, Schema } from "effect";
 import { Command } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import {
   articleSourceHash,
   editionShortName,
   makeRequestKey,
-  mergeEditionVerses,
+  editionReading,
   MOBILE_EDITIONS,
   parseBibleReference,
   parseEditionVerses,
@@ -44,38 +44,69 @@ const WEB_OPTION: TranslationOption = {
   language: "en",
 };
 
+const POLL_RETRY = {
+  times: 5,
+  schedule: Schedule.spaced("2500 millis"),
+};
+
 const VERSE_LINE_PATTERN = /^\d{1,3}:\d{1,3}\s/;
+
+const MAX_KEPT_PAGES = 20;
+
+interface Page<T> {
+  readonly page: ReadonlyArray<T>;
+  readonly isDone?: boolean;
+  readonly continueCursor?: string;
+}
+
+function allPages<T, E, R>(
+  load: (cursor: string | null) => Effect.Effect<Page<T>, E, R>,
+) {
+  return Effect.gen(function* () {
+    const items: T[] = [];
+    let cursor: string | null = null;
+    for (let count = 0; count < MAX_KEPT_PAGES; count++) {
+      const result: Page<T> = yield* load(cursor);
+      items.push(...result.page);
+      if (result.isDone !== false || !result.continueCursor) break;
+      cursor = result.continueCursor;
+    }
+    return items;
+  });
+}
 
 function loadKeptData(
   api: typeof AccountApi.Service,
   currentArticleId: string | null,
 ) {
   return Effect.gen(function* () {
-    const [passagesPage, highlightsPage, chapterHighlights] = yield* Effect.all(
-      [
+    const [keptPassages, highlights, chapterHighlights] = yield* Effect.all([
+      allPages((cursor) =>
         api.query(
           "scriptureKeeps:page",
-          { paginationOpts: { numItems: 20, cursor: null } },
+          { paginationOpts: { numItems: 20, cursor } },
           KeptPassagePage,
         ),
+      ),
+      allPages((cursor) =>
         api.query(
           "highlights:listMine",
-          { paginationOpts: { numItems: 50, cursor: null } },
+          { paginationOpts: { numItems: 50, cursor } },
           HighlightPage,
         ),
-        currentArticleId !== null
-          ? api
-              .query(
-                "highlights:listByArticle",
-                { articleId: currentArticleId },
-                Schema.Array(HighlightItem),
-              )
-              .pipe(Effect.orElseSucceed(() => []))
-          : Effect.succeed(null),
-      ],
-    );
+      ),
+      currentArticleId !== null
+        ? api
+            .query(
+              "highlights:listByArticle",
+              { articleId: currentArticleId },
+              Schema.Array(HighlightItem),
+            )
+            .pipe(Effect.orElseSucceed(() => []))
+        : Effect.succeed(null),
+    ]);
 
-    const verseHighlights = highlightsPage.page.filter((item) =>
+    const verseHighlights = highlights.filter((item) =>
       VERSE_LINE_PATTERN.test(item.text),
     );
     const uniqueArticleIds: string[] = [];
@@ -113,7 +144,7 @@ function loadKeptData(
     }));
 
     return {
-      keptPassages: passagesPage.page,
+      keptPassages,
       keptVerses,
       chapterHighlights,
     };
@@ -425,7 +456,8 @@ export class OpenPassage extends Command.Service<OpenPassage>()(
               pane.html,
               parsed.reference,
             );
-            const merged = mergeEditionVerses(webVerses, editionVerses);
+            const title = pane.title || translationTitle;
+            const edition = editionReading(webVerses, editionVerses, title);
 
             return BibleMessage.PassageLoaded({
               passage: {
@@ -434,14 +466,16 @@ export class OpenPassage extends Command.Service<OpenPassage>()(
                 bookId: parsed.bookId,
                 bookName: parsed.bookName,
                 chapter: parsed.chapter,
-                translationId,
-                translationTitle: pane.title || translationTitle,
-                copyright: pane.copyright,
+                translationId: edition.complete ? translationId : 0,
+                translationTitle: edition.complete
+                  ? title
+                  : "World English Bible",
+                copyright: edition.complete ? pane.copyright : webCopyright,
                 sourceHash: hash,
-                verses: merged,
+                verses: edition.verses,
                 chapterHighlights,
                 studies,
-                editionProblem: null,
+                editionProblem: edition.problem,
               },
             });
           }).pipe(
@@ -470,7 +504,8 @@ export class LoadKept extends Command.Service<LoadKept>()("Bible.loadKept", {
         ({ currentArticleId }: { readonly currentArticleId: string | null }) =>
           loadKeptData(api, currentArticleId).pipe(
             Effect.match({
-              onSuccess: (data) => BibleMessage.KeptLoaded(data),
+              onSuccess: (data) =>
+                BibleMessage.KeptLoaded({ ...data, currentArticleId }),
               onFailure: ({ message }) => BibleMessage.KeptFailed({ message }),
             }),
           ),
@@ -772,7 +807,9 @@ export class PollStudyDetail extends Command.Service<PollStudyDetail>()(
       (api) =>
         ({ studyId }: { readonly studyId: string }) =>
           Effect.sleep("2500 millis").pipe(
-            Effect.flatMap(() => loadStudyBundleData(api, studyId)),
+            Effect.flatMap(() =>
+              loadStudyBundleData(api, studyId).pipe(Effect.retry(POLL_RETRY)),
+            ),
             Effect.match({
               onSuccess: (bundle) => BibleMessage.StudyBundleLoaded({ bundle }),
               onFailure: ({ message }) =>
@@ -1047,7 +1084,7 @@ export class PollFollowUps extends Command.Service<PollFollowUps>()(
                     Schema.Array(StudyFollowUpSource),
                   )
                   .pipe(Effect.orElseSucceed(() => [])),
-              ]),
+              ]).pipe(Effect.retry(POLL_RETRY)),
             ),
             Effect.match({
               onSuccess: ([followUps, extraSources]) =>

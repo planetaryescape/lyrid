@@ -46,9 +46,9 @@ const Article = Schema.NullOr(
     article: Schema.NullOr(
       Schema.Struct({
         title: Schema.String,
-        author: Schema.optionalKey(Schema.String),
-        content: Schema.optionalKey(Schema.String),
-        contentHtml: Schema.optionalKey(Schema.String),
+        author: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        contentHtml: Schema.optionalKey(Schema.NullOr(Schema.String)),
       }),
     ),
   }),

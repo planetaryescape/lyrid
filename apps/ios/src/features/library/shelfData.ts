@@ -1,6 +1,7 @@
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { firstText } from "../../firstText";
 import type { AccountApi } from "../../account/AccountApi";
+import { resumePreparing } from "../desk/deskData";
 
 export const Shelf = Schema.Literals([
   "upNext",
@@ -67,6 +68,7 @@ const Queued = Schema.Struct({
   source: Text,
   minutes: Minutes,
   reading: Schema.optionalKey(Schema.Boolean),
+  kind: Text,
 });
 const Kept = Schema.Struct({
   article: Schema.Struct({
@@ -77,6 +79,7 @@ const Kept = Schema.Struct({
     estimatedReadMinutes: Minutes,
     reading: Schema.optionalKey(Schema.Boolean),
     annotationStatus: Text,
+    kind: Text,
   }),
 });
 const Impressions = Schema.Array(
@@ -87,9 +90,11 @@ const Impressions = Schema.Array(
     rating: Minutes,
     tags: Schema.Array(Schema.String),
     note: Text,
+    kind: Text,
   }),
 );
 const Continue = Schema.Struct({
+  ready: Schema.Boolean,
   item: Schema.NullOr(
     Schema.Struct({
       article: Schema.Struct({ _id: Schema.String, title: Schema.String }),
@@ -135,11 +140,11 @@ function makeRow(
     detail: [...lead, length, ...tail].filter(Boolean).join(" · "),
     note: "",
     rating: null,
-    book: lead.some(
-      (part) => typeof part === "string" && part.startsWith("Book · "),
-    ),
+    book: false,
   };
 }
+
+const isBook = (kind: string | null | undefined) => kind === "book";
 
 function hostOf(url: string | null | undefined) {
   if (!url) return null;
@@ -151,7 +156,8 @@ function hostOf(url: string | null | undefined) {
 }
 
 type Api = (typeof AccountApi)["Service"];
-interface Result {
+interface Found {
+  readonly partial?: boolean;
   readonly rows: ReadonlyArray<Row>;
   readonly cursor: string | null;
 }
@@ -166,24 +172,26 @@ const nextCursor = (result: {
 }) => (result.isDone ? null : result.continueCursor);
 
 function search(api: Api, term: string) {
-  const query = term.slice(0, 2000);
-  if (query.length < 2) {
-    return Effect.succeed<Result>({ rows: [], cursor: null });
+  if (term.length < 2 || term.length > 2000) {
+    return Effect.succeed<Found>({ rows: [], cursor: null });
   }
-  const results = Schema.Array(Match);
+  const find = (path: string) =>
+    Effect.result(api.query(path, { query: term }, Schema.Array(Match)));
   return Effect.all(
-    [
-      api.query("titleSearch:matchTitles", { query }, results),
-      api.query("titleSearch:matchText", { query }, results),
-    ],
+    [find("titleSearch:matchTitles"), find("titleSearch:matchText")],
     { concurrency: 2 },
   ).pipe(
-    Effect.map(([titles, text]): Result => {
+    Effect.flatMap(([titles, text]) => {
+      if (Result.isFailure(titles) && Result.isFailure(text))
+        return Effect.fail(titles.failure);
       const matches = new Map(
-        [...titles, ...text].map((item) => [item.articleId, item]),
+        [titles, text]
+          .flatMap((found) => (Result.isSuccess(found) ? found.success : []))
+          .map((item) => [item.articleId, item]),
       );
-      return {
+      return Effect.succeed<Found>({
         cursor: null,
+        partial: Result.isFailure(titles) || Result.isFailure(text),
         rows: [...matches.values()].map((item) =>
           makeRow(
             item.articleId,
@@ -193,7 +201,7 @@ function search(api: Api, term: string) {
             [item.status],
           ),
         ),
-      };
+      });
     }),
   );
 }
@@ -209,7 +217,7 @@ function fetchPage(api: Api, request: Request) {
         paged(Tagged),
       )
       .pipe(
-        Effect.map((result): Result => ({
+        Effect.map((result): Found => ({
           cursor: nextCursor(result),
           rows: result.page.map((item) =>
             makeRow(
@@ -240,17 +248,18 @@ function fetchPage(api: Api, request: Request) {
           paged(Queued),
         )
         .pipe(
-          Effect.map((result): Result => ({
+          Effect.map((result): Found => ({
             cursor: nextCursor(result),
-            rows: result.page.map((item) =>
-              makeRow(
+            rows: result.page.map((item) => ({
+              ...makeRow(
                 item._id,
                 item.title,
                 item.minutes,
                 [item.source],
                 [item.reading && "Reading"],
               ),
-            ),
+              book: isBook(item.kind),
+            })),
           })),
         );
     case "saved":
@@ -262,10 +271,10 @@ function fetchPage(api: Api, request: Request) {
           paged(Kept),
         )
         .pipe(
-          Effect.map((result): Result => ({
+          Effect.map((result): Found => ({
             cursor: nextCursor(result),
-            rows: result.page.map(({ article }) =>
-              makeRow(
+            rows: result.page.map(({ article }) => ({
+              ...makeRow(
                 article._id,
                 article.title,
                 article.estimatedReadMinutes,
@@ -275,12 +284,13 @@ function fetchPage(api: Api, request: Request) {
                   article.annotationStatus === "pending" && "Annotating",
                 ],
               ),
-            ),
+              book: isBook(article.kind),
+            })),
           })),
         );
     case "finished":
       return api.query("impressions:listRecent", {}, Impressions).pipe(
-        Effect.map((items): Result => ({
+        Effect.map((items): Found => ({
           cursor: null,
           rows: items.map((item) => ({
             ...makeRow(item.articleId, item.title, null, [
@@ -289,12 +299,17 @@ function fetchPage(api: Api, request: Request) {
             ]),
             note: item.note ?? "",
             rating: item.rating ?? null,
+            book: isBook(item.kind),
           })),
         })),
       );
     case "inProgress":
       return api.query("sessions:getContinue", {}, Continue).pipe(
-        Effect.map(({ item }): Result => ({
+        Effect.filterOrFail(
+          ({ ready, item }) => ready || item !== null,
+          () => resumePreparing(),
+        ),
+        Effect.map(({ item }): Found => ({
           cursor: null,
           rows: item
             ? [

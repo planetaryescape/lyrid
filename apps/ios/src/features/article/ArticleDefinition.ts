@@ -35,11 +35,22 @@ function sentences(text: string) {
   return ranges;
 }
 
-export function definitionContext(paragraph: string, selection: string) {
+export function passageWords(paragraph: string) {
+  return Array.from(squash(paragraph).matchAll(/\S+/g), (match) => ({
+    word: match[0],
+    offset: match.index,
+  }));
+}
+
+export function definitionContext(
+  paragraph: string,
+  selection: string,
+  after = 0,
+) {
   const word = squash(selection.replace(AROUND, ""));
   if (word === "" || word.length > 200) return null;
   const text = squash(paragraph);
-  const at = text.toLowerCase().indexOf(word.toLowerCase());
+  const at = text.toLowerCase().indexOf(word.toLowerCase(), after);
   if (at < 0) return null;
   const end = at + word.length;
   const ranges = sentences(text);

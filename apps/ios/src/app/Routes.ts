@@ -14,20 +14,28 @@ export const passageSearch = {
 export const AppRoute = Route.union({
   Runtime: Route.make("/"),
   Build: Route.make("/build"),
-  Server: Route.make("/server"),
+  Server: Route.make("/server", {
+    search: { signIn: Schema.optionalKey(Schema.Boolean) },
+  }),
   SignIn: Route.make("/sign-in"),
   GuestLibrary: Route.make("/library"),
   GuestReader: Route.make("/reader"),
   Shelves: Route.make("/shelves"),
   Downloads: Route.make("/downloads"),
-  AddLink: Route.make("/add"),
+  AddLink: Route.make("/add", {
+    search: { articleId: Schema.optionalKey(Schema.String) },
+  }),
   Article: Route.make("/article/:articleId", {
     params: articleId,
     search: passageSearch,
   }),
-  ArticleAsk: Route.make("/article/:articleId/ask", { params: articleId }),
+  ArticleAsk: Route.make("/article/:articleId/ask", {
+    params: articleId,
+    search: { thread: Schema.optionalKey(Schema.String) },
+  }),
   ArticleMargin: Route.make("/article/:articleId/margin", {
     params: articleId,
+    search: { unit: Schema.optionalKey(Schema.Finite) },
   }),
   ArticleReflect: Route.make("/article/:articleId/reflect", {
     params: articleId,

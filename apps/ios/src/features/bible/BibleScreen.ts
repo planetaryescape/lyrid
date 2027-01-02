@@ -31,6 +31,8 @@ import {
 } from "./BibleCommands";
 import {
   adjacentChapters,
+  BIBLE_BOOKS,
+  findBookById,
   parseBibleReference,
   STUDY_VERSE_LIMIT,
 } from "./BibleData";
@@ -95,6 +97,7 @@ function initialModel(): BibleModel {
     keepingCitationKey: null,
     keptCitationKeys: [],
     followUpInput: "",
+    followUpStudyId: null,
     followUpSending: false,
     followUpProblem: null,
     cancellingFollowUpId: null,
@@ -142,6 +145,35 @@ function buildSelection(model: BibleModel): StudySelection | null {
   };
 }
 
+const CLOSED_STUDY = {
+  activeStudyId: null,
+  studyLoading: false,
+  studyProblem: null,
+  studyBusy: false,
+  studyBundle: null,
+  selectedEvidenceId: null,
+  evidenceLoading: false,
+  evidenceProblem: null,
+  loadedEvidence: null,
+  followUpSending: false,
+  followUpProblem: null,
+  cancellingFollowUpId: null,
+};
+
+const STUDY_REPLIES = [
+  Command.interrupt(LoadStudyDetail),
+  Command.interrupt(PollStudyDetail),
+  Command.interrupt(PollFollowUps),
+  Command.interrupt(AskFollowUp),
+  Command.interrupt(CancelFollowUp),
+  Command.interrupt(LoadEvidence),
+];
+
+const draftFor = (model: BibleModel, studyId: string | null) =>
+  model.followUpSending || model.followUpStudyId !== studyId
+    ? ""
+    : model.followUpInput;
+
 const BibleView = Native.component({
   name: "BibleView",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
@@ -154,17 +186,9 @@ const BibleView = Native.component({
     Back: ($) => {
       if ($.model.tab === "study" && $.model.activeStudyId !== null) {
         const next = $.evolve({
-          activeStudyId: null,
-          studyLoading: false,
-          studyProblem: null,
-          studyBundle: null,
-          selectedEvidenceId: null,
-          loadedEvidence: null,
-          evidenceProblem: null,
-          followUpProblem: null,
-        })
-          .run(Command.interrupt(PollStudyDetail))
-          .run(Command.interrupt(PollFollowUps));
+          ...CLOSED_STUDY,
+          followUpInput: draftFor($.model, $.model.activeStudyId),
+        }).run(...STUDY_REPLIES);
         if ($.model.passage === null) return next;
         return next
           .evolve({ studyListLoading: true, studyListProblem: null })
@@ -400,7 +424,16 @@ const BibleView = Native.component({
         }),
       );
     },
-    SelectTestament: ($, { testament }) => $.evolve({ testament }),
+    SelectTestament: ($, { testament }) => {
+      const first = BIBLE_BOOKS.find((book) => book.testament === testament);
+      return $.evolve({
+        testament,
+        selectedBookId:
+          findBookById($.model.selectedBookId)?.testament === testament
+            ? $.model.selectedBookId
+            : (first?.id ?? $.model.selectedBookId),
+      });
+    },
     BookQueryChanged: ($, { value }) => $.evolve({ bookQuery: value }),
     SelectBook: ($, { bookId }) => $.evolve({ selectedBookId: bookId }),
     ReferenceInputChanged: ($, { value }) =>
@@ -438,15 +471,17 @@ const BibleView = Native.component({
           ? `${passage.bookName} ${firstVerse.label}`
           : $.model.originalRefInput;
       return $.evolve({
-        tab: "read",
+        ...CLOSED_STUDY,
+        followUpInput: draftFor($.model, $.model.activeStudyId),
+        studyStarting: false,
+        studyListLoading: false,
+        tab: $.model.tab === "browse" ? "read" : $.model.tab,
         openingEditionId: null,
         readingLoading: false,
         readingProblem: null,
         passage,
         selectedBookId: passage.bookId,
         selectedVerseId: null,
-        activeStudyId: null,
-        studyBundle: null,
         studyStartIndex: 0,
         studyEndIndex: defaultEnd,
         studyStartProblem: null,
@@ -455,7 +490,11 @@ const BibleView = Native.component({
           $.model.originalRefInput.trim().length === 0
             ? defaultOriginalRef
             : $.model.originalRefInput,
-      });
+      }).run(
+        Command.interrupt(StartStudy),
+        Command.interrupt(LoadStudies),
+        ...STUDY_REPLIES,
+      );
     },
     PassageFailed: ($, { message }) =>
       $.evolve({
@@ -551,7 +590,7 @@ const BibleView = Native.component({
         KeepVerse.make({
           articleId: $.model.passage.articleId,
           title: $.model.passage.reference,
-          text: `${verse.label} ${verse.text}`,
+          text: `${verse.label} ${verse.webText ?? verse.text}`,
           paragraphIndex: verse.paragraphIndex,
         }),
       );
@@ -652,10 +691,15 @@ const BibleView = Native.component({
         }),
       );
     },
-    KeptLoaded: ($, { keptPassages, keptVerses, chapterHighlights }) => {
+    KeptLoaded: (
+      $,
+      { currentArticleId, keptPassages, keptVerses, chapterHighlights },
+    ) => {
       const passage = $.model.passage;
       const nextPassage =
-        passage !== null && chapterHighlights !== null
+        passage !== null &&
+        passage.articleId === currentArticleId &&
+        chapterHighlights !== null
           ? { ...passage, chapterHighlights }
           : passage;
       return $.evolve({
@@ -732,13 +776,13 @@ const BibleView = Native.component({
       const start = Math.min(verseIndex, maxIndex);
       const end = Math.min(maxIndex, start + 4);
       const next = $.evolve({
+        ...CLOSED_STUDY,
+        followUpInput: draftFor($.model, $.model.activeStudyId),
         tab: "study",
-        activeStudyId: null,
-        studyBundle: null,
         studyStartIndex: start,
         studyEndIndex: end,
         studyStartProblem: null,
-      });
+      }).run(...STUDY_REPLIES);
       if ($.model.passage === null) return next;
       return next
         .evolve({ studyListLoading: true, studyListProblem: null })
@@ -779,19 +823,16 @@ const BibleView = Native.component({
         }),
       );
     },
-    StudyStarted: ($, { studyId }) =>
-      $.evolve({
+    StudyStarted: ($, { studyId }) => {
+      return $.evolve({
+        ...CLOSED_STUDY,
+        followUpInput: draftFor($.model, studyId),
         studyStarting: false,
         studyStartProblem: null,
         activeStudyId: studyId,
         studyLoading: true,
-        studyProblem: null,
-        studyBundle: null,
-        selectedEvidenceId: null,
-        loadedEvidence: null,
-        evidenceProblem: null,
-        followUpProblem: null,
-      }).run(LoadStudyDetail.make({ studyId })),
+      }).run(...STUDY_REPLIES, LoadStudyDetail.make({ studyId }));
+    },
     StudyStartFailed: ($, { message }) =>
       $.evolve({ studyStarting: false, studyStartProblem: message }),
     RefreshStudies: ($) => {
@@ -811,17 +852,14 @@ const BibleView = Native.component({
     },
     StudiesFailed: ($, { message }) =>
       $.evolve({ studyListLoading: false, studyListProblem: message }),
-    OpenStudy: ($, { studyId }) =>
-      $.evolve({
+    OpenStudy: ($, { studyId }) => {
+      return $.evolve({
+        ...CLOSED_STUDY,
+        followUpInput: draftFor($.model, studyId),
         activeStudyId: studyId,
         studyLoading: true,
-        studyProblem: null,
-        studyBundle: null,
-        selectedEvidenceId: null,
-        loadedEvidence: null,
-        evidenceProblem: null,
-        followUpProblem: null,
-      }).run(LoadStudyDetail.make({ studyId })),
+      }).run(...STUDY_REPLIES, LoadStudyDetail.make({ studyId }));
+    },
     StudyBundleLoaded: ($, { bundle }) => {
       if ($.model.activeStudyId !== bundle.detail.studyId) return $;
       const activeRun = bundle.detail.activeRun;
@@ -875,9 +913,11 @@ const BibleView = Native.component({
       );
     },
     StudyRefreshed: ($, { studyId }) =>
-      $.evolve({ studyBusy: false, studyProblem: null }).run(
-        LoadStudyDetail.make({ studyId }),
-      ),
+      $.model.activeStudyId === studyId
+        ? $.evolve({ studyBusy: false, studyProblem: null }).run(
+            LoadStudyDetail.make({ studyId }),
+          )
+        : $,
     StudyActionFailed: ($, { message }) =>
       $.evolve({ studyBusy: false, studyProblem: message }),
     CancelActiveStudy: ($) => {
@@ -929,13 +969,8 @@ const BibleView = Native.component({
     },
     StudyDeleted: ($, { studyId }) => {
       const passage = $.model.passage;
-      return $.evolve({
+      const next = $.evolve({
         studyBusy: false,
-        activeStudyId: null,
-        studyBundle: null,
-        studyProblem: null,
-        selectedEvidenceId: null,
-        loadedEvidence: null,
         passage:
           passage !== null
             ? {
@@ -946,6 +981,9 @@ const BibleView = Native.component({
               }
             : null,
       });
+      return $.model.activeStudyId === studyId
+        ? next.evolve(CLOSED_STUDY)
+        : next;
     },
     OpenEvidence: ($, { evidenceId }) => {
       const runId = $.model.studyBundle?.detail.publishedRun?.runId;
@@ -994,7 +1032,11 @@ const BibleView = Native.component({
     StudyCitationKeepFailed: ($, { message }) =>
       $.evolve({ keepingCitationKey: null, studyProblem: message }),
     FollowUpInputChanged: ($, { value }) =>
-      $.evolve({ followUpInput: value, followUpProblem: null }),
+      $.evolve({
+        followUpInput: value,
+        followUpStudyId: $.model.activeStudyId,
+        followUpProblem: null,
+      }),
     SubmitFollowUp: ($) => {
       const runId = $.model.studyBundle?.detail.publishedRun?.runId;
       const question = $.model.followUpInput.trim();

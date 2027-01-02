@@ -29,6 +29,13 @@ function uuidFrom(value: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function offsetOf(line: string, quote: string, occurrence: number) {
+  let at = line.indexOf(quote);
+  for (let seen = 0; seen < occurrence && at >= 0; seen += 1)
+    at = line.indexOf(quote, at + quote.length);
+  return at < 0 ? line.indexOf(quote) : at;
+}
+
 function inks(
   block: TextBlock,
   marks: ReadonlyArray<Mark>,
@@ -37,7 +44,7 @@ function inks(
     id: decodeUuid(uuidFrom(mark._id)),
     paragraph: block.index,
     text: mark.text,
-    offset: block.text.indexOf(mark.text),
+    offset: offsetOf(block.text, mark.text, mark.occurrence ?? 0),
     kind: mark.kind ?? "highlight",
     color: mark.color ?? (mark.kind === "underline" ? "cobalt" : "yellow"),
     imported: false,

@@ -164,6 +164,7 @@ export const AccountApiLive = Layer.effect(
             );
             response = yield* send(session, kind, path, args);
           }
+          if (response.status === 401) return yield* signedOut;
           const reply = yield* Effect.try({
             try: (): unknown => JSON.parse(response.body),
             catch: () => failed,

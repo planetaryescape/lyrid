@@ -23,6 +23,7 @@ export interface ParsedVerse {
   readonly verse: number;
   readonly label: string;
   readonly text: string;
+  readonly webText?: string;
   readonly heading: string | null;
   readonly notes: ReadonlyArray<string>;
   readonly paragraphIndex: number;
@@ -703,11 +704,36 @@ export function mergeEditionVerses(
     searchFrom = idx + 1;
     return {
       ...webVerse,
+      webText: webVerse.text,
       text: match.text,
       heading: match.heading,
       notes: match.notes,
     };
   });
+}
+
+export function editionReading(
+  webVerses: ReadonlyArray<ParsedVerse>,
+  editionVerses: ReadonlyArray<EditionVerse>,
+  title: string,
+) {
+  const verses = mergeEditionVerses(webVerses, editionVerses);
+  const missing = verses.filter((verse) => verse.webText === undefined);
+  if (missing.length === verses.length) {
+    return {
+      complete: false,
+      verses: webVerses,
+      problem: `Couldn’t show ${title}. You’re reading the World English Bible.`,
+    };
+  }
+  return {
+    complete: true,
+    verses,
+    problem:
+      missing.length === 0
+        ? null
+        : `Shown from the World English Bible: ${missing.map((verse) => verse.label).join(", ")}.`,
+  };
 }
 
 export function wordsFromVerseText(text: string): ReadonlyArray<string> {

@@ -74,7 +74,11 @@ final class SpeechNarrator: NSObject, NarrationQueueTransportDriver, AVSpeechSyn
   }
 
   func load(id: String, title: String, source: String, paragraphs: [String]) {
-    if id == articleID && paragraphs == self.paragraphs { return publish() }
+    if id == articleID && paragraphs == self.paragraphs {
+      self.title = title
+      self.source = source
+      return publish()
+    }
     stop()
     articleID = id
     self.title = title

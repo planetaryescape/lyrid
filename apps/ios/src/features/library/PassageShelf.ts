@@ -206,7 +206,9 @@ const View = Native.component({
       if (items.length > 0) return next;
       return $.model.cursor === null
         ? next.emit(PassageEvents.Settled({ empty: true }))
-        : next.run(Load.make({ cursor: null }));
+        : next
+            .evolve({ ...starting, cursor: null })
+            .run(Load.make({ cursor: null }));
     },
     Read: ($, { id }) => {
       const item = $.model.items.find((passage) => passage._id === id);

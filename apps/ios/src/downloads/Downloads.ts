@@ -44,6 +44,19 @@ export const DownloadedArticle = Schema.Struct({
 });
 export type DownloadedArticle = typeof DownloadedArticle.Type;
 
+export interface ListedArticle extends DownloadedArticle {
+  readonly parts: ReadonlyArray<{
+    readonly unitIndex: number | null;
+    readonly copy: StoredAccountCopy;
+  }>;
+  readonly unsent: boolean;
+}
+
+export type DownloadListing =
+  | { readonly _tag: "Ready"; readonly items: ReadonlyArray<ListedArticle> }
+  | { readonly _tag: "Locked" }
+  | { readonly _tag: "NoAccount" };
+
 export const DownloadShelf = Schema.Union([
   Schema.TaggedStruct("Ready", { items: Schema.Array(DownloadedArticle) }),
   Schema.TaggedStruct("Locked", {}),
@@ -71,6 +84,7 @@ export class Downloads extends Context.Service<
   Downloads,
   {
     readonly shelf: Effect.Effect<DownloadShelf, DownloadError>;
+    readonly listing: Effect.Effect<DownloadListing, DownloadError>;
     /** The signed-in or saved reader's local key. */
     readonly owner: Effect.Effect<
       Option.Option<LocalAccountKey>,
@@ -340,6 +354,37 @@ export const DownloadsLive = Layer.effect(
       Effect.ignore(forget(key)),
     ).pipe(Effect.forkScoped);
 
+    const listing = Effect.gen(function* () {
+      const open = yield* access;
+      if (open._tag !== "Open") return open;
+      const held = new Map<string, Array<StoredAccountCopy>>();
+      for (const copy of yield* copies(open.key)) {
+        const { articleId } = splitRemoteId(copy.remoteID);
+        held.set(articleId, [...(held.get(articleId) ?? []), copy]);
+      }
+      return {
+        _tag: "Ready" as const,
+        items: [...held].map(([articleId, all]): ListedArticle => {
+          const parts = all
+            .filter((copy) => copy.title !== "")
+            .map((copy) => ({
+              unitIndex: splitRemoteId(copy.remoteID).unitIndex,
+              copy,
+            }))
+            .sort((a, b) => (a.unitIndex ?? 0) - (b.unitIndex ?? 0));
+          return {
+            articleId,
+            title: parts[0]?.copy.title ?? "",
+            author: parts[0]?.copy.author ?? null,
+            parts,
+            unsent: all.some((copy) =>
+              Object.values(copy.notes).some((words) => words.trim() !== ""),
+            ),
+          };
+        }),
+      };
+    });
+
     return Downloads.of({
       owner: Effect.map(
         identity,
@@ -351,21 +396,22 @@ export const DownloadsLive = Layer.effect(
 
       forget,
 
-      shelf: Effect.gen(function* () {
-        const open = yield* access;
-        if (open._tag !== "Open") return open;
-        const items = new Map<string, DownloadedArticle>();
-        for (const copy of yield* copies(open.key)) {
-          if (copy.title === "") continue;
-          const { articleId } = splitRemoteId(copy.remoteID);
-          items.set(articleId, {
-            articleId,
-            title: copy.title,
-            author: copy.author ?? null,
-          });
-        }
-        return { _tag: "Ready" as const, items: [...items.values()] };
-      }),
+      listing,
+
+      shelf: Effect.map(listing, (found) =>
+        found._tag === "Ready"
+          ? {
+              _tag: found._tag,
+              items: found.items
+                .filter((item) => item.parts.length > 0)
+                .map(({ articleId, title, author }) => ({
+                  articleId,
+                  title,
+                  author,
+                })),
+            }
+          : found,
+      ),
 
       unlock: Effect.gen(function* () {
         const before = yield* identity;

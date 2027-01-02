@@ -10,6 +10,7 @@ import {
   problem,
   symbol,
   text,
+  textButton,
   title,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
@@ -33,6 +34,7 @@ const MOST_TAGS = 12;
 
 export const ClosingState = Schema.Struct({
   loaded: Schema.Boolean,
+  failed: Schema.Boolean,
   prompts: Schema.NullOr(Prompts),
   response: Schema.String,
   rating: Schema.NullOr(Schema.Finite),
@@ -49,6 +51,7 @@ export type ClosingState = typeof ClosingState.Type;
 
 export const noClosing: ClosingState = {
   loaded: false,
+  failed: false,
   prompts: null,
   response: "",
   rating: null,
@@ -499,6 +502,9 @@ export function closingSection(
           onInput: (words) => Message.NoteWritten({ words }),
         }),
       ),
+    closing.failed && problem(h, "Couldn’t open your rating and answer."),
+    closing.failed &&
+      textButton(h, { label: "Try again", onPress: Message.ReloadClosing() }),
     closing.answerProblem !== null && problem(h, closing.answerProblem),
     closing.ratingProblem !== null && problem(h, closing.ratingProblem),
     filledButton(h, {

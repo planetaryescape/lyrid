@@ -1,6 +1,17 @@
 import { Effect, Schema } from "effect";
 import { AccountApi } from "../../account/AccountApi";
-import { Downloads } from "../../downloads/Downloads";
+import { type ListedArticle, Downloads } from "../../downloads/Downloads";
+import { parseBibleReference } from "../bible/BibleData";
+
+export class ResumePreparing extends Schema.TaggedError<
+  ResumePreparing,
+  { readonly brand: unique symbol }
+>()("Desk.ResumePreparing", { message: Schema.String }) {}
+
+export const resumePreparing = () =>
+  new ResumePreparing({
+    message: "Your place is still being prepared. Try again in a moment.",
+  });
 
 export const Minutes = Schema.Literals([5, 10, 20, 30]);
 export type Minutes = typeof Minutes.Type;
@@ -27,6 +38,7 @@ export const Offer = Schema.Struct({
   progress: Schema.Finite,
   role: Schema.Literals(["resume", "best", "fit", "topic", "longer"]),
   reason: Schema.String,
+  unit: Schema.optionalKey(Schema.Finite),
 });
 export type Offer = typeof Offer.Type;
 
@@ -36,6 +48,7 @@ export const Import = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   status: Schema.String,
   step: Schema.String,
+  failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pages: Schema.optionalKey(Schema.Finite),
   units: Schema.optionalKey(Schema.Finite),
   minutes: Schema.optionalKey(Schema.Finite),
@@ -57,6 +70,7 @@ const Resume = Schema.Struct({
       article: Schema.Struct({ _id: Schema.String, title: Schema.String }),
       scrollPercent: Schema.Finite,
       remainingMinutes: maybe(Schema.Finite),
+      unitIndex: maybe(Schema.Finite),
       part: maybe(
         Schema.Struct({
           number: Schema.Finite,
@@ -186,8 +200,9 @@ export const findOffers = Effect.fnUntraced(function* (request: {
             ),
           );
     const bible = scope === "articles" ? [] : yield* passages(topic);
-    return unique([...articles, ...bible]).filter((offer) =>
-      fits(offer.minutes),
+    const direct = parseBibleReference(topic) !== null;
+    return unique([...articles, ...bible]).filter(
+      (offer) => (direct && offer.reference !== null) || fits(offer.minutes),
     );
   }
 
@@ -199,17 +214,19 @@ export const findOffers = Effect.fnUntraced(function* (request: {
       { requestedMinutes: time },
       Schema.Array(Suggestion),
     );
-    const offers = found.map((item): Offer => ({
-      id: item._id,
-      articleId: item._id,
-      reference: null,
-      title: item.title,
-      source: sourceName(item.author, item.url),
-      minutes: Math.ceil(item.estimatedReadMinutes),
-      progress: 0,
-      role: "fit",
-      reason: item.reason ?? "",
-    }));
+    const offers = found
+      .map((item): Offer => ({
+        id: item._id,
+        articleId: item._id,
+        reference: null,
+        title: item.title,
+        source: sourceName(item.author, item.url),
+        minutes: Math.ceil(item.estimatedReadMinutes),
+        progress: 0,
+        role: "fit",
+        reason: item.reason ?? "",
+      }))
+      .filter((offer) => fits(offer.minutes));
     if (offers.length > 0) return unique(offers);
     const shortest = yield* api.query(
       "suggestions:shortestUnread",
@@ -233,8 +250,11 @@ export const findOffers = Effect.fnUntraced(function* (request: {
     ];
   }
 
-  const { item } = yield* api.query("sessions:getContinue", {}, Resume);
-  if (item === null) return [];
+  const { ready, item } = yield* api.query("sessions:getContinue", {}, Resume);
+  if (item === null) {
+    if (ready) return [];
+    return yield* resumePreparing();
+  }
   const part = item.part;
   const resumeReason = () => {
     if (part == null) return "Pick up where you stopped.";
@@ -254,6 +274,7 @@ export const findOffers = Effect.fnUntraced(function* (request: {
       progress: Math.min(1, Math.max(0, item.scrollPercent / 100)),
       role: "resume" as const,
       reason: resumeReason(),
+      ...(item.unitIndex == null ? {} : { unit: item.unitIndex }),
     },
   ];
 });
@@ -303,39 +324,43 @@ function fitRole(onTopic: boolean, time: number | null) {
 export const downloadedOffers = Effect.fnUntraced(function* (request: {
   readonly time: Minutes | null;
   readonly topic: string;
+  readonly scope: Scope;
 }) {
+  if (request.scope === "bible") return { offers: [], locked: false };
   const downloads = yield* Downloads;
-  const shelf = yield* downloads.shelf;
-  if (shelf._tag !== "Ready") {
-    return { offers: [], locked: shelf._tag === "Locked" };
+  const listing = yield* downloads.listing;
+  if (listing._tag !== "Ready") {
+    return { offers: [], locked: listing._tag === "Locked" };
   }
   const { time } = request;
   const terms = request.topic.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = yield* Effect.forEach(shelf.items, (item) =>
-    downloads.read(item.articleId, null).pipe(
-      Effect.map((read): ReadonlyArray<Offer> => {
-        if (read._tag !== "Copy") return [];
-        const words = [item.title, item.author ?? "", ...read.copy.paragraphs]
-          .join("\n")
-          .toLowerCase();
-        if (!terms.every((term) => words.includes(term))) return [];
-        const minutes = readingMinutes(read.copy.paragraphs);
-        if (time !== null && time !== 30 && minutes > time) return [];
-        return [
-          {
-            id: item.articleId,
-            articleId: item.articleId,
-            reference: null,
-            title: item.title,
-            source: item.author ?? "On my device",
-            minutes,
-            progress: 0,
-            role: fitRole(terms.length > 0, time),
-            reason: fitReason(time, minutes),
-          },
-        ];
-      }),
-    ),
+  const matching = (
+    item: ListedArticle,
+    part: ListedArticle["parts"][number],
+  ) => {
+    const words = [item.title, item.author ?? "", ...part.copy.paragraphs]
+      .join("\n")
+      .toLowerCase();
+    if (!terms.every((term) => words.includes(term))) return [];
+    const minutes = readingMinutes(part.copy.paragraphs);
+    if (time !== null && time !== 30 && minutes > time) return [];
+    return [
+      {
+        id: item.articleId,
+        articleId: item.articleId,
+        reference: null,
+        title: item.title,
+        source: item.author ?? "On my device",
+        minutes,
+        progress: 0,
+        role: fitRole(terms.length > 0, time),
+        reason: fitReason(time, minutes),
+        ...(part.unitIndex === null ? {} : { unit: part.unitIndex }),
+      } satisfies Offer,
+    ];
+  };
+  const found = listing.items.flatMap((item) =>
+    item.parts.flatMap((part) => matching(item, part)).slice(0, 1),
   );
-  return { offers: found.flat(), locked: false };
+  return { offers: found, locked: false };
 });

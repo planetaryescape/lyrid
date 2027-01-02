@@ -1,7 +1,11 @@
 import { Effect, Option, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
-import { unsentFact } from "../article/ArticleDeletionFacts";
+import {
+  deletionFacts,
+  DeletionPreview,
+  unsentFact,
+} from "../article/ArticleDeletionFacts";
 import { Downloads } from "../../downloads/Downloads";
 import { Counts, fetchCounts, fetchRows, Request, Row } from "./shelfData";
 
@@ -12,6 +16,7 @@ export const Details = Schema.Struct({
   loved: Schema.Boolean,
   archived: Schema.Boolean,
   book: Schema.Boolean,
+  bible: Schema.Boolean,
   finishedAt: Schema.NullOr(Schema.Finite),
 });
 export type Details = typeof Details.Type;
@@ -33,6 +38,7 @@ export const loadFields = {
     rows: Schema.Array(Row),
     cursor: Schema.NullOr(Schema.String),
     append: Schema.Boolean,
+    partial: Schema.Boolean,
   },
   Failed: { message: Schema.String, append: Schema.Boolean },
 };
@@ -41,7 +47,10 @@ export const LoadResult = UiSchema.TaggedEnum(loadFields);
 export const panelFields = {
   Inspected: { details: Details },
   Previewed: { warning: Schema.String },
-  Acted: { archivedAt: Schema.NullOr(Schema.Finite) },
+  Acted: {
+    archivedAt: Schema.NullOr(Schema.Finite),
+    leftover: Schema.Boolean,
+  },
   PanelFailed: { message: Schema.String },
 };
 export const PanelResult = UiSchema.TaggedEnum(panelFields);
@@ -61,8 +70,13 @@ export class LoadShelf extends Command.Service<LoadShelf>()("Shelves.load", {
       return wait.pipe(
         Effect.andThen(fetchRows(api, request)),
         Effect.match({
-          onSuccess: ({ rows, cursor }) =>
-            LoadResult.Loaded({ rows, cursor, append }),
+          onSuccess: ({ rows, cursor, partial }) =>
+            LoadResult.Loaded({
+              rows,
+              cursor,
+              append,
+              partial: partial === true,
+            }),
           onFailure: ({ message }) => LoadResult.Failed({ message, append }),
         }),
       );
@@ -95,6 +109,7 @@ const Bootstrap = Schema.NullOr(
         Schema.Struct({
           finishedAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
           bookUnitCount: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+          bible: Schema.optionalKey(Schema.Unknown),
         }),
       ),
     ),
@@ -135,6 +150,7 @@ export class InspectRow extends Command.Service<InspectRow>()(
                     loved,
                     archived: typeof article.finishedAt === "number",
                     book: typeof article.bookUnitCount === "number",
+                    bible: article.bible != null,
                     finishedAt: article.finishedAt ?? null,
                   },
                 })
@@ -149,47 +165,27 @@ export class InspectRow extends Command.Service<InspectRow>()(
   );
 }
 
-const Preview = Schema.NullOr(
-  Schema.Struct({
-    highlights: Schema.Finite,
-    userNotes: Schema.Finite,
-    companionThreads: Schema.Finite,
-    impressions: Schema.Finite,
-    reflections: Schema.Finite,
-    partial: Schema.Boolean,
-    shared: Schema.optionalKey(Schema.Boolean),
-  }),
-);
+const Preview = Schema.NullOr(DeletionPreview);
 
-function deletionWarning(preview: typeof Preview.Type) {
-  const start =
-    "This permanently deletes it from your library. You can't undo it.";
-  if (preview === null) return start;
-  const marks = [
-    [preview.highlights, "highlights"],
-    [preview.userNotes, "notes"],
-    [preview.companionThreads, "saved answers"],
-    [preview.reflections, "reflections"],
-    [preview.impressions, "ratings and comments"],
-  ]
-    .filter(([count]) => Number(count) > 0)
-    .map(([count, name]) => `${count} ${name}`)
-    .join(", ");
+function deletionWarning(
+  preview: typeof Preview.Type,
+  book: boolean,
+  unsent: number,
+) {
+  if (preview !== null)
+    return deletionFacts(preview, book ? "book" : "article", unsent);
   return [
-    start,
-    preview.partial
-      ? "All your highlights, notes, saved answers, rating and reflections in it are deleted too."
-      : marks && `Also deleted: ${marks}.`,
-    preview.shared && "Its share links stop working.",
+    "This permanently deletes it from your library. You can’t undo it.",
+    unsentFact(unsent),
   ]
-    .filter(Boolean)
+    .filter((part) => part !== null)
     .join(" ");
 }
 
 export class PreviewDeletion extends Command.Service<PreviewDeletion>()(
   "Shelves.previewDeletion",
   {
-    args: { id: Schema.String },
+    args: { id: Schema.String, book: Schema.Boolean },
     success: Schema.Union([
       PanelResult.cases.Previewed,
       PanelResult.cases.PanelFailed,
@@ -201,7 +197,7 @@ export class PreviewDeletion extends Command.Service<PreviewDeletion>()(
     Effect.map(
       Effect.all([AccountApi, Downloads]),
       ([api, downloads]) =>
-        ({ id }) =>
+        ({ id, book }) =>
           Effect.all([
             api.query("articles:deletionPreview", { articleId: id }, Preview),
             downloads.drafts(id).pipe(Effect.orElseSucceed(() => ({}))),
@@ -209,12 +205,11 @@ export class PreviewDeletion extends Command.Service<PreviewDeletion>()(
             Effect.match({
               onSuccess: ([preview, drafts]) =>
                 PanelResult.Previewed({
-                  warning: [
-                    deletionWarning(preview),
-                    unsentFact(Object.keys(drafts).length),
-                  ]
-                    .filter((part) => part !== null)
-                    .join(" "),
+                  warning: deletionWarning(
+                    preview,
+                    book,
+                    Object.keys(drafts).length,
+                  ),
                 }),
               onFailure: ({ message }) => PanelResult.PanelFailed({ message }),
             }),
@@ -268,19 +263,23 @@ export class ActOnRow extends Command.Service<ActOnRow>()("Shelves.act", {
               Schema.Unknown,
             )
             .pipe(
-              Effect.tap(() =>
+              Effect.flatMap((result) =>
                 action === "delete"
-                  ? downloads.remove(id, true).pipe(Effect.ignore)
-                  : Effect.void,
+                  ? downloads.remove(id, true).pipe(
+                      Effect.as({ result, leftover: false }),
+                      Effect.orElseSucceed(() => ({ result, leftover: true })),
+                    )
+                  : Effect.succeed({ result, leftover: false }),
               ),
               Effect.match({
-                onSuccess: (result) => {
+                onSuccess: ({ result, leftover }) => {
                   const archived =
                     action === "archive"
                       ? Option.getOrNull(decodeArchived(result))
                       : null;
                   return PanelResult.Acted({
                     archivedAt: archived?.changed ? archived.finishedAt : null,
+                    leftover,
                   });
                 },
                 onFailure: ({ message }) =>
@@ -357,20 +356,21 @@ export class LoadOffline extends Command.Service<LoadOffline>()(
       Downloads,
       (downloads) => () =>
         Effect.gen(function* () {
-          const shelf = yield* downloads.shelf;
-          if (shelf._tag !== "Ready") return [];
-          return yield* Effect.forEach(shelf.items, (item) =>
-            Effect.map(downloads.read(item.articleId, null), (found) => {
-              const book = found._tag === "Copy" && found.unitIndex !== null;
-              const count = found._tag === "Copy" ? found.unitCount : 0;
-              return {
+          const listing = yield* downloads.listing;
+          if (listing._tag !== "Ready") return [];
+          return listing.items.flatMap((item) => {
+            const first = item.parts[0];
+            if (first === undefined) return [];
+            const book = first.unitIndex !== null;
+            return [
+              {
                 id: item.articleId,
                 title: item.title,
                 book,
-                label: offlineLabel(book, count),
-              };
-            }),
-          );
+                label: offlineLabel(book, item.parts.length),
+              },
+            ];
+          });
         }).pipe(
           Effect.orElseSucceed(() => []),
           Effect.map((copies) => OfflineResult.Offline({ copies })),
