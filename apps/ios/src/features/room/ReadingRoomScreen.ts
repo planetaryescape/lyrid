@@ -1265,7 +1265,10 @@ const ReadingRoomView = Native.component({
     DictSummaryFailed: ($, { message }) =>
       $.evolve({ dictLoadingSummary: false, dictSummaryError: message }),
     DictRefresh: ($) =>
-      $.evolve({ dictLoadingSummary: true }).run(makeDictSummaryCommand()),
+      $.evolve({
+        dictLoadingSummary: true,
+        dictSummaryError: null,
+      }).run(makeDictSummaryCommand()),
     DictSearchDraftChanged: ($, { text: draft }) => {
       if (utf8ByteLength(draft) > 256) {
         return $.evolve({ dictSearchDraft: draft });

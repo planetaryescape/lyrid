@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
 import { Dimensions, Modal, Stack } from "@effect/ui-native/kit";
-import { Schema } from "effect";
-import { Command, Router, RouterStack, UiSchema } from "effect/ui";
+import { Effect, Schema } from "effect";
+import { Command, Component, Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
 import type { ReadingLibrary } from "../library/ReadingLibrary";
 import type {
@@ -70,9 +70,13 @@ const fill = {
 
 export const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
-  Resized: { wide: Schema.Boolean },
+  Resized: { wide: Schema.Boolean, fontScale: Schema.Finite },
   Themed: { theme: ThemeName },
-  AccountChanged: { account: Schema.NullOr(Schema.String) },
+  AccountChanged: {
+    account: Schema.NullOr(Schema.String),
+    bound: Schema.Boolean,
+  },
+  ResetDone: {},
   SheetClosed: {},
 });
 
@@ -108,12 +112,31 @@ const rootTabOf = (
   return tag !== undefined && isTabRoute(tag) ? tag : null;
 };
 
-export const AppRoot = Native.component({
+class ResetStack extends Command.Service<ResetStack>()("App.resetStack", {
+  args: { depth: Schema.Finite },
+  success: Message.cases.ResetDone,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ depth }) =>
+          Effect.gen(function* () {
+            for (let left = depth; left > 0; left -= 1) yield* router.back;
+            return Message.ResetDone();
+          }),
+    ),
+  );
+}
+
+const RootView = Native.component({
   name: "AppRoot",
   props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
   model: Schema.Struct({
     stack: RouterStack.Stack(AppRoute),
     wide: Schema.Boolean,
+    fontScale: Schema.Finite,
     theme: ThemeName,
     looks: Schema.Record(Schema.String, ThemeName),
     insets: Insets,
@@ -121,6 +144,7 @@ export const AppRoot = Native.component({
     incarnation: Schema.Int,
     account: Schema.NullOr(Schema.String),
     accountKnown: Schema.Boolean,
+    resetting: Schema.Boolean,
   }),
   message: Message,
   restore: false,
@@ -130,6 +154,7 @@ export const AppRoot = Native.component({
     return $.set({
       stack: $.props.stack,
       wide: false,
+      fontScale: 1,
       theme: currentTheme(),
       looks: {},
       insets: insets(),
@@ -137,6 +162,7 @@ export const AppRoot = Native.component({
       incarnation: 0,
       account: null,
       accountKnown: false,
+      resetting: false,
     }).run(LoadTheme.make().pipe(Command.asNoop));
   },
   update: {
@@ -149,20 +175,35 @@ export const AppRoot = Native.component({
           : [...$.model.visited, tag];
       return $.evolve({ stack, visited });
     },
-    Resized: ($, { wide }) => $.evolve({ wide, insets: refreshInsets() }),
+    Resized: ($, { wide, fontScale }) =>
+      $.evolve({ wide, fontScale, insets: refreshInsets() }),
     SheetClosed: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    AccountChanged: ($, { account }) => {
+    AccountChanged: ($, { account, bound }) => {
+      const reset = () => {
+        const tag = rootTabOf($.model.stack);
+        const topTag = $.model.stack[$.model.stack.length - 1]?.route._tag;
+        const keepStack =
+          topTag === "SignIn" || topTag === "Server" || topTag === "Settings";
+        const depth = keepStack ? 0 : Math.max(0, $.model.stack.length - 1);
+        const next = $.evolve({
+          account,
+          accountKnown: true,
+          visited: tag === null ? [] : [tag],
+          incarnation: $.model.incarnation + 1,
+          ...(depth > 0 ? { resetting: true } : {}),
+        });
+        return depth > 0 ? next.run(ResetStack.make({ depth })) : next;
+      };
+      if (!bound) {
+        if (!$.model.accountKnown) return $;
+        return $.model.account === null ? $ : reset();
+      }
       if (!$.model.accountKnown) {
         return $.evolve({ account, accountKnown: true });
       }
-      if ($.model.account === account) return $;
-      const tag = rootTabOf($.model.stack);
-      return $.evolve({
-        account,
-        visited: tag === null ? [] : [tag],
-        incarnation: $.model.incarnation + 1,
-      });
+      return $.model.account === account ? $ : reset();
     },
+    ResetDone: ($) => $.evolve({ resetting: false }),
     Themed: ($, { theme: next }) =>
       next === $.model.theme
         ? $
@@ -183,17 +224,31 @@ export const AppRoot = Native.component({
       Message.Navigated({ navigation }),
     ),
     Dimensions.onChange(({ window }) =>
-      Message.Resized({ wide: window.width >= 700 && window.height >= 600 }),
+      Message.Resized({
+        wide: window.width >= 700 && window.height >= 600,
+        fontScale: window.fontScale,
+      }),
     ),
     themeChanges((name) => Message.Themed({ theme: name })),
-    watchAccountKey("app-account", (account) =>
-      Message.AccountChanged({ account }),
+    watchAccountKey("app-account", (change) =>
+      Message.AccountChanged({ account: change.account, bound: change.bound }),
     ),
   ],
   view: (
     h,
-    { stack: entries, wide, theme: chosen, looks, visited, incarnation },
+    {
+      stack: entries,
+      wide,
+      theme: chosen,
+      looks,
+      visited,
+      incarnation,
+      resetting,
+    },
   ) => {
+    if (resetting) {
+      return h.view.style({ flex: 1, backgroundColor: theme.page });
+    }
     const top = entries[entries.length - 1];
     const presented =
       entries.length > 1 &&
@@ -468,3 +523,5 @@ export const AppRoot = Native.component({
       );
   },
 });
+
+export const AppRoot = Component.provide(RootView, ResetStack.layer);

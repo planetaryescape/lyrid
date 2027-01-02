@@ -142,7 +142,8 @@ const SourcesView = Native.component({
     },
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, problem: message }),
-    Refresh: ($) => $.run(Start.make({})),
+    Refresh: ($) =>
+      $.evolve({ problem: null, loading: true }).run(Start.make({})),
     UrlChanged: ($, { value }) =>
       $.evolve({ feedUrl: value, actionProblem: null }),
     AddFeed: ($) => {
@@ -244,9 +245,10 @@ const SourcesView = Native.component({
     RetryRemovalPreview: ($) => {
       const feedId = $.model.removingFeedId;
       if (feedId === null || $.model.removalPreviewLoading) return $;
-      return $.evolve({ removalPreviewLoading: true }).run(
-        LoadRemovalPreview.make({ feedId }),
-      );
+      return $.evolve({
+        removalPreviewLoading: true,
+        removalPreviewProblem: null,
+      }).run(LoadRemovalPreview.make({ feedId }));
     },
     RemovalPreviewLoaded: ($, { preview }) =>
       $.evolve({
@@ -357,7 +359,10 @@ const SourcesView = Native.component({
       $.evolve({ apps: true, tokensFailure: null }).run(
         LoadTokens.make({ account: $.model.account }),
       ),
-    RetryTokens: ($) => $.run(LoadTokens.make({ account: $.model.account })),
+    RetryTokens: ($) =>
+      $.evolve({ tokensFailure: null }).run(
+        LoadTokens.make({ account: $.model.account }),
+      ),
     TokensLoaded: ($, { account, tokens }) =>
       account === $.model.account
         ? $.evolve({ tokens, tokensFailure: null })

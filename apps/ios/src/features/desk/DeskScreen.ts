@@ -521,6 +521,8 @@ const search = (model: Model, changes: Partial<Model>) => {
   return {
     changes: {
       ...changes,
+      offers: [],
+      index: 0,
       finding: true,
       findProblem: null,
       actionProblem: null,
@@ -1008,9 +1010,7 @@ const DeskView = Native.component({
           onChooseAnother: Message.MenuChosen({ item: "pdf" }),
         });
       }
-      if (model.finding && offer === undefined) {
-        return loading(h, "Finding an article…");
-      }
+      if (model.finding) return loading(h, "Finding an article…");
       if (model.findProblem !== null) {
         return h.view
           .style({ gap: 16 })

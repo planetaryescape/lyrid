@@ -221,8 +221,7 @@ const ShelvesView = Native.component({
         return $.model.busy
           ? $
           : $.evolve({
-              ...closed,
-              ...reset,
+              ...fresh,
               shelf: item,
               passagesEmpty: false,
             }).run(
@@ -266,20 +265,19 @@ const ShelvesView = Native.component({
     Search: ($, { text }) =>
       $.model.busy || text === $.model.search
         ? $
-        : $.evolve({ ...closed, ...reset, search: text }).run(
+        : $.evolve({ ...fresh, search: text }).run(
             load({ ...$.model, search: text }),
           ),
     ByTopic: ($, { byTopic }) =>
       $.model.busy
         ? $
-        : $.evolve({ ...closed, ...reset, byTopic }).run(
-            load({ ...$.model, byTopic }),
-          ),
+        : $.evolve({ ...fresh, byTopic }).run(load({ ...$.model, byTopic })),
     Resumed: ($) =>
       $.model.busy || $.model.refreshing
         ? $
         : $.evolve({
             attempt: $.model.attempt + 1,
+            loading: true,
             problem: null,
           }).run(load($.model, null, true), LoadOffline.make({})),
     Refresh: ($) =>
@@ -316,9 +314,12 @@ const ShelvesView = Native.component({
           : null,
       });
     },
-    Failed: ($, { message }) =>
+    Failed: ($, { message, counts }) =>
       $.evolve({
         problem: message,
+        ...(counts === undefined
+          ? {}
+          : { counts: mergeCounts($.model.counts, counts) }),
         loading: false,
         loadingMore: false,
         refreshing: false,

@@ -945,15 +945,34 @@ it.effect("drops kept tabs when the account changes", () => {
   return Effect.gen(function* () {
     const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
     yield* TestHost.settle;
+    play.root.send(Message.AccountChanged({ account: "first", bound: true }));
+    yield* TestHost.settle;
+    yield* play.fire(deskSearch, "input", { value: "draft" });
+    yield* TestHost.settle;
     yield* play.fire(tabBar("Runtime"), "select", { id: "Shelves" });
     yield* TestHost.settle;
-    expect(play.root.text()).toContain("You’re signed out.");
-    play.root.send(Message.AccountChanged({ account: "first" }));
+    const router = yield* Router.Router;
+    yield* router.navigate("/bible");
     yield* TestHost.settle;
-    play.root.send(Message.AccountChanged({ account: "second" }));
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Shelves",
+      "Bible",
+    ]);
+    expect(play.root.model()?.visited).toEqual(["Runtime", "Shelves"]);
+    expect(play.root.text()).toContain("You’re signed out.");
+    play.root.send(Message.AccountChanged({ account: "second", bound: true }));
     yield* TestHost.settle;
     expect(play.root.model()?.visited).toEqual(["Shelves"]);
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Shelves",
+    ]);
     expect(play.root.text()).not.toContain("You’re signed out.");
+    expect(play.root.query(deskSearch)).toBeUndefined();
+    const before = play.root.model()?.incarnation ?? 0;
+    play.root.send(Message.AccountChanged({ account: null, bound: false }));
+    yield* TestHost.settle;
+    expect(play.root.model()?.account).toBeNull();
+    expect(play.root.model()?.incarnation).toBe(before + 1);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

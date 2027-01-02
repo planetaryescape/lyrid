@@ -134,7 +134,10 @@ const ReadersView = Native.component({
       $.evolve({ people, failure: null, forbidden: false, busy: false }),
     LoadFailed: ($, { message, forbidden }) =>
       $.evolve({ failure: message, forbidden, busy: false }),
-    Retry: ($) => $.run(LoadReaders.make({})),
+    Retry: ($) =>
+      $.evolve({ failure: null, forbidden: false, busy: true }).run(
+        LoadReaders.make({}),
+      ),
     Enable: ($, { readerId }) =>
       $.model.busy
         ? $

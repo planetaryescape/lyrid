@@ -4,22 +4,27 @@ import { accountKey } from "../account/AccountApi";
 import type { AuthState } from "../auth/AuthModels";
 import { AccountSessionHost } from "./AccountSessionHost";
 
+export interface AccountChange {
+  readonly account: string | null;
+  readonly bound: boolean;
+}
+
 const accountEvents = (
   id: number,
   state: AuthState,
-): Stream.Stream<{ readonly account: string | null }> => {
+): Stream.Stream<AccountChange> => {
   if (state._tag === "Authenticated" || state._tag === "RenewalNeeded") {
-    return Stream.make({ account: accountKey(id, state) });
+    return Stream.make({ account: accountKey(id, state), bound: true });
   }
   if (state._tag === "SignedOut" && state.reason !== "initial") {
-    return Stream.make({ account: null });
+    return Stream.make({ account: null, bound: true });
   }
   return Stream.empty;
 };
 
 export function watchAccountKey<Msg>(
   key: string,
-  map: (account: string | null) => Msg,
+  map: (change: AccountChange) => Msg,
 ): Subscription.Subscription<Msg, AccountSessionHost> {
   return Subscription.make(
     key,
@@ -36,7 +41,11 @@ export function watchAccountKey<Msg>(
     ).pipe(
       Stream.switchMap(
         Option.match({
-          onNone: () => Stream.empty,
+          onNone: () =>
+            Stream.make({
+              account: null,
+              bound: false,
+            } satisfies AccountChange),
           onSome: ({ id }) =>
             Stream.unwrap(
               Effect.gen(function* () {
@@ -54,13 +63,17 @@ export function watchAccountKey<Msg>(
                     ),
                   ),
                 );
-              }).pipe(Effect.orElseSucceed(() => Stream.empty)),
+              }).pipe(
+                Effect.orElseSucceed(
+                  (): Stream.Stream<AuthState> => Stream.empty,
+                ),
+              ),
             ).pipe(
               Stream.flatMap((state: AuthState) => accountEvents(id, state)),
             ),
         }),
       ),
-      Stream.map(({ account }) => map(account)),
+      Stream.map((change) => map(change)),
     ),
   );
 }

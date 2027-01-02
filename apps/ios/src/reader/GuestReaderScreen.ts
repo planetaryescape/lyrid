@@ -49,6 +49,15 @@ import {
 import { ReadingAppearancePanel } from "./appearance/ReadingAppearancePanel";
 import { ReadingAppearanceSession } from "./appearance/ReadingAppearanceSession";
 import { SafeArea, SheetSafeArea } from "../ui/safeArea";
+import { palettes as themePalettes } from "../ui/theme";
+
+function themePaletteFor(
+  theme: ReadingAppearance["theme"],
+  scheme: "light" | "dark",
+) {
+  if (theme !== "auto") return themePalettes[theme];
+  return themePalettes[scheme === "dark" ? "night" : "paper"];
+}
 
 const PAPER_INK = "#252b22";
 const CODE_MIN_WIDTH = 280;
@@ -733,6 +742,7 @@ function renderRecoveryActions(
   h: Native.H<ReaderMessage>,
   retrying: boolean,
   showBack: boolean,
+  tint: string,
 ) {
   return h.view
     .style({ flexDirection: "row", flexWrap: "wrap", gap: 12 })
@@ -740,7 +750,7 @@ function renderRecoveryActions(
       Button(h, {
         props: {
           label: retrying ? "Trying again…" : "Try again",
-          tint: PAPER_INK,
+          tint,
           disabled: retrying,
         },
         onActivate: Message.RetryLoad(),
@@ -752,7 +762,7 @@ function renderRecoveryActions(
           props: {
             label: "Back to downloads",
             bezel: "plain",
-            tint: PAPER_INK,
+            tint,
           },
           onActivate: Message.HeaderBackPressed(),
         }).prop("testID", "guest-reader-error-back"),
@@ -1270,6 +1280,13 @@ export const GuestReaderScreen = ReaderDefinition.make({
       (model.appearance.theme === "auto" && model.systemScheme === "dark");
     const page = loaded || dark ? palette.page : "#f6f3ec";
     const ink = loaded || dark ? palette.ink : PAPER_INK;
+    const uiPalette = themePaletteFor(
+      model.appearance.theme,
+      model.systemScheme,
+    );
+    const soft = dark ? uiPalette.muted : "#5e6659";
+    const danger = dark ? uiPalette.loud : "#8c2d19";
+    const rule = dark ? uiPalette.rule : "#d8d2c5";
 
     return SafeArea(h)
       .style({ flex: 1, backgroundColor: page })
@@ -1282,7 +1299,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
             paddingHorizontal: 20,
             paddingVertical: 12,
             borderBottomWidth: 1,
-            borderBottomColor: "#d8d2c5",
+            borderBottomColor: rule,
           })
           .children(
             h.view.style({ minWidth: 44 }).children(
@@ -1326,13 +1343,13 @@ export const GuestReaderScreen = ReaderDefinition.make({
               })
               .children(
                 ActivityIndicator(h, {
-                  props: { animating: true, color: "#252b22" },
+                  props: { animating: true, color: ink },
                 }).prop("testID", "guest-reader-loading-indicator"),
                 h.text
                   .prop("testID", "guest-reader-status")
                   .prop("role", "status")
                   .prop("accessibilityLiveRegion", "polite")
-                  .style({ color: "#5e6659", fontSize: 16, flexShrink: 1 })
+                  .style({ color: soft, fontSize: 16, flexShrink: 1 })
                   .children("Opening article…"),
               ),
           Missing: ({ retrying }) =>
@@ -1342,22 +1359,22 @@ export const GuestReaderScreen = ReaderDefinition.make({
                 h.text
                   .prop("testID", "guest-reader-error-title")
                   .prop("role", "heading")
-                  .style({ color: "#252b22", fontSize: 24, fontWeight: "600" })
+                  .style({ color: ink, fontSize: 24, fontWeight: "600" })
                   .children("Article unavailable"),
                 h.text
                   .prop("testID", "guest-reader-status")
                   .prop("role", "alert")
                   .prop("accessibilityLiveRegion", "polite")
-                  .style({ color: "#8c2d19", fontSize: 16, lineHeight: 24 })
+                  .style({ color: danger, fontSize: 16, lineHeight: 24 })
                   .children(GUEST_READER_MISSING_TEXT),
-                renderRecoveryActions(h, retrying, showBack),
+                renderRecoveryActions(h, retrying, showBack, ink),
               ),
           Failed: ({ reason, retrying }) =>
             h.view.style({ flex: 1, padding: 28, gap: 16 }).children(
               h.text
                 .prop("testID", "guest-reader-error-title")
                 .prop("role", "heading")
-                .style({ color: "#252b22", fontSize: 24, fontWeight: "600" })
+                .style({ color: ink, fontSize: 24, fontWeight: "600" })
                 .children("This article didn’t open"),
               h.view
                 .style({ flexDirection: "row", alignItems: "center", gap: 10 })
@@ -1365,7 +1382,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
                   h.view.style({ width: 20, alignItems: "center" }).children(
                     retrying &&
                       ActivityIndicator(h, {
-                        props: { animating: true, color: "#252b22" },
+                        props: { animating: true, color: ink },
                       }).prop("testID", "guest-reader-retrying-indicator"),
                   ),
                   h.text
@@ -1373,14 +1390,14 @@ export const GuestReaderScreen = ReaderDefinition.make({
                     .prop("role", "alert")
                     .prop("accessibilityLiveRegion", "polite")
                     .style({
-                      color: "#8c2d19",
+                      color: danger,
                       fontSize: 16,
                       lineHeight: 24,
                       flexShrink: 1,
                     })
                     .children(guestReaderFailureText[reason]),
                 ),
-              renderRecoveryActions(h, retrying, showBack),
+              renderRecoveryActions(h, retrying, showBack, ink),
             ),
           Loaded: ({ document: redactedDocument }) => {
             const document = Redacted.value(redactedDocument);

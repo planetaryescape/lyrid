@@ -41,7 +41,11 @@ export const loadFields = {
     partial: Schema.Boolean,
     counts: Schema.optionalKey(Counts),
   },
-  Failed: { message: Schema.String, append: Schema.Boolean },
+  Failed: {
+    message: Schema.String,
+    append: Schema.Boolean,
+    counts: Schema.optionalKey(Counts),
+  },
 };
 export const LoadResult = UiSchema.TaggedEnum(loadFields);
 
@@ -68,26 +72,42 @@ export class LoadShelf extends Command.Service<LoadShelf>()("Shelves.load", {
         request.term !== "" && !append
           ? Effect.sleep("350 millis")
           : Effect.void;
-      return wait.pipe(
-        Effect.andThen(
-          Effect.all(
-            [
-              fetchRows(api, request),
-              counts === true ? fetchCounts(api) : Effect.undefined,
-            ],
-            { concurrency: 2 },
-          ),
-        ),
+      const rows = fetchRows(api, request).pipe(
         Effect.match({
-          onSuccess: ([{ rows, cursor, partial }, loaded]) =>
-            LoadResult.Loaded({
-              rows,
-              cursor,
-              append,
-              partial: partial === true,
-              ...(loaded === undefined ? {} : { counts: loaded }),
-            }),
-          onFailure: ({ message }) => LoadResult.Failed({ message, append }),
+          onSuccess: ({ rows, cursor, partial }) => ({
+            ok: true as const,
+            rows,
+            cursor,
+            partial: partial === true,
+          }),
+          onFailure: ({ message }: { readonly message: string }) => ({
+            ok: false as const,
+            message,
+          }),
+        }),
+      );
+      const loadedCounts =
+        counts === true
+          ? Effect.asSome(fetchCounts(api))
+          : Effect.succeed(Option.none<Counts>());
+      return wait.pipe(
+        Effect.andThen(Effect.all([rows, loadedCounts], { concurrency: 2 })),
+        Effect.map(([result, maybeCounts]) => {
+          const loaded = Option.getOrUndefined(maybeCounts);
+          const extra = loaded === undefined ? {} : { counts: loaded };
+          return result.ok
+            ? LoadResult.Loaded({
+                rows: result.rows,
+                cursor: result.cursor,
+                append,
+                partial: result.partial,
+                ...extra,
+              })
+            : LoadResult.Failed({
+                message: result.message,
+                append,
+                ...extra,
+              });
         }),
       );
     }),

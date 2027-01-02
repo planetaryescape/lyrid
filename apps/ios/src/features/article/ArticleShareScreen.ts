@@ -450,7 +450,7 @@ const ArticleShareView = Native.component({
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, loadProblem: message }),
     SelectLevel: ($, { level }) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       const links = $.model.snapshot?.links ?? null;
       const existing = links !== null ? linkForLevel(links, level) : null;
       return $.evolve({
@@ -461,7 +461,7 @@ const ArticleShareView = Native.component({
       });
     },
     ToggleFullText: ($, { fullText }) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       const links = $.model.snapshot?.links ?? null;
       const existing =
         links !== null ? linkForLevel(links, $.model.level) : null;
@@ -482,7 +482,7 @@ const ArticleShareView = Native.component({
       );
     },
     CreateLink: ($) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       return $.evolve({ busy: true, problem: null, copied: false }).run(
         CreateShareLink.make({
           articleId: $.props.articleId,
@@ -492,7 +492,8 @@ const ArticleShareView = Native.component({
       );
     },
     ShareSheet: ($) => {
-      if ($.model.busy || $.model.snapshot?.links == null) return $;
+      if ($.model.busy || $.model.loading || $.model.snapshot?.links == null)
+        return $;
       const link = linkForLevel($.model.snapshot.links, $.model.level);
       if (link === null) return $;
       const url = sharedUrl($.model.snapshot.origin, link.token);
@@ -511,7 +512,8 @@ const ArticleShareView = Native.component({
     ShareFinished: ($, { problem: shareProblem }) =>
       $.evolve({ problem: shareProblem }),
     CopyLink: ($) => {
-      if ($.model.busy || $.model.snapshot?.links == null) return $;
+      if ($.model.busy || $.model.loading || $.model.snapshot?.links == null)
+        return $;
       const link = linkForLevel($.model.snapshot.links, $.model.level);
       if (link === null) return $;
       const url = sharedUrl($.model.snapshot.origin, link.token);
@@ -531,7 +533,7 @@ const ArticleShareView = Native.component({
             problem: "Could not copy the link. Use Share link instead.",
           }),
     RequestStopLink: ($) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       return $.run(
         Alert.Alert.make({
           title: "Turn this link off?",
@@ -551,7 +553,7 @@ const ArticleShareView = Native.component({
       );
     },
     StopConfirmed: ($, { confirmed }) => {
-      if (!confirmed || $.model.busy) return $;
+      if (!confirmed || $.model.busy || $.model.loading) return $;
       return $.evolve({ busy: true, problem: null, copied: false }).run(
         StopShareLink.make({
           articleId: $.props.articleId,
@@ -562,7 +564,7 @@ const ArticleShareView = Native.component({
     ToggleOlderNotes: ($) =>
       $.evolve({ showOlderNotes: !$.model.showOlderNotes }),
     AllowNote: ($, { noteId, okToShare }) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       return $.evolve({ busy: true, problem: null }).run(
         AllowSharedItems.make({
           articleId: $.props.articleId,
@@ -573,7 +575,7 @@ const ArticleShareView = Native.component({
       );
     },
     AllowQuestion: ($, { okToShare }) => {
-      if ($.model.busy) return $;
+      if ($.model.busy || $.model.loading) return $;
       return $.evolve({ busy: true, problem: null }).run(
         AllowSharedItems.make({
           articleId: $.props.articleId,
@@ -602,6 +604,7 @@ const ArticleShareView = Native.component({
     const snapshot = model.snapshot;
     const links = snapshot?.links ?? null;
     const takenDown = links !== null && isTakenDown(links);
+    const locked = model.busy || model.loading;
     const levels =
       links !== null
         ? ALL_LEVELS.filter(
@@ -655,7 +658,7 @@ const ArticleShareView = Native.component({
                     Switch(h, {
                       props: {
                         checked: note.okToShare,
-                        disabled: model.busy,
+                        disabled: locked,
                       },
                       onToggle: ({ checked }) =>
                         Message.AllowNote({
@@ -696,7 +699,7 @@ const ArticleShareView = Native.component({
                     Switch(h, {
                       props: {
                         checked: snapshot.question.okToShare,
-                        disabled: model.busy,
+                        disabled: locked,
                       },
                       onToggle: ({ checked }) =>
                         Message.AllowQuestion({ okToShare: checked }),
@@ -714,7 +717,7 @@ const ArticleShareView = Native.component({
             h.view.style({ ...sectionCard(), padding: 16 }).children(
               problem(h, model.problem, {
                 onPress: Message.Load(),
-                disabled: model.busy,
+                disabled: locked,
               }),
             ),
         ),
@@ -785,7 +788,7 @@ const ArticleShareView = Native.component({
                   const rowTitle = `${levelTitle(option)}${hasLink ? " · link on" : ""}`;
                   return Pressable(h, {
                     props: {
-                      disabled: model.busy,
+                      disabled: locked,
                       pressedStyle: { backgroundColor: theme.lit },
                     },
                     onPress: Message.SelectLevel({ level: option }),
@@ -799,7 +802,7 @@ const ArticleShareView = Native.component({
                     )
                     .prop("accessibilityState", {
                       selected,
-                      disabled: model.busy,
+                      disabled: locked,
                     })
                     .style({
                       flexDirection: "row",
@@ -862,7 +865,7 @@ const ArticleShareView = Native.component({
                     Switch(h, {
                       props: {
                         checked: model.fullText,
-                        disabled: model.busy,
+                        disabled: locked,
                       },
                       onToggle: ({ checked }) =>
                         Message.ToggleFullText({ fullText: checked }),
@@ -893,7 +896,7 @@ const ArticleShareView = Native.component({
               activeLink === null
                 ? Pressable(h, {
                     props: {
-                      disabled: model.busy,
+                      disabled: locked,
                       pressedStyle: { backgroundColor: theme.lit },
                     },
                     onPress: Message.CreateLink(),
@@ -920,7 +923,7 @@ const ArticleShareView = Native.component({
                 : h.view.children(
                     Pressable(h, {
                       props: {
-                        disabled: model.busy,
+                        disabled: locked,
                         pressedStyle: { backgroundColor: theme.lit },
                       },
                       onPress: Message.ShareSheet(),
@@ -951,7 +954,7 @@ const ArticleShareView = Native.component({
                       ),
                     Pressable(h, {
                       props: {
-                        disabled: model.busy,
+                        disabled: locked,
                         pressedStyle: { backgroundColor: theme.lit },
                       },
                       onPress: Message.CopyLink(),
@@ -993,7 +996,7 @@ const ArticleShareView = Native.component({
                       ),
                     Pressable(h, {
                       props: {
-                        disabled: model.busy,
+                        disabled: locked,
                         pressedStyle: { backgroundColor: theme.lit },
                       },
                       onPress: Message.RequestStopLink(),
@@ -1025,7 +1028,7 @@ const ArticleShareView = Native.component({
                   .children(
                     problem(h, model.problem, {
                       onPress: Message.Load(),
-                      disabled: model.busy,
+                      disabled: locked,
                     }),
                   ),
             ),

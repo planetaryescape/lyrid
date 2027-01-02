@@ -261,7 +261,8 @@ const SettingsView = Native.component({
         loading: false,
         problem: message,
       }),
-    Retry: ($) => $.run(Start.make({})),
+    Retry: ($) =>
+      $.evolve({ problem: null, loading: true }).run(Start.make({})),
     AskSignOut: ($) => {
       if ($.model.signingOut) return $;
       const account = $.model.account;
