@@ -36,6 +36,7 @@ import {
   extractCitedArticleIds,
   streamSiteEndpoint,
 } from "./AskTransport";
+import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const CitedArticle = Schema.Struct({
   articleId: Schema.String,
@@ -124,7 +125,7 @@ function citedNote(article: typeof CitedArticle.Type): string | undefined {
 
 const Message = UiSchema.TaggedEnum({
   Back: {},
-  Started: { status: AccountStatus },
+  Started: { status: AccountStatus, deviceOnly: Schema.Boolean },
   LoadPast: {},
   LoadMorePast: {},
   PastLoaded: {
@@ -166,11 +167,15 @@ class StartAsk extends Command.Service<StartAsk>()("Ask.start", {
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      AccountApi,
-      (api) => () =>
-        Effect.map(api.start, (status) => Message.Started({ status })),
-    ),
+    Effect.gen(function* () {
+      const api = yield* AccountApi;
+      return () =>
+        Effect.gen(function* () {
+          const status = yield* api.start;
+          const deviceOnly = yield* loadDeviceOnly;
+          return Message.Started({ status, deviceOnly });
+        });
+    }),
   );
 }
 
@@ -338,6 +343,7 @@ const AskView = Native.component({
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: Schema.Struct({
     status: Schema.NullOr(AccountStatus),
+    deviceOnly: Schema.Boolean,
     loadingPast: Schema.Boolean,
     past: Schema.Array(PastConversation),
     pastProblem: Schema.NullOr(Schema.String),
@@ -359,6 +365,7 @@ const AskView = Native.component({
   init: ($) =>
     $.set({
       status: null,
+      deviceOnly: false,
       loadingPast: false,
       past: [],
       pastProblem: null,
@@ -376,12 +383,15 @@ const AskView = Native.component({
     }).run(StartAsk.make({})),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    Started: ($, { status }) =>
+    Started: ($, { status, deviceOnly }) =>
       status === "signed_in"
-        ? $.evolve({ status, loadingPast: true, pastProblem: null }).run(
-            LoadPastConversations.make({ cursor: null }),
-          )
-        : $.evolve({ status, loadingPast: false }),
+        ? $.evolve({
+            status,
+            deviceOnly,
+            loadingPast: true,
+            pastProblem: null,
+          }).run(LoadPastConversations.make({ cursor: null }))
+        : $.evolve({ status, deviceOnly, loadingPast: false }),
     LoadPast: ($) =>
       $.model.loadingPast
         ? $
@@ -407,7 +417,7 @@ const AskView = Native.component({
     Submit: ($) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const trimmed = clipText($.model.draft.trim(), 2000);
-      if (!trimmed) return $;
+      if (!trimmed || $.model.deviceOnly) return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
@@ -430,7 +440,7 @@ const AskView = Native.component({
     SubmitStarter: ($, { question }) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const trimmed = clipText(question.trim(), 2000);
-      if (!trimmed) return $;
+      if (!trimmed || $.model.deviceOnly) return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
@@ -497,7 +507,7 @@ const AskView = Native.component({
         firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
       );
-      if (!question) return $;
+      if (!question || $.model.deviceOnly) return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
@@ -562,7 +572,8 @@ const AskView = Native.component({
   },
   view: (h, model) => {
     const signedIn = model.status === "signed_in";
-    const canSend = !model.asking && model.draft.trim().length > 0;
+    const canSend =
+      !model.asking && !model.deviceOnly && model.draft.trim().length > 0;
 
     return sheetScreen(h).children(
       h.view.style({ paddingTop: 14 }).children(
@@ -646,6 +657,7 @@ const AskView = Native.component({
                     "Could not reach your server. Check your connection and try again.",
                     { onPress: Message.RetryStart() },
                   ),
+                signedIn && model.deviceOnly && problem(h, deviceOnlyMessage),
                 signedIn &&
                   model.exchanges.length === 0 &&
                   model.waitingQuestion === null &&
@@ -657,12 +669,13 @@ const AskView = Native.component({
                       type.subheadline,
                       theme.pencil,
                     ),
-                    ...STARTERS.map((starter) =>
-                      quietButton(h, {
-                        label: starter,
-                        onPress: Message.SubmitStarter({ question: starter }),
-                      }).key(starter),
-                    ),
+                    !model.deviceOnly &&
+                      STARTERS.map((starter) =>
+                        quietButton(h, {
+                          label: starter,
+                          onPress: Message.SubmitStarter({ question: starter }),
+                        }).key(starter),
+                      ),
                   ),
                 ...model.exchanges.map((exchange) =>
                   h.view
@@ -753,6 +766,7 @@ const AskView = Native.component({
                   problem(h, model.askProblem, { onPress: Message.RetryAsk() }),
               ),
             signedIn &&
+              !model.deviceOnly &&
               h.view
                 .style({
                   paddingHorizontal: 24,

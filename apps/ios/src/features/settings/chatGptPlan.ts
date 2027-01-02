@@ -138,6 +138,17 @@ export function chatGptPlanSection(h: H, model: SettingsModel) {
       cell(h).children(
         text(h, model.chatgptNotice, type.footnote, theme.muted),
       ),
+    connection !== null &&
+      model.deviceOnly &&
+      connection.status === "connected" &&
+      cell(h).children(
+        text(
+          h,
+          "Paused while using this device only",
+          type.footnote,
+          theme.muted,
+        ),
+      ),
     model.chatgptProblem !== null &&
       cell(h).children(problem(h, model.chatgptProblem)),
   ];

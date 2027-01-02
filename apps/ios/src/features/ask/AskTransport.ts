@@ -4,6 +4,7 @@ import { AccountApiError } from "../../account/AccountApi";
 import { postJson } from "../../account/postJson";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import type { AuthSessionInterface } from "../../auth/AuthSession";
+import { loadDeviceOnly } from "../settings/askPreferences";
 
 const ErrorBody = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
@@ -38,6 +39,12 @@ const interrupted = new AccountApiError({
 const tooLarge = new AccountApiError({
   reason: "failed",
   message: "The answer is too long to show. Try again.",
+});
+
+export const deviceOnlyBlocked = new AccountApiError({
+  reason: "refused",
+  message:
+    "On-device answers aren’t available in this build. Change Answer with in Settings to ask online.",
 });
 
 export const POST_STREAM_MODULE_NAME = "LyridPostStream";
@@ -172,6 +179,7 @@ export const postSiteEndpoint = (
   AccountSessionHost
 > =>
   Effect.gen(function* () {
+    if (yield* loadDeviceOnly) return yield* deviceOnlyBlocked;
     const host = yield* AccountSessionHost;
     const binding = yield* host.currentBinding;
     if (Option.isNone(binding)) return yield* signedOut;
@@ -412,6 +420,7 @@ export const streamSiteEndpoint = (
 ): Stream.Stream<SiteStreamUpdate, AccountApiError, AccountSessionHost> =>
   Stream.callback<SiteStreamUpdate, AccountApiError, AccountSessionHost>((queue) =>
     Effect.gen(function* () {
+      if (yield* loadDeviceOnly) return yield* deviceOnlyBlocked;
       const host = yield* AccountSessionHost;
       const device = yield* Native.Device;
       const rawModule: unknown =

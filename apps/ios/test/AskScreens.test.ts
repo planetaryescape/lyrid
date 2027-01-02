@@ -41,7 +41,7 @@ const api = (
   start: Effect.succeed("signed_in"),
   account: Effect.succeed("reader"),
   signOut: unused(),
-  origin: unused(),
+  origin: Effect.succeed("https://server.example.test"),
   query: (path, args, result) => reply(result, query(path, args)),
   mutation: (path, args, result) => reply(result, mutation(path, args)),
   action: unused,

@@ -25,6 +25,7 @@ import {
   ConnectProvider,
   LoadSettings,
   RemoveProvider,
+  SaveAskPreference,
   SaveCountReading,
   SaveSetting,
   SignOut,
@@ -176,6 +177,8 @@ const SettingsView = Native.component({
     sound: Schema.Boolean,
     feedbackTested: Schema.Boolean,
     reduceMotion: Schema.Boolean,
+    deviceOnly: Schema.Boolean,
+    marginSuggestions: Schema.Boolean,
     countReading: Schema.Boolean,
     deleteDraft: Schema.String,
     deleting: Schema.Boolean,
@@ -200,6 +203,8 @@ const SettingsView = Native.component({
       sound: false,
       feedbackTested: false,
       reduceMotion: false,
+      deviceOnly: false,
+      marginSuggestions: true,
       today: showerSentence(new Date()),
     }).run(Start.make({})),
   onPropsChange: (props, previous) =>
@@ -237,7 +242,10 @@ const SettingsView = Native.component({
     OpenAddress: ($, { url }) =>
       $.run(Linking.Open.make({ url }).pipe(Command.asNoop)),
     Themed: ($, { name }) => $.evolve({ theme: name }),
-    Started: ($, { status, account, origin }) => {
+    Started: (
+      $,
+      { status, account, origin, deviceOnly, marginSuggestions },
+    ) => {
       const kept =
         account === $.model.account || status === "offline"
           ? $.model
@@ -252,6 +260,8 @@ const SettingsView = Native.component({
             ...kept,
             status,
             origin,
+            deviceOnly,
+            marginSuggestions,
             loading: true,
             signedOutNotice: null,
           }).run(LoadSettings.make({}))
@@ -259,6 +269,8 @@ const SettingsView = Native.component({
             ...kept,
             status,
             origin: origin ?? kept.origin,
+            deviceOnly,
+            marginSuggestions,
             loading: false,
             snapshot: null,
           });
@@ -508,6 +520,7 @@ const SettingsView = Native.component({
             provider,
             apiKey: null,
             updatedAt: saved.updatedAt,
+            allowProcessing: true,
           }),
         );
       }
@@ -517,6 +530,7 @@ const SettingsView = Native.component({
           provider,
           apiKey: Redacted.make(draft),
           updatedAt: null,
+          allowProcessing: true,
         }),
       );
     },
@@ -689,6 +703,15 @@ const SettingsView = Native.component({
         : next.run(SaveCountReading.make({ account, enabled }));
     },
     CountReadingSaved: ($) => $,
+    SelectDeviceOnly: ($, { enabled }) =>
+      $.evolve({ deviceOnly: enabled }).run(
+        SaveAskPreference.make({ key: "deviceOnly", enabled }),
+      ),
+    ToggleMarginSuggestions: ($, { enabled }) =>
+      $.evolve({ marginSuggestions: enabled }).run(
+        SaveAskPreference.make({ key: "marginSuggestions", enabled }),
+      ),
+    AskPreferenceSaved: ($) => $,
     DeleteDraftChanged: ($, { value }) => $.evolve({ deleteDraft: value }),
     Delete: ($) =>
       $.model.deleting || $.model.deleteDraft !== deletionWord
@@ -766,6 +789,7 @@ export const SettingsScreen = Component.provide(
     SignOut.layer,
     SaveSetting.layer,
     SaveCountReading.layer,
+    SaveAskPreference.layer,
     ConnectProvider.layer,
     RemoveProvider.layer,
     ConnectChatGpt.layer,

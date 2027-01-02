@@ -26,6 +26,7 @@ import {
   splitParagraphs,
   streamSiteEndpoint,
 } from "../ask/AskTransport";
+import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const Turn = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
@@ -135,6 +136,7 @@ const Message = UiSchema.TaggedEnum({
     summaryId: Schema.NullOr(Schema.String),
     summaryThesis: Schema.NullOr(Schema.String),
     summaryGist: Schema.NullOr(Schema.String),
+    deviceOnly: Schema.Boolean,
   },
   LoadFailed: { message: Schema.String },
   DraftChanged: { text: Schema.String },
@@ -212,6 +214,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
       (api) =>
         ({ articleId, thread }) =>
           Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
             const article = yield* api.query(
               "articles:getById",
               { articleId },
@@ -227,6 +230,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
                 summaryId: null,
                 summaryThesis: null,
                 summaryGist: null,
+                deviceOnly,
               });
             }
             const isBook = article.bookUnitCount !== undefined;
@@ -287,6 +291,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
               summaryId: summary?._id ?? null,
               summaryThesis: summary?.thesis ?? null,
               summaryGist: summary?.gist ?? null,
+              deviceOnly,
             });
           }).pipe(
             Effect.catch((error) =>
@@ -600,6 +605,9 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
           readonly expectedSummaryId: string | null;
         }) =>
           Effect.gen(function* () {
+            if (yield* loadDeviceOnly) {
+              return Message.SummariseFailed({ message: deviceOnlyMessage });
+            }
             yield* api.action(
               "actions/summarize:generate",
               {
@@ -650,6 +658,7 @@ const ArticleAskView = Native.component({
   }),
   model: Schema.Struct({
     loading: Schema.Boolean,
+    deviceOnly: Schema.Boolean,
     loadProblem: Schema.NullOr(Schema.String),
     articleTitle: Schema.NullOr(Schema.String),
     isBook: Schema.Boolean,
@@ -684,6 +693,7 @@ const ArticleAskView = Native.component({
   init: ($) =>
     $.set({
       loading: true,
+      deviceOnly: false,
       loadProblem: null,
       articleTitle: null,
       isBook: false,
@@ -739,10 +749,12 @@ const ArticleAskView = Native.component({
         summaryId,
         summaryThesis,
         summaryGist,
+        deviceOnly,
       },
     ) =>
       $.evolve({
         loading: false,
+        deviceOnly,
         loadProblem: null,
         articleTitle,
         isBook,
@@ -760,7 +772,13 @@ const ArticleAskView = Native.component({
       $.evolve({ loading: false, loadProblem: message }),
     DraftChanged: ($, { text: value }) => $.evolve({ draft: value }),
     SubmitAsk: ($) => {
-      if ($.model.asking || $.model.articleTitle === null) return $;
+      if (
+        $.model.asking ||
+        $.model.articleTitle === null ||
+        $.model.deviceOnly
+      ) {
+        return $;
+      }
       const question = clipText($.model.draft.trim(), 2000);
       if (!question) return $;
       const answerId = `ios-${$.props.articleId}-${Date.now()}-${$.model.nextAnswer}`;
@@ -830,7 +848,13 @@ const ArticleAskView = Native.component({
             draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
           }),
     RetryAsk: ($) => {
-      if ($.model.asking || $.model.articleTitle === null) return $;
+      if (
+        $.model.asking ||
+        $.model.articleTitle === null ||
+        $.model.deviceOnly
+      ) {
+        return $;
+      }
       const question = clipText(
         firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
@@ -902,7 +926,11 @@ const ArticleAskView = Native.component({
     },
     FollowUpChanged: ($, { text: value }) => $.evolve({ followUpDraft: value }),
     SubmitFollowUp: ($, { threadId }) => {
-      if ($.model.followingUpId !== null || $.model.articleTitle === null) {
+      if (
+        $.model.followingUpId !== null ||
+        $.model.articleTitle === null ||
+        $.model.deviceOnly
+      ) {
         return $;
       }
       const thread = $.model.threads.find((item) => item._id === threadId);
@@ -1001,7 +1029,8 @@ const ArticleAskView = Native.component({
       if (
         $.model.summarising ||
         $.model.articleTitle === null ||
-        $.model.paragraphs.length === 0
+        $.model.paragraphs.length === 0 ||
+        $.model.deviceOnly
       ) {
         return $;
       }
@@ -1027,7 +1056,8 @@ const ArticleAskView = Native.component({
   },
   view: (h, model) => {
     const noun = model.isBook ? "book" : "article";
-    const canAsk = !model.asking && model.draft.trim().length > 0;
+    const canAsk =
+      !model.asking && !model.deviceOnly && model.draft.trim().length > 0;
     return screen(h).children(
       topBar(h, {
         title: `Ask the ${noun}`,
@@ -1050,6 +1080,8 @@ const ArticleAskView = Native.component({
           model.articleTitle !== null &&
           h.view.style({ gap: 20 }).children(
             h.view.style(cardStyle()).children(
+              model.deviceOnly && problem(h, deviceOnlyMessage),
+              !model.deviceOnly &&
               h.view
                 .style({
                   flexDirection: "row",
@@ -1174,6 +1206,7 @@ const ArticleAskView = Native.component({
                             lead: false,
                           }),
                         model.paragraphs.length > 0 &&
+                          !model.deviceOnly &&
                           textButton(h, {
                             label:
                               model.summaryGist === null ? "Summarise" : "Redo",
@@ -1329,6 +1362,7 @@ const ArticleAskView = Native.component({
                             }),
                           ),
                       hairline(h),
+                      !model.deviceOnly &&
                       h.view
                         .style({
                           flexDirection: "row",

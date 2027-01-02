@@ -238,6 +238,8 @@ export interface SettingsModel {
   readonly sound: boolean;
   readonly feedbackTested: boolean;
   readonly reduceMotion: boolean;
+  readonly deviceOnly: boolean;
+  readonly marginSuggestions: boolean;
   readonly countReading: boolean;
   readonly deleteDraft: string;
   readonly deleting: boolean;

@@ -442,6 +442,62 @@ function services(h: H, model: SettingsModel) {
           }),
         ],
       ),
+    section(
+      h,
+      {
+        id: "ask-and-define",
+        header: "Ask and Define",
+        footer:
+          "Online answers use your selected ChatGPT plan or the reading services you connect. Reading services may charge for questions and margin suggestions. Suggestions use nearby passages, up to three related notes and excerpts from a finished piece. Choose This device only to keep these requests here.",
+      },
+      [
+        menuCell(h, {
+          id: "answer-with",
+          title: "Answer with",
+          value: model.deviceOnly
+            ? "This device only"
+            : "Online, then on device",
+          menu: [
+            {
+              items: [
+                {
+                  id: "online",
+                  title: "Online, then on device",
+                  checked: !model.deviceOnly,
+                },
+                {
+                  id: "device",
+                  title: "This device only",
+                  checked: model.deviceOnly,
+                },
+              ],
+            },
+          ],
+          onSelect: (id) => {
+            if (id !== "online" && id !== "device") return undefined;
+            return Message.SelectDeviceOnly({ enabled: id === "device" });
+          },
+        }),
+        switchCell(h, {
+          label: "Suggest thoughts in the margin",
+          checked: model.marginSuggestions,
+          onToggle: (enabled) => Message.ToggleMarginSuggestions({ enabled }),
+        }),
+      ],
+    ),
+    section(
+      h,
+      {
+        id: "local-answers",
+        header: "On this device",
+        footer:
+          "On-device answer models aren’t available in this build. This device only keeps online answers off.",
+      },
+      [
+        infoCell(h, "Built-in answers", "Unavailable"),
+        infoCell(h, "Downloaded answers", "Unavailable"),
+      ],
+    ),
   ];
 }
 
