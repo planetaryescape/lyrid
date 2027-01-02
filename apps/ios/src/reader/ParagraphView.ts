@@ -77,8 +77,13 @@ export const ParagraphTheme = Schema.Literals([
 ]);
 export type ParagraphTheme = typeof ParagraphTheme.Type;
 
-/** System reading typeface token supported without custom bundled fonts. */
-export const ParagraphTypeface = Schema.Literals(["serif", "sans"]);
+/** Reading typeface token; `book` is Literata and `legible` is Atkinson Hyperlegible. */
+export const ParagraphTypeface = Schema.Literals([
+  "serif",
+  "book",
+  "sans",
+  "legible",
+]);
 export type ParagraphTypeface = typeof ParagraphTypeface.Type;
 
 /** Visual mark style rendered by the native paragraph primitive. */

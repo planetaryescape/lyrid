@@ -1,7 +1,11 @@
 import { Native } from "@effect/ui-native";
-import { Button, SafeArea } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
+
+import { nativeButtons } from "../ui/native";
+import { screen, text } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
 
 const Message = UiSchema.TaggedEnum({ Back: {} });
 
@@ -15,21 +19,33 @@ export const BuildScreen = Native.component({
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
   },
   view: (h) =>
-    SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
-      .children(
-        h.view.style({ padding: 28, gap: 24 }).children(
-          h.text
-            .prop("accessibilityRole", "header")
-            .style({ color: "#252b22", fontSize: 32 })
-            .children("Build information"),
-          h.text.children("Effect UI · Fabric · Hermes"),
-          h.text.children("Independent app, sandbox and credentials."),
-          h.text.children("The Swift reference app remains available."),
-          Button(h, {
-            props: { label: "Back", symbol: "chevron.left" },
-            onActivate: Message.Back(),
-          }).prop("testID", "back-to-runtime"),
+    screen(h).children(
+      h.view.style({ paddingHorizontal: 16, paddingTop: 6 }).children(
+        h.view.style({ width: 45 }).children(
+          nativeButtons(h, {
+            id: "back-to-runtime",
+            items: [{ id: "back", symbol: "chevron.backward", label: "Back" }],
+            onPress: () => Message.Back(),
+          }),
         ),
       ),
+      h.view
+        .style({ paddingHorizontal: 24, gap: 16 })
+        .children(
+          text(h, "Build information", type.largeTitle).prop("role", "heading"),
+          text(h, "Effect UI · Fabric · Hermes"),
+          text(
+            h,
+            "Independent app, sandbox and credentials.",
+            type.body,
+            theme.soft,
+          ),
+          text(
+            h,
+            "The Swift reference app remains available.",
+            type.body,
+            theme.soft,
+          ),
+        ),
+    ),
 });

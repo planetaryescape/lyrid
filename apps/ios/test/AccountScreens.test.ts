@@ -39,6 +39,12 @@ const button = (label: string) =>
 
 const input = Locator.tag("input");
 
+const saveReply = Locator.make("Save", (root) =>
+  Locator.elements(root).filter(
+    (node) => node.props?.accessibilityLabel === "Save",
+  ),
+);
+
 it.effect(
   "never shows or signs out an account that is no longer active",
   () => {
@@ -84,10 +90,13 @@ it.effect(
         active: true,
       });
       yield* play.expect(Locator.text(/first@example\.test/)).toExist();
-      yield* play.fire(button("Sign out"), "activate");
+      yield* play.fire(Locator.testId("row-account"), "press");
+      yield* play.fire(Locator.testId("row-sign-out"), "press");
 
       reader = "second";
-      yield* play.fire(button("Sign out"), "activate");
+      const device = yield* TestDevice.TestDevice;
+      device.answerAlert("Sign out");
+      yield* TestHost.settle;
       expect(signOuts).toBe(0);
       yield* play.expect(Locator.text(/first@example\.test/)).toBeAbsent();
       yield* play.expect(Locator.text(/second@example\.test/)).toExist();
@@ -151,9 +160,9 @@ it.effect("keeps each reply draft and its key until that reply saves", () => {
     expect(draft()).toBe("");
     yield* play.fire(input, "input", { value: "second draft" });
 
-    yield* play.fire(button("Save reply"), "activate");
+    yield* play.fire(saveReply, "press");
     expect(draft()).toBe("second draft");
-    yield* play.fire(button("Save reply"), "activate");
+    yield* play.fire(saveReply, "press");
     expect(draft()).toBe("");
     expect(created).toHaveLength(2);
     expect(created[0]?.clientKey).toBe(created[1]?.clientKey);

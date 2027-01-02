@@ -8,7 +8,7 @@ import {
 
 const PREVIEW_ID = StoryId.make("18700000-0000-4000-8000-000000000001");
 const PREVIEW_TEXT =
-  "Morning light settles on the reading desk. These words are a sample, not a saved article.";
+  "What stays with us when we close a book? Some of it waits in the margin.";
 
 export function ReadingAppearancePreview<Msg>(
   h: Native.H<Msg>,

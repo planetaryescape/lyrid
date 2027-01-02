@@ -24,10 +24,11 @@ export const shelfNames: Record<Shelf, string> = {
 export const shelfEmpty: Record<Shelf, string> = {
   upNext: "Nothing is waiting to be read.",
   inProgress: "You are not part way through anything.",
-  saved: "You haven't saved anything yet.",
+  saved: "You haven’t saved anything yet.",
   loved: "No loved articles yet.",
-  finished: "Rate a piece after you read it. It will show here.",
-  books: "You have no unfinished books.",
+  finished:
+    "Rate a piece after you read it. Your ratings and notes gather here.",
+  books: "You have no unfinished or downloaded books.",
 };
 
 export const Row = Schema.Struct({
@@ -36,6 +37,8 @@ export const Row = Schema.Struct({
   detail: Schema.String,
   note: Schema.String,
   minutes: Schema.NullOr(Schema.Finite),
+  rating: Schema.NullOr(Schema.Finite),
+  book: Schema.Boolean,
 });
 export type Row = typeof Row.Type;
 
@@ -73,6 +76,7 @@ const Kept = Schema.Struct({
     source: Text,
     estimatedReadMinutes: Minutes,
     reading: Schema.optionalKey(Schema.Boolean),
+    annotationStatus: Text,
   }),
 });
 const Impressions = Schema.Array(
@@ -109,23 +113,41 @@ const Tagged = Schema.Struct({
   minutes: Minutes,
   finished: Schema.Boolean,
   reading: Schema.Boolean,
+  url: Text,
+  uploaded: Schema.optionalKey(Schema.Boolean),
+  annotating: Schema.optionalKey(Schema.Boolean),
 });
+
+type Part = string | false | null | undefined;
 
 function makeRow(
   id: string,
   title: string,
   minutes: number | null | undefined,
-  details: ReadonlyArray<string | false | null | undefined>,
-  note = "",
+  lead: ReadonlyArray<Part>,
+  tail: ReadonlyArray<Part> = [],
 ): Row {
   const length = minutes ? `${Math.ceil(minutes)} min` : "";
   return {
     id,
     title,
     minutes: minutes ?? null,
-    detail: [...details, length].filter(Boolean).join(" · "),
-    note,
+    detail: [...lead, length, ...tail].filter(Boolean).join(" · "),
+    note: "",
+    rating: null,
+    book: lead.some(
+      (part) => typeof part === "string" && part.startsWith("Book · "),
+    ),
   };
+}
+
+function hostOf(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
 }
 
 type Api = (typeof AccountApi)["Service"];
@@ -163,10 +185,13 @@ function search(api: Api, term: string) {
       return {
         cursor: null,
         rows: [...matches.values()].map((item) =>
-          makeRow(item.articleId, item.title, item.minutes, [
-            firstText(item.source, item.author),
-            item.status,
-          ]),
+          makeRow(
+            item.articleId,
+            item.title,
+            item.minutes,
+            [firstText(item.source, item.author)],
+            [item.status],
+          ),
         ),
       };
     }),
@@ -187,11 +212,17 @@ function fetchPage(api: Api, request: Request) {
         Effect.map((result): Result => ({
           cursor: nextCursor(result),
           rows: result.page.map((item) =>
-            makeRow(item._id, item.title, item.minutes, [
-              item.author,
-              item.reading && "Reading",
-              item.finished && "Finished",
-            ]),
+            makeRow(
+              item._id,
+              item.title,
+              item.minutes,
+              [item.uploaded ? "PDF" : (hostOf(item.url) ?? item.author)],
+              [
+                item.reading && "Reading",
+                item.finished && "Finished",
+                item.annotating && "Annotating",
+              ],
+            ),
           ),
         })),
       );
@@ -212,10 +243,13 @@ function fetchPage(api: Api, request: Request) {
           Effect.map((result): Result => ({
             cursor: nextCursor(result),
             rows: result.page.map((item) =>
-              makeRow(item._id, item.title, item.minutes, [
-                item.source,
-                item.reading && "Reading",
-              ]),
+              makeRow(
+                item._id,
+                item.title,
+                item.minutes,
+                [item.source],
+                [item.reading && "Reading"],
+              ),
             ),
           })),
         );
@@ -235,9 +269,10 @@ function fetchPage(api: Api, request: Request) {
                 article._id,
                 article.title,
                 article.estimatedReadMinutes,
+                [firstText(article.author, article.source)],
                 [
-                  firstText(article.author, article.source),
                   article.reading && "Reading",
+                  article.annotationStatus === "pending" && "Annotating",
                 ],
               ),
             ),
@@ -247,19 +282,14 @@ function fetchPage(api: Api, request: Request) {
       return api.query("impressions:listRecent", {}, Impressions).pipe(
         Effect.map((items): Result => ({
           cursor: null,
-          rows: items.map((item) =>
-            makeRow(
-              item.articleId,
-              item.title,
-              null,
-              [
-                item.author,
-                item.rating ? `Rated ${item.rating} of 5` : "",
-                item.tags.join(", "),
-              ],
-              item.note ?? "",
-            ),
-          ),
+          rows: items.map((item) => ({
+            ...makeRow(item.articleId, item.title, null, [
+              item.author,
+              item.tags.join(", "),
+            ]),
+            note: item.note ?? "",
+            rating: item.rating ?? null,
+          })),
         })),
       );
     case "inProgress":
@@ -290,5 +320,39 @@ export function fetchRows(
       (result) => result.rows.length > 0 || result.cursor === null,
       (result) => fetchRows(api, { ...request, cursor: result.cursor }),
     ),
+  );
+}
+
+export const Counts = Schema.Struct({
+  upNext: Schema.NullOr(Schema.Finite),
+  saved: Schema.NullOr(Schema.Finite),
+  loved: Schema.NullOr(Schema.Finite),
+  finished: Schema.NullOr(Schema.Finite),
+});
+export type Counts = typeof Counts.Type;
+
+export function fetchCounts(api: Api) {
+  const Nullable = Schema.NullOr(Schema.Finite);
+  const ask = <A>(path: string, result: Schema.Codec<A>) =>
+    api.query(path, {}, result).pipe(Effect.orElseSucceed(() => null));
+  return Effect.all(
+    [
+      ask("home:counts", Schema.Struct({ waiting: Nullable })),
+      ask(
+        "articleMetadata:counts",
+        Schema.Struct({ saved: Nullable, loved: Nullable }),
+      ),
+      ask("impressions:recentCount", Schema.Finite),
+      ask("scriptureKeeps:count", Schema.Finite),
+    ],
+    { concurrency: 4 },
+  ).pipe(
+    Effect.map(([queue, kept, finished, passages]): Counts => ({
+      upNext: queue?.waiting ?? null,
+      saved:
+        kept?.saved == null || passages === null ? null : kept.saved + passages,
+      loved: kept?.loved ?? null,
+      finished,
+    })),
   );
 }

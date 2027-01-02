@@ -10,7 +10,14 @@ import {
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
-import { type Import, type Minutes, type Offer, spoken } from "./deskData";
+import {
+  type Import,
+  lovedAgo,
+  type Minutes,
+  type Offer,
+  type Revisit,
+  spoken,
+} from "./deskData";
 
 const choices: ReadonlyArray<Minutes> = [5, 10, 20, 30];
 
@@ -72,6 +79,7 @@ export function offerCard<M>(
     readonly saved: boolean;
     readonly saving: boolean;
     readonly hasPrevious: boolean;
+    readonly canSave: boolean;
     readonly onRead: M;
     readonly onAnother: M;
     readonly onAnyLength: M;
@@ -84,9 +92,11 @@ export function offerCard<M>(
   const heading =
     offer.role === "resume"
       ? "Continue"
-      : offer.role === "topic"
-        ? `About “${topic}”`
-        : `For ${time === null ? "now" : spoken(time)}`;
+      : offer.role === "best"
+        ? "Worth reading next"
+        : offer.role === "topic"
+          ? `About “${topic}”`
+          : `For ${time === null ? "now" : spoken(time)}`;
   const share: `${number}%` = `${Math.round(offer.progress * 100)}%`;
   const detail =
     offer.minutes === null
@@ -150,7 +160,8 @@ export function offerCard<M>(
         }),
       ),
     h.view.style({ flexDirection: "row", gap: 24, marginTop: 2 }).children(
-      offer.articleId !== null &&
+      options.canSave &&
+        offer.articleId !== null &&
         textButton(h, {
           label: options.saved ? "Remove from Saved" : "Save for later",
           onPress: options.onSave,
@@ -259,6 +270,88 @@ export function importCard<M>(
       textButton(h, {
         label: "Dismiss",
         onPress: options.onDismiss,
+        disabled: options.busy,
+      }),
+  );
+}
+
+export function revisitCard<M>(
+  h: Native.H<M>,
+  item: Revisit,
+  options: {
+    readonly busy: boolean;
+    readonly onRead: M;
+    readonly onSnooze: M;
+  },
+) {
+  return h.view.style({ gap: 12 }).children(
+    text(
+      h,
+      `Worth revisiting · loved ${lovedAgo(item.daysSinceLastRead)}`,
+      type.subheadline,
+    ),
+    title(h, item.article.title, type.title2),
+    h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 10 }).children(
+      filledButton(h, {
+        label: "Read again",
+        onPress: options.onRead,
+        disabled: options.busy,
+      }),
+      quietButton(h, {
+        label: "Not now",
+        onPress: options.onSnooze,
+        disabled: options.busy,
+      }),
+    ),
+  );
+}
+
+export function linkCard<M>(
+  h: Native.H<M>,
+  options: {
+    readonly url: string;
+    readonly signedIn: boolean;
+    readonly busy: boolean;
+    readonly problem: string | null;
+    readonly needsText: boolean;
+    readonly onRead: M;
+    readonly onKeep: M;
+    readonly onSignIn: M;
+    readonly onAddText: M;
+  },
+) {
+  const host = options.url.match(/^https?:\/\/([^/?#]+)/i)?.[1] ?? options.url;
+  return h.view.children(
+    h.view.style({ marginBottom: 8 }).children(sectionLabel(h, "Your link")),
+    title(h, host).prop("numberOfLines", 2),
+    text(
+      h,
+      options.problem ??
+        (options.signedIn
+          ? "Saves the article to your account, then opens it."
+          : "Sign in to save this article to your account."),
+      { ...type.subheadline, marginTop: 10 },
+      options.problem === null ? theme.pencil : theme.ink,
+    ),
+    h.view.style({ alignItems: "flex-start", marginTop: 16 }).children(
+      options.signedIn
+        ? filledButton(h, {
+            label: options.busy
+              ? "Downloading…"
+              : options.problem === null
+                ? "Save to account and read"
+                : "Try again",
+            onPress: options.onRead,
+            disabled: options.busy,
+          })
+        : filledButton(h, { label: "Sign in", onPress: options.onSignIn }),
+    ),
+    options.needsText &&
+      textButton(h, { label: "Add its text", onPress: options.onAddText }),
+    options.signedIn &&
+      textButton(h, {
+        label: "Save for later",
+        onPress: options.onKeep,
         disabled: options.busy,
       }),
   );

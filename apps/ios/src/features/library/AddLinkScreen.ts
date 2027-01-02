@@ -1,21 +1,30 @@
 import { Native } from "@effect/ui-native";
+import { Segmented } from "@effect/ui-native/kit";
 import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../../app/Routes";
 import {
-  alert,
-  button,
-  caption,
-  heading,
-  inputStyle,
-  page,
-  scrollBody,
-  section,
-} from "../kit";
+  filledButton,
+  loading,
+  problem,
+  quietButton,
+  screen,
+  screenScroll,
+  text,
+  textButton,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
 import { addFields, SaveLink, SaveText } from "./AddCommands";
+import { ImportFileButton } from "./ImportFileButton";
+import { sheetBar } from "./libraryPieces";
 
 const Message = UiSchema.TaggedEnum({
-  Back: {},
+  Cancel: {},
+  Stop: {},
+  Discard: {},
+  KeepWriting: {},
+  Source: { pasting: Schema.Boolean },
   UrlChanged: { url: Schema.String },
   TitleChanged: { title: Schema.String },
   TextChanged: { text: Schema.String },
@@ -25,10 +34,18 @@ const Message = UiSchema.TaggedEnum({
   ...addFields,
 });
 
+const leave = (canGoBack: boolean) =>
+  (canGoBack
+    ? Router.Back.make()
+    : Router.replace(AppRoute, AppRoute.Runtime())
+  ).pipe(Command.asNoop);
+
 const AddView = Native.component({
   name: "AddLinkScreen",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: Schema.Struct({
+    pasting: Schema.Boolean,
+    leaving: Schema.Boolean,
     url: Schema.String,
     title: Schema.String,
     text: Schema.String,
@@ -42,6 +59,8 @@ const AddView = Native.component({
   restore: false,
 }).make({
   init: () => ({
+    pasting: false,
+    leaving: false,
     url: "",
     title: "",
     text: "",
@@ -52,7 +71,20 @@ const AddView = Native.component({
     problem: null,
   }),
   update: {
-    Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    Cancel: ($) => {
+      const { url, title, text } = $.model;
+      return [url, title, text].some((value) => value.trim() !== "")
+        ? $.evolve({ leaving: true })
+        : $.run(leave($.props.canGoBack));
+    },
+    Stop: ($) =>
+      $.evolve({ saving: false })
+        .run(Command.interrupt(SaveLink))
+        .run(Command.interrupt(SaveText)),
+    Discard: ($) => $.run(leave($.props.canGoBack)),
+    KeepWriting: ($) => $.evolve({ leaving: false }),
+    Source: ($, { pasting }) =>
+      $.model.saving ? $ : $.evolve({ pasting, problem: null }),
     UrlChanged: ($, { url }) => ($.model.saving ? $ : $.evolve({ url })),
     TitleChanged: ($, { title }) =>
       $.model.saving ? $ : $.evolve({ title, savedId: null }),
@@ -90,9 +122,10 @@ const AddView = Native.component({
         savedId: null,
         addedId: articleId,
         saving: false,
+        leaving: false,
       }),
     NeedsText: ($, { articleId }) =>
-      $.evolve({ linkedId: articleId, saving: false }),
+      $.evolve({ linkedId: articleId, saving: false, pasting: true }),
     NotAdded: ($, { message, articleId }) =>
       $.evolve({ saving: false, problem: message, savedId: articleId }),
     Open: ($, { articleId }) =>
@@ -102,72 +135,126 @@ const AddView = Native.component({
         ),
       ),
   },
-  view: (h, model) =>
-    page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Add to your library"),
-        model.problem !== null && alert(h, model.problem),
-        model.saving && caption(h, "Saving…"),
-        model.addedId !== null && caption(h, "Saved to your library."),
-        model.addedId !== null &&
-          button(h, "Open it", Message.Open({ articleId: model.addedId }), {
-            primary: true,
-          }),
-        section(h, "A link"),
-        h.input
-          .prop("accessibilityLabel", "Link")
-          .prop("placeholder", "https://")
-          .prop("placeholderTextColor", "#5e6659")
-          .prop("value", model.url)
-          .prop("keyboardType", "url")
-          .prop("autoCapitalize", "none")
-          .prop("autoCorrect", false)
-          .prop("editable", !model.saving)
-          .style(inputStyle)
-          .on("input", ({ value }) => Message.UrlChanged({ url: value }))
-          .on("submit", () => Message.SubmitLink()),
-        button(h, "Save link", Message.SubmitLink(), {
-          primary: true,
-          disabled: model.saving || model.url.trim() === "",
-        }),
-        section(
-          h,
-          model.linkedId === null ? "Or paste text" : "Paste its text",
+  view: (h, model) => {
+    const draft = model.pasting ? model.text : model.url;
+    const divided = {
+      borderTopWidth: 1,
+      borderColor: theme.rule,
+    } as const;
+    const input = (label: string, value: string, placeholder: string) =>
+      h.input
+        .key(label)
+        .prop("accessibilityLabel", label)
+        .prop("placeholder", placeholder)
+        .prop("placeholderTextColor", theme.muted)
+        .prop("value", value)
+        .prop("editable", !model.saving)
+        .style({
+          ...divided,
+          minHeight: 56,
+          color: theme.ink,
+          fontSize: 17,
+        });
+    return screen(h).children(
+      sheetBar(h, {
+        title: "Add an article",
+        cancel: {
+          id: "add-cancel",
+          label: model.saving ? "Stop" : "Cancel",
+          onPress: model.saving ? Message.Stop() : Message.Cancel(),
+        },
+        confirm: {
+          id: "add-save",
+          label: "Save",
+          disabled: model.saving || draft.trim() === "",
+          onPress: model.pasting ? Message.SubmitText() : Message.SubmitLink(),
+        },
+      }),
+      screenScroll(h, { gap: 16 })
+        .prop("contentContainerStyle", { padding: 16, gap: 16 })
+        .children(
+          model.leaving &&
+            h.view.style({ gap: 8 }).children(
+              text(h, "Discard this article?").prop("role", "alert"),
+              quietButton(h, {
+                label: "Discard",
+                onPress: Message.Discard(),
+                danger: true,
+              }),
+              textButton(h, {
+                label: "Keep writing",
+                onPress: Message.KeepWriting(),
+              }),
+            ),
+          h.view
+            .style({
+              backgroundColor: theme.surface,
+              borderRadius: 26,
+              paddingHorizontal: 18,
+            })
+            .children(
+              h.view.style({ paddingVertical: 16 }).children(
+                Segmented(h, {
+                  props: {
+                    segments: ["Web link", "Text"],
+                    selected: model.pasting ? 1 : 0,
+                    disabled: model.saving,
+                  },
+                  onChange: ({ index }) =>
+                    Message.Source({ pasting: index === 1 }),
+                })
+                  .prop("testID", "add-source")
+                  .prop("accessibilityLabel", "Source"),
+              ),
+              model.pasting &&
+                input("Title", model.title, "Title").on("input", ({ value }) =>
+                  Message.TitleChanged({ title: value }),
+                ),
+              model.pasting &&
+                input("Article text", model.text, "")
+                  .prop("multiline", true)
+                  .prop("submitBehavior", "newline")
+                  .style({
+                    ...divided,
+                    minHeight: 180,
+                    paddingVertical: 12,
+                    textAlignVertical: "top",
+                    color: theme.ink,
+                    fontSize: 17,
+                  })
+                  .on("input", ({ value }) =>
+                    Message.TextChanged({ text: value }),
+                  ),
+              !model.pasting &&
+                input("Web address", model.url, "https://")
+                  .prop("keyboardType", "url")
+                  .prop("autoCapitalize", "none")
+                  .prop("autoCorrect", false)
+                  .on("input", ({ value }) =>
+                    Message.UrlChanged({ url: value }),
+                  )
+                  .on("submit", () => Message.SubmitLink()),
+            ),
+          model.linkedId !== null &&
+            text(
+              h,
+              "The link is in your library, but its text could not be read. Paste the article text below.",
+              type.subheadline,
+              theme.muted,
+            ),
+          model.saving && loading(h, "Saving to your account"),
+          model.problem !== null && problem(h, model.problem),
+          model.addedId !== null &&
+            text(h, "Saved to your account.", type.subheadline, theme.muted),
+          model.addedId !== null &&
+            filledButton(h, {
+              label: "Open it",
+              onPress: Message.Open({ articleId: model.addedId }),
+            }),
+          ImportFileButton(h, { key: "import", props: {} }),
         ),
-        model.linkedId !== null &&
-          caption(
-            h,
-            "The link is in your library, but its text could not be read. Paste the article text below.",
-          ),
-        h.input
-          .prop("accessibilityLabel", "Title")
-          .prop("placeholder", "Title (optional)")
-          .prop("placeholderTextColor", "#5e6659")
-          .prop("value", model.title)
-          .prop("editable", !model.saving)
-          .style(inputStyle)
-          .on("input", ({ value }) => Message.TitleChanged({ title: value })),
-        h.input
-          .prop("accessibilityLabel", "Article text")
-          .prop("placeholder", "Paste or type the article")
-          .prop("placeholderTextColor", "#5e6659")
-          .prop("value", model.text)
-          .prop("multiline", true)
-          .prop("submitBehavior", "newline")
-          .prop("editable", !model.saving)
-          .style({ ...inputStyle, minHeight: 200, textAlignVertical: "top" })
-          .on("input", ({ value }) => Message.TextChanged({ text: value })),
-        button(h, "Save text", Message.SubmitText(), {
-          primary: true,
-          disabled: model.saving || model.text.trim() === "",
-        }),
-        caption(
-          h,
-          "To add a PDF or EPUB, use the import button in your library.",
-        ),
-      ),
-    ),
+    );
+  },
 });
 
 export const AddLinkScreen = Component.provide(

@@ -151,11 +151,7 @@ for (const [reason, text] of [
           device.setAppState("active");
           yield* TestHost.settle;
           expect(yield* Ref.get(reads)).toBe(1);
-          yield* play.fire(
-            Locator.testId("retry-saved-server"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("retry-saved-server"), "press");
           yield* play
             .expect(Locator.testId("saved-server-status"))
             .toHaveText(/Check it before signing in/);
@@ -234,7 +230,7 @@ it.effect(
         yield* play
           .expect(Locator.testId("saved-server-status"))
           .toHaveText(/Unlock your device/);
-        yield* play.fire(Locator.testId("retry-saved-server"), "activate", {});
+        yield* play.fire(Locator.testId("retry-saved-server"), "press");
         yield* Deferred.await(started);
         yield* play
           .expect(Locator.testId("saved-server-status"))

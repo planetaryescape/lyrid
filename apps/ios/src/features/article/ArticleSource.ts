@@ -13,7 +13,11 @@ export const Bootstrap = Schema.NullOr(
         contentHtml: optionalText,
         finishedAt: Schema.optionalKey(Schema.Finite),
         bookUnitCount: Schema.optionalKey(Schema.Finite),
+        estimatedReadMinutes: Schema.optionalKey(Schema.Finite),
       }),
+    ),
+    feed: Schema.optionalKey(
+      Schema.NullOr(Schema.Struct({ title: Schema.String })),
     ),
     isBook: Schema.Boolean,
     unitIndex: Schema.NullOr(Schema.Finite),

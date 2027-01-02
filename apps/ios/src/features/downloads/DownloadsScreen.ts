@@ -4,7 +4,19 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
 import { Downloads, DownloadShelf } from "../../downloads/Downloads";
-import { alert, button, caption, heading, page, row, scrollBody } from "../kit";
+import {
+  emptyState,
+  filledButton,
+  loading,
+  problem,
+  quietButton,
+  screen,
+  screenScroll,
+  tabBarClearance,
+  textButton,
+  topBar,
+} from "../../ui/pieces";
+import { articleRow, pillSearch } from "../library/libraryPieces";
 
 const Message = UiSchema.TaggedEnum({
   Back: {},
@@ -14,6 +26,8 @@ const Message = UiSchema.TaggedEnum({
   Failed: { message: Schema.String },
   Open: { articleId: Schema.String },
   Remove: { articleId: Schema.String },
+  Search: { text: Schema.String },
+  Choose: { articleId: Schema.NullOr(Schema.String) },
 });
 
 const outcomes = Schema.Union([Message.cases.Loaded, Message.cases.Failed]);
@@ -53,6 +67,8 @@ const Model = Schema.Struct({
   shelf: Schema.NullOr(DownloadShelf),
   busy: Schema.Boolean,
   problem: Schema.NullOr(Schema.String),
+  search: Schema.String,
+  chosen: Schema.NullOr(Schema.String),
 });
 
 const View = Native.component({
@@ -63,9 +79,13 @@ const View = Native.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ shelf: null, busy: true, problem: null }).run(
-      Run.make({ change: { _tag: "Load" } }),
-    ),
+    $.set({
+      shelf: null,
+      busy: true,
+      problem: null,
+      search: "",
+      chosen: null,
+    }).run(Run.make({ change: { _tag: "Load" } })),
   onPropsChange: (props, previous) =>
     props.active && !previous.active ? Message.Retry() : undefined,
   update: {
@@ -83,9 +103,11 @@ const View = Native.component({
     Remove: ($, { articleId }) =>
       $.model.busy
         ? $
-        : $.evolve({ busy: true, problem: null }).run(
+        : $.evolve({ busy: true, problem: null, chosen: null }).run(
             Run.make({ change: { _tag: "Remove", articleId } }),
           ),
+    Search: ($, { text }) => $.evolve({ search: text }),
+    Choose: ($, { articleId }) => $.evolve({ chosen: articleId }),
     Loaded: ($, { shelf }) => $.evolve({ shelf, busy: false }),
     Failed: ($, { message }) => $.evolve({ problem: message, busy: false }),
     Open: ($, { articleId }) =>
@@ -97,45 +119,89 @@ const View = Native.component({
   },
   view: (h, model) => {
     const { shelf } = model;
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Downloaded articles"),
-        model.busy && shelf === null && caption(h, "Opening your downloads…"),
-        model.problem !== null && alert(h, model.problem),
-        model.problem !== null && button(h, "Try again", Message.Retry()),
-        shelf?._tag === "NoAccount" &&
-          caption(h, "Sign in to see your downloads."),
-        shelf?._tag === "Locked" &&
-          caption(h, "Your downloads are locked while you are offline."),
-        shelf?._tag === "Locked" &&
-          button(h, "Unlock my downloads", Message.Unlock(), {
-            primary: true,
-            disabled: model.busy,
-          }),
-        shelf?._tag === "Ready" &&
-          shelf.items.length === 0 &&
-          caption(
-            h,
-            "Nothing is downloaded. Open an article and tap Download.",
-          ),
-        ...(shelf?._tag === "Ready"
-          ? shelf.items.flatMap((item) => [
-              row(h, {
+    const items = shelf?._tag === "Ready" ? shelf.items : [];
+    const term = model.search.trim().toLocaleLowerCase();
+    const shown = items.filter((item) =>
+      `${item.title} ${item.author ?? ""}`.toLocaleLowerCase().includes(term),
+    );
+    return screen(h).children(
+      topBar(h, {
+        title: "Downloads",
+        large: true,
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+      }),
+      screenScroll(h, { gap: 12 })
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 10,
+          paddingBottom: tabBarClearance,
+          gap: 12,
+        })
+        .children(
+          items.length > 0 &&
+            pillSearch(h, {
+              id: "downloads-search",
+              value: model.search,
+              placeholder: "Articles and authors",
+              onInput: (value) => Message.Search({ text: value }),
+              onClear: Message.Search({ text: "" }),
+            }),
+          model.busy && shelf === null && loading(h, "Opening your downloads…"),
+          model.problem !== null &&
+            problem(h, model.problem, { onPress: Message.Retry() }),
+          shelf?._tag === "NoAccount" &&
+            emptyState(h, {
+              symbol: "person.crop.circle",
+              title: "Sign in to see your downloads.",
+            }),
+          shelf?._tag === "Locked" &&
+            emptyState(h, {
+              symbol: "lock",
+              title: "Your downloads are locked while you are offline.",
+            }),
+          shelf?._tag === "Locked" &&
+            filledButton(h, {
+              label: "Unlock my downloads",
+              onPress: Message.Unlock(),
+              disabled: model.busy,
+            }),
+          shelf?._tag === "Ready" &&
+            shown.length === 0 &&
+            emptyState(h, {
+              symbol: "book.pages",
+              title: items.length === 0 ? "A place to read" : "No matches",
+              ...(items.length === 0
+                ? { detail: "Open an article and choose Download." }
+                : {}),
+            }),
+          h.view.children(
+            ...shown.flatMap((item) => [
+              articleRow(h, {
                 id: item.articleId,
                 title: item.title,
-                ...(item.author === null ? {} : { note: item.author }),
+                detail: item.author ?? "",
                 onPress: Message.Open({ articleId: item.articleId }),
+                onOptions: Message.Choose({ articleId: item.articleId }),
               }),
-              button(
-                h,
-                "Remove download",
-                Message.Remove({ articleId: item.articleId }),
-                { disabled: model.busy },
-              ).key(`remove-${item.articleId}`),
-            ])
-          : []),
-      ),
+              model.chosen === item.articleId &&
+                h.view
+                  .key(`remove-${item.articleId}`)
+                  .style({ gap: 4, paddingVertical: 8 })
+                  .children(
+                    quietButton(h, {
+                      label: "Delete offline copy",
+                      onPress: Message.Remove({ articleId: item.articleId }),
+                      disabled: model.busy,
+                      danger: true,
+                    }),
+                    textButton(h, {
+                      label: "Cancel",
+                      onPress: Message.Choose({ articleId: null }),
+                    }),
+                  ),
+            ]),
+          ),
+        ),
     );
   },
 });

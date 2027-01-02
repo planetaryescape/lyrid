@@ -2,7 +2,14 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { ReadingAppearance } from "../../reader/appearance/ReadingAppearance";
 import { AccountStatus } from "../../account/AccountApi";
-import { ArticleNote, Change, LoadedArticle, Mark } from "./ArticleData";
+import { ThemeName } from "../../ui/theme";
+import {
+  Answer,
+  ArticleNote,
+  Change,
+  LoadedArticle,
+  Mark,
+} from "./ArticleData";
 
 export const ArticleDestination = Schema.Literals([
   "ask",
@@ -12,6 +19,13 @@ export const ArticleDestination = Schema.Literals([
   "listen",
   "sign-in",
   "downloads",
+]);
+
+export const ArticlePanelName = Schema.Literals([
+  "none",
+  "map",
+  "style",
+  "chapters",
 ]);
 
 const Outcome = Schema.Union([
@@ -54,22 +68,40 @@ export const Message = UiSchema.TaggedEnum({
   Turned: { unitIndex: Schema.Finite },
   Opened: { index: Schema.Finite },
   Closed: {},
+  Extend: { through: Schema.NullOr(Schema.Finite) },
   Unlock: {},
   Download: { keep: Schema.Boolean },
   Downloaded: { keep: Schema.Boolean, problem: Schema.NullOr(Schema.String) },
   DraftKept: { ok: Schema.Boolean },
   Typed: { words: Schema.String },
-  Highlight: {},
-  Clear: {},
+  Highlight: { on: Schema.Boolean },
+  Underline: {},
+  RemoveUnderlineConfirmed: { confirmed: Schema.Boolean },
   SaveNote: {},
   ToggleLove: {},
-  Finish: {},
+  ToggleSaved: {},
+  ToggleDone: {},
   ToggleArchive: {},
   Changed: { result: ChangeResult },
-  ShowAppearance: { open: Schema.Boolean },
+  Asking: { question: Schema.String },
+  Ask: { mode: Answer.fields.mode },
+  Asked: {
+    key: Schema.String,
+    answer: Schema.NullOr(Answer),
+    problem: Schema.NullOr(Schema.String),
+  },
+  Show: { panel: ArticlePanelName },
+  Jumped: { row: Schema.Finite },
+  MapSearched: { query: Schema.String },
+  MapFiltered: { marked: Schema.Boolean },
+  Copy: { text: Schema.String },
+  CopyLink: {},
+  SharePassage: { text: Schema.String },
+  ShareArticle: {},
+  Sent: { problem: Schema.NullOr(Schema.String) },
   AppearancePicked: { appearance: ReadingAppearance },
   AppearanceObserved: { appearance: ReadingAppearance },
-  SchemeChanged: { scheme: Schema.Literals(["light", "dark"]) },
   Link: { url: Schema.String },
+  Themed: { theme: ThemeName },
 });
 export type Message = typeof Message.Type;

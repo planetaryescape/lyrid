@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Button, Modal, SafeArea } from "@effect/ui-native/kit";
+import { Modal, SafeArea } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AddTextEvents } from "../intake/AddTextCommand";
@@ -12,6 +12,8 @@ import {
   watchGuestSelection,
 } from "./GuestReadingHost";
 import { AppRoute } from "./Routes";
+import { nativeButtons } from "../ui/native";
+import { theme } from "../ui/theme";
 
 const Message = UiSchema.TaggedEnum({
   ActiveChanged: { active: Schema.Boolean },
@@ -95,29 +97,31 @@ export const GuestLibraryRoute = Native.component({
       ),
   ],
   view: (h, model) =>
-    h.view.style({ flex: 1, backgroundColor: "#f6f3ec" }).children(
+    h.view.style({ flex: 1, backgroundColor: theme.page }).children(
       SafeArea(h)
-        .style({ backgroundColor: "#f6f3ec" })
+        .style({ backgroundColor: theme.page })
         .children(
           h.view
             .style({
+              minHeight: 56,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
-              paddingHorizontal: 20,
-              paddingVertical: 12,
-              borderBottomWidth: 1,
-              borderBottomColor: "#d8d2c5",
+              paddingHorizontal: 16,
             })
             .children(
-              Button(h, {
-                props: { label: "Back", bezel: "plain", tint: "#252b22" },
-                onActivate: Message.Back(),
-              }).prop("testID", "guest-library-back"),
-              Button(h, {
-                props: { label: "Add text", bezel: "plain", tint: "#252b22" },
-                onActivate: Message.AddText(),
-              }).prop("testID", "guest-library-add-text"),
+              nativeButtons(h, {
+                id: "guest-library-back",
+                items: [
+                  { id: "back", symbol: "chevron.backward", label: "Back" },
+                ],
+                onPress: () => Message.Back(),
+              }),
+              nativeButtons(h, {
+                id: "guest-library-add-text",
+                items: [{ id: "add", symbol: "plus", label: "Add text" }],
+                onPress: () => Message.AddText(),
+              }),
             ),
         ),
       GuestLibraryScreen(h, {

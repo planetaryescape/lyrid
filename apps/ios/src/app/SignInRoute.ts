@@ -1,5 +1,8 @@
 import { Native } from "@effect/ui-native";
-import { Button, SafeArea } from "@effect/ui-native/kit";
+import { nativeButtons } from "../ui/native";
+import { filledButton, screen, text, title } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AuthSession } from "../auth/AuthSession";
@@ -37,28 +40,35 @@ const SignInUnavailableScreen = Native.component({
       ),
   },
   view: (h) =>
-    SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
-      .children(
-        h.view.style({ padding: 28, gap: 20 }).children(
-          h.text
-            .prop("testID", "sign-in-unavailable-heading")
-            .prop("role", "heading")
-            .style({ color: "#252b22", fontSize: 32 })
-            .children("Choose a server first"),
-          h.text
-            .style({ color: "#5e6659", fontSize: 16, lineHeight: 24 })
-            .children("Verify a Lyrid server before signing in."),
-          Button(h, {
-            props: { label: "Choose a server" },
-            onActivate: UnavailableMessage.ChooseServer(),
-          }).prop("testID", "sign-in-choose-server"),
-          Button(h, {
-            props: { label: "Back", bezel: "plain" },
-            onActivate: UnavailableMessage.Back(),
-          }).prop("testID", "sign-in-unavailable-back"),
+    screen(h).children(
+      h.view.style({ paddingHorizontal: 16, paddingTop: 6 }).children(
+        h.view.style({ width: 88 }).children(
+          nativeButtons(h, {
+            id: "sign-in-unavailable-back",
+            items: [{ id: "close", title: "Close", label: "Close" }],
+            onPress: () => UnavailableMessage.Back(),
+          }),
         ),
       ),
+      h.view
+        .style({ paddingHorizontal: 24, paddingVertical: 32, gap: 20 })
+        .children(
+          title(h, "Choose a server first", type.largeTitle).prop(
+            "testID",
+            "sign-in-unavailable-heading",
+          ),
+          text(
+            h,
+            "Verify a Lyrid server before signing in.",
+            type.subheadline,
+            theme.pencil,
+          ),
+          filledButton(h, {
+            label: "Choose a server",
+            onPress: UnavailableMessage.ChooseServer(),
+          }).prop("testID", "sign-in-choose-server"),
+        ),
+    ),
 });
 
 const BoundSignInMessage = UiSchema.TaggedEnum({
@@ -134,7 +144,7 @@ export const SignInRoute = Native.component({
   ],
   view: (h, state) =>
     RouteState.match(state, {
-      Loading: () => SafeArea(h).style({ flex: 1, backgroundColor: "#f6f3ec" }),
+      Loading: () => screen(h),
       Missing: () =>
         SignInUnavailableScreen(h, {
           key: "sign-in-missing",

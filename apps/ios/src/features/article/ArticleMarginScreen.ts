@@ -5,17 +5,18 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  symbol,
+  text,
+  textButton,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
 import {
   ArticleHeader,
   annotationInvitation,
@@ -23,8 +24,16 @@ import {
   fetchArticleHeaders,
   marginKindInfo,
   plainToHtml,
-  shortDate,
 } from "../notes/noteText";
+import {
+  editorSheet,
+  formSection,
+  markColor,
+  penned,
+  quoteText,
+  stamp,
+  symbolLine,
+} from "../notes/paper";
 import { uuid } from "./ArticleSource";
 
 const MarginAnnotation = Schema.Struct({
@@ -765,489 +774,493 @@ const ArticleMarginView = Native.component({
     const standaloneNotes = model.notes.filter(
       (note) => note.annotationId === undefined || note.annotationId === null,
     );
+    const shownNotes = model.tab === 3 ? model.notes : standaloneNotes;
     const totalCount =
       model.annotations.length + model.highlights.length + model.notes.length;
+    const articleId = h.props.articleId;
 
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "In the margin"),
-        model.header?.article !== undefined &&
-          model.header.article !== null &&
-          caption(h, model.header.article.title),
-        h.view
-          .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
-          .children(
-            button(
-              h,
-              model.composing ? "Close new note" : "New note",
-              model.composing
-                ? Message.CancelNewNote()
-                : Message.StartNewNote({ quote: "", unitIndex: null }),
-              { primary: !model.composing, disabled: model.savingNew },
-            ),
-            button(
-              h,
-              "Open article",
-              Message.OpenArticle({ articleId: h.props.articleId }),
-            ),
-            button(
-              h,
-              "Refresh",
-              Message.Load({ articleId: h.props.articleId }),
-              { disabled: model.loading },
-            ),
-          ),
-        model.composing &&
-          h.view
-            .style({
-              gap: 10,
-              padding: 16,
-              borderWidth: 1,
-              borderColor: colors.line,
-              borderRadius: 10,
-            })
+    const pressRow = (options: {
+      readonly id: string;
+      readonly label: string;
+      readonly onPress: typeof Message.Type;
+      readonly onLongPress?: typeof Message.Type;
+    }) => {
+      const held = options.onLongPress;
+      return Pressable(h, {
+        props: { pressedStyle: { opacity: 0.55 } },
+        onPress: options.onPress,
+        ...(held === undefined ? {} : { onLongPress: () => held }),
+      })
+        .key(options.id)
+        .prop("accessible", true)
+        .prop("role", "button")
+        .prop("accessibilityLabel", options.label);
+    };
+
+    const action = (
+      label: string,
+      name: string,
+      onPress: typeof Message.Type,
+    ) =>
+      pressRow({ id: label, label, onPress })
+        .prop("disabled", model.busyAction)
+        .style({ minHeight: 28, justifyContent: "center" })
+        .children(symbolLine(h, name, label, type.body, theme.ink));
+
+    const annotationSection = (annotation: typeof MarginAnnotation.Type) => {
+      const info = marginKindInfo(annotation.type, annotation.fallacyName);
+      const place = annotationPlace(
+        annotation.type,
+        annotation.articleRefId,
+        info.family,
+      );
+      const expanded = model.expandedAnnotationId === annotation._id;
+      const replies = model.notes.filter(
+        (note) => note.annotationId === annotation._id,
+      );
+      const kept = model.keptAnnotationIds.includes(annotation._id);
+      const invitation = annotationInvitation(annotation.type, info.family);
+      const draft = model.replyDrafts[annotation._id] ?? "";
+      const saving = model.savingReplyId === annotation._id;
+      const save = Message.SaveReply({
+        annotationId: annotation._id,
+        anchorText: annotation.anchorText,
+      });
+      const reference = expanded ? model.refArticle : null;
+      const heading = [
+        info.label,
+        place,
+        replies.length > 0
+          ? `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`
+          : "",
+      ]
+        .filter((part) => part.length > 0)
+        .join(" · ");
+
+      return formSection(h, {
+        id: `ann-${annotation._id}`,
+        header: heading,
+        rows: [
+          Pressable(h, {
+            props: { pressedStyle: { opacity: 0.7 } },
+            onPress: Message.ToggleAnnotation({
+              annotationId: annotation._id,
+            }),
+          })
+            .prop("role", "button")
+            .prop("accessibilityHint", expanded ? "Expanded" : "Collapsed")
+            .style({ gap: 8 })
             .children(
-              section(h, "New note"),
-              h.input
-                .value(model.newQuote)
-                .placeholder("Passage or quote (optional)")
-                .prop("editable", !model.savingNew)
-                .prop("accessibilityLabel", "Passage or quote")
-                .style(inputStyle)
-                .on("input", ({ value }) => Message.ChangeNewQuote({ value })),
-              h.input
-                .value(model.newDraft)
-                .placeholder("Write your note")
-                .prop("multiline", true)
-                .prop("editable", !model.savingNew)
-                .prop("accessibilityLabel", "New note text")
-                .style({
-                  ...inputStyle,
-                  minHeight: 110,
-                  textAlignVertical: "top",
-                })
-                .on("input", ({ value }) => Message.ChangeNewDraft({ value })),
-              model.savingNew && caption(h, "Saving note..."),
-              model.newProblem !== null && alert(h, model.newProblem),
-              model.newProblem !== null &&
-                button(h, "Try again", Message.SaveNewNote(), {
-                  disabled: model.savingNew,
-                }),
-              h.view.style({ flexDirection: "row", gap: 10 }).children(
-                button(h, "Save note", Message.SaveNewNote(), {
-                  primary: true,
-                  disabled:
-                    model.savingNew || model.newDraft.trim().length === 0,
-                }),
-                button(h, "Cancel", Message.CancelNewNote(), {
-                  disabled: model.savingNew,
-                }),
+              text(
+                h,
+                annotation.anchorText,
+                {
+                  fontFamily: serif,
+                  fontSize: 17,
+                  lineHeight: 23,
+                  fontStyle: "italic",
+                },
+                theme.soft,
+              ).prop("numberOfLines", expanded ? undefined : 2),
+              text(h, annotation.content).prop(
+                "numberOfLines",
+                expanded ? undefined : 4,
               ),
             ),
-        model.loading && !model.loaded && caption(h, "Loading margin..."),
-        model.problem !== null && alert(h, model.problem),
-        model.problem !== null &&
-          button(
-            h,
-            "Try again",
-            Message.Load({ articleId: h.props.articleId }),
-          ),
-        model.actionProblem !== null && alert(h, model.actionProblem),
-        model.loaded &&
-          model.problem === null &&
-          Segmented(h, {
-            props: {
-              segments: [
-                `All (${totalCount})`,
-                `AI (${model.annotations.length})`,
-                `Highlights (${model.highlights.length})`,
-                `Notes (${model.notes.length})`,
-              ],
-              selected: model.tab,
-            },
-            onChange: ({ index }) => Message.SetTab({ tab: index }),
-          }),
-        model.loaded &&
-          !model.loading &&
-          model.problem === null &&
-          totalCount === 0 &&
-          caption(
-            h,
-            "Nothing in the margin yet. Write a note or highlight a passage while reading.",
-          ),
-        model.loaded &&
-          showAnnotations &&
-          model.annotations.length > 0 &&
-          h.view.style({ gap: 12 }).children(
-            section(h, "Margin notes"),
-            ...model.annotations.map((annotation) => {
-              const info = marginKindInfo(
-                annotation.type,
-                annotation.fallacyName,
-              );
-              const place = annotationPlace(
-                annotation.type,
-                annotation.articleRefId,
-                info.family,
-              );
-              const expanded = model.expandedAnnotationId === annotation._id;
-              const replies = model.notes.filter(
-                (note) => note.annotationId === annotation._id,
-              );
-              const kept = model.keptAnnotationIds.includes(annotation._id);
-              const invitation = annotationInvitation(
-                annotation.type,
-                info.family,
-              );
-
-              return h.view
-                .key(`ann-${annotation._id}`)
-                .style({
-                  gap: 8,
-                  padding: 14,
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                  borderRadius: 10,
-                })
-                .children(
-                  Pressable(h, {
-                    props: { pressedStyle: { opacity: 0.7 } },
-                    onPress: Message.ToggleAnnotation({
-                      annotationId: annotation._id,
+          expanded &&
+            (kept
+              ? symbolLine(
+                  h,
+                  "checkmark",
+                  "Kept in your notes",
+                  type.body,
+                  theme.soft,
+                )
+              : action(
+                  "Keep in your notes",
+                  "tray.and.arrow.down",
+                  Message.KeepAnnotation({ annotationId: annotation._id }),
+                )),
+          reference !== null &&
+            h.view.style({ gap: 6 }).children(
+              text(h, "In your library", type.caption, theme.muted),
+              pressRow({
+                id: "reference",
+                label: reference.title,
+                onPress: Message.OpenArticle({ articleId: reference._id }),
+              }).children(
+                text(h, reference.title, { fontFamily: serif, fontSize: 17 }),
+              ),
+              text(
+                h,
+                [
+                  reference.estimatedReadMinutes !== null
+                    ? `${Math.ceil(reference.estimatedReadMinutes)} min`
+                    : "",
+                  reference.read ? "read" : "unread",
+                ]
+                  .filter((part) => part.length > 0)
+                  .join(" · "),
+                type.caption,
+                theme.muted,
+              ),
+              reference.saved
+                ? text(h, "Saved for later", type.caption, theme.muted)
+                : textButton(h, {
+                    label: "Save for later",
+                    disabled: model.busyAction,
+                    onPress: Message.SaveRefArticle({
+                      articleId: reference._id,
                     }),
-                  })
-                    .prop("role", "button")
-                    .style({ gap: 6 })
-                    .children(
-                      caption(
-                        h,
-                        [
-                          info.label,
-                          place,
-                          replies.length > 0
-                            ? `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`
-                            : "",
-                        ]
-                          .filter((part) => part.length > 0)
-                          .join(" · "),
-                      ),
-                      h.text
-                        .prop("numberOfLines", expanded ? undefined : 2)
-                        .style({
-                          color: colors.soft,
-                          fontSize: 14,
-                          lineHeight: 20,
-                          fontStyle: "italic",
-                        })
-                        .children(annotation.anchorText),
-                      h.text
-                        .prop("numberOfLines", expanded ? undefined : 4)
-                        .style({
-                          color: colors.ink,
-                          fontSize: 16,
-                          lineHeight: 23,
-                        })
-                        .children(annotation.content),
-                      caption(h, expanded ? "Hide details" : "Open note"),
+                  }),
+            ),
+          expanded &&
+            typeof annotation.noteExcerpt === "string" &&
+            h.view
+              .style({ gap: 4 })
+              .children(
+                text(h, "From your notes", type.caption, theme.muted),
+                quoteText(h, annotation.noteExcerpt),
+                typeof annotation.notePath === "string" &&
+                  text(h, annotation.notePath, type.caption, theme.muted),
+              ),
+          expanded &&
+            replies.length > 0 &&
+            h.view.style({ gap: 12 }).children(
+              text(
+                h,
+                annotation.type === "question"
+                  ? "Your reflection"
+                  : "Your thoughts",
+                type.caption,
+                theme.muted,
+              ),
+              ...replies.map((reply) =>
+                h.view
+                  .key(`reply-${reply._id}`)
+                  .style({ gap: 2 })
+                  .children(
+                    pressRow({
+                      id: `open-reply-${reply._id}`,
+                      label: `Your note: ${reply.contentPlain}`,
+                      onPress: Message.OpenNote({ noteId: reply._id }),
+                    }).children(
+                      text(h, reply.contentPlain, {
+                        fontFamily: serif,
+                        fontSize: 17,
+                        lineHeight: 23,
+                      }),
                     ),
-                  expanded &&
-                    h.view.style({ gap: 12, paddingTop: 6 }).children(
-                      annotation.noteExcerpt !== undefined &&
-                        annotation.noteExcerpt !== null &&
-                        h.view.style({ gap: 4 }).children(
-                          caption(h, "From your notes"),
-                          h.text
-                            .style({
-                              color: colors.soft,
-                              fontSize: 15,
-                              lineHeight: 21,
-                              fontStyle: "italic",
-                            })
-                            .children(annotation.noteExcerpt),
-                          annotation.notePath !== undefined &&
-                            annotation.notePath !== null &&
-                            caption(h, annotation.notePath),
-                        ),
-                      model.refArticle !== null &&
-                        h.view
-                          .style({
-                            gap: 6,
-                            padding: 12,
-                            borderWidth: 1,
-                            borderColor: colors.line,
-                            borderRadius: 8,
-                          })
-                          .children(
-                            caption(h, "In your library"),
-                            body(h, model.refArticle.title),
-                            caption(
-                              h,
-                              [
-                                model.refArticle.estimatedReadMinutes !== null
-                                  ? `${Math.ceil(model.refArticle.estimatedReadMinutes)} min`
-                                  : "",
-                                model.refArticle.read ? "read" : "unread",
-                              ]
-                                .filter((part) => part.length > 0)
-                                .join(" · "),
-                            ),
-                            h.view
-                              .style({
-                                flexDirection: "row",
-                                flexWrap: "wrap",
-                                gap: 10,
-                              })
-                              .children(
-                                model.refArticle.saved
-                                  ? caption(h, "Saved for later")
-                                  : button(
-                                      h,
-                                      "Save for later",
-                                      Message.SaveRefArticle({
-                                        articleId: model.refArticle._id,
-                                      }),
-                                      { disabled: model.busyAction },
-                                    ),
-                                button(
-                                  h,
-                                  "Open article",
-                                  Message.OpenArticle({
-                                    articleId: model.refArticle._id,
-                                  }),
-                                ),
-                              ),
-                          ),
-                      h.view
-                        .style({
-                          flexDirection: "row",
-                          flexWrap: "wrap",
-                          gap: 10,
-                        })
-                        .children(
-                          kept
-                            ? caption(h, "Kept in your notes")
-                            : button(
-                                h,
-                                "Keep in your notes",
-                                Message.KeepAnnotation({
-                                  annotationId: annotation._id,
-                                }),
-                                { disabled: model.busyAction },
-                              ),
-                          button(
-                            h,
-                            "Hide this note",
-                            Message.AskHideAnnotation({
-                              annotationId: annotation._id,
-                            }),
-                            { danger: true, disabled: model.busyAction },
-                          ),
-                        ),
-                      replies.length > 0 &&
-                        h.view.style({ gap: 8 }).children(
-                          caption(
-                            h,
-                            annotation.type === "question"
-                              ? "Your reflection"
-                              : "Your thoughts",
-                          ),
-                          ...replies.map((reply) =>
-                            h.view
-                              .key(`reply-${reply._id}`)
-                              .style({
-                                gap: 6,
-                                paddingLeft: 12,
-                                borderLeftWidth: 2,
-                                borderColor: colors.ink,
-                              })
-                              .children(
-                                body(h, reply.contentPlain),
-                                h.view
-                                  .style({ flexDirection: "row", gap: 10 })
-                                  .children(
-                                    button(
-                                      h,
-                                      "Edit",
-                                      Message.OpenNote({ noteId: reply._id }),
-                                    ),
-                                    button(
-                                      h,
-                                      "Delete",
-                                      Message.AskDelete({
-                                        target: { kind: "note", id: reply._id },
-                                      }),
-                                      {
-                                        danger: true,
-                                        disabled: model.busyAction,
-                                      },
-                                    ),
-                                  ),
-                              ),
-                          ),
-                        ),
-                      h.input
-                        .value(model.replyDrafts[annotation._id] ?? "")
-                        .placeholder(invitation)
-                        .prop("multiline", true)
-                        .prop(
-                          "editable",
-                          model.savingReplyId !== annotation._id,
-                        )
-                        .prop("accessibilityLabel", invitation)
-                        .style({
-                          ...inputStyle,
-                          minHeight: 88,
-                          textAlignVertical: "top",
-                        })
-                        .on("input", ({ value }) =>
-                          Message.ChangeReplyDraft({
-                            annotationId: annotation._id,
-                            value,
-                          }),
-                        ),
-                      model.savingReplyId === annotation._id &&
-                        caption(h, "Saving..."),
-                      model.replyProblem?.annotationId === annotation._id &&
-                        alert(h, model.replyProblem.message),
-                      model.replyProblem?.annotationId === annotation._id &&
-                        button(
-                          h,
-                          "Try again",
-                          Message.SaveReply({
-                            annotationId: annotation._id,
-                            anchorText: annotation.anchorText,
-                          }),
-                          { disabled: model.savingReplyId !== null },
-                        ),
-                      button(
-                        h,
-                        "Save reply",
-                        Message.SaveReply({
-                          annotationId: annotation._id,
-                          anchorText: annotation.anchorText,
-                        }),
-                        {
-                          primary: true,
-                          disabled:
-                            model.savingReplyId !== null ||
-                            (model.replyDrafts[annotation._id] ?? "").trim()
-                              .length === 0,
-                        },
-                      ),
-                    ),
-                );
-            }),
-          ),
-        model.loaded &&
-          model.tab === 1 &&
-          model.annotations.length === 0 &&
-          caption(h, "No AI margin notes on this article yet."),
-        model.loaded &&
-          showHighlights &&
-          model.highlights.length > 0 &&
-          h.view.style({ gap: 12 }).children(
-            section(h, "Highlights"),
-            ...model.highlights.map((mark) =>
-              h.view
-                .key(`hl-${mark._id}`)
-                .style({
-                  gap: 6,
-                  paddingLeft: 12,
-                  paddingBottom: 12,
-                  borderLeftWidth: 2,
-                  borderColor: colors.soft,
-                  borderBottomWidth: 1,
-                })
-                .children(
-                  body(h, mark.text),
-                  caption(
-                    h,
-                    [
-                      mark.kind === "underline" ? "Underline" : "Highlight",
-                      mark.color ?? "",
-                      shortDate(mark.createdAt),
-                    ]
-                      .filter((part) => part.length > 0)
-                      .join(" · "),
+                    textButton(h, {
+                      label: "Delete",
+                      danger: true,
+                      disabled: model.busyAction,
+                      onPress: Message.AskDelete({
+                        target: { kind: "note", id: reply._id },
+                      }),
+                    }),
                   ),
-                  h.view.style({ flexDirection: "row", gap: 10 }).children(
-                    button(
-                      h,
-                      "Add note",
-                      Message.StartNewNote({
+              ),
+            ),
+          expanded &&
+            h.view.style({ gap: 8 }).children(
+              h.input
+                .value(draft)
+                .prop("placeholder", invitation)
+                .prop("placeholderTextColor", theme.muted)
+                .prop("multiline", true)
+                .prop("editable", !saving)
+                .prop("accessibilityLabel", invitation)
+                .on("input", ({ value }) =>
+                  Message.ChangeReplyDraft({
+                    annotationId: annotation._id,
+                    value,
+                  }),
+                )
+                .style({
+                  minHeight: 66,
+                  fontSize: 17,
+                  color: theme.ink,
+                  textAlignVertical: "top",
+                }),
+              textButton(h, {
+                label: "Save",
+                disabled:
+                  model.savingReplyId !== null || draft.trim().length === 0,
+                onPress: save,
+              }),
+              saving && loading(h, "Saving…"),
+              model.replyProblem?.annotationId === annotation._id &&
+                problem(h, model.replyProblem.message, {
+                  onPress: save,
+                  disabled: model.savingReplyId !== null,
+                }),
+            ),
+          expanded &&
+            action(
+              "Hide this note",
+              "eye.slash",
+              Message.AskHideAnnotation({ annotationId: annotation._id }),
+            ),
+        ],
+      });
+    };
+
+    const compose = () =>
+      model.composing &&
+      editorSheet(h, {
+        title: "New note",
+        closeTitle: "Cancel",
+        onClose: Message.CancelNewNote(),
+        dismissible: !model.savingNew && model.newDraft.trim() === "",
+        save: {
+          disabled: model.savingNew || model.newDraft.trim().length === 0,
+          onPress: Message.SaveNewNote(),
+        },
+        children: [
+          h.input
+            .value(model.newQuote)
+            .prop("placeholder", "Passage or quote (optional)")
+            .prop("placeholderTextColor", theme.muted)
+            .prop("multiline", true)
+            .prop("editable", !model.savingNew)
+            .prop("accessibilityLabel", "Passage or quote")
+            .on("input", ({ value }) => Message.ChangeNewQuote({ value }))
+            .style({
+              fontFamily: serif,
+              fontStyle: "italic",
+              fontSize: 15,
+              color: theme.soft,
+              maxHeight: 80,
+            }),
+          model.savingNew && loading(h, "Saving…"),
+          model.newProblem !== null &&
+            problem(h, model.newProblem, {
+              onPress: Message.SaveNewNote(),
+              disabled: model.savingNew,
+            }),
+          h.input
+            .value(model.newDraft)
+            .prop("placeholder", "Write your note")
+            .prop("placeholderTextColor", theme.muted)
+            .prop("multiline", true)
+            .prop("editable", !model.savingNew)
+            .prop("accessibilityLabel", "New note text")
+            .on("input", ({ value }) => Message.ChangeNewDraft({ value }))
+            .style({
+              minHeight: 200,
+              fontSize: 17,
+              color: theme.ink,
+              textAlignVertical: "top",
+            }),
+        ],
+      });
+
+    const tabs = ["All", "AI", "Highlights", "Notes"];
+    const counts = [
+      totalCount,
+      model.annotations.length,
+      model.highlights.length,
+      model.notes.length,
+    ];
+
+    return screen(h).children(
+      topBar(h, {
+        title: "In the margin",
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        trailing: [
+          {
+            id: "more",
+            symbol: "ellipsis",
+            label: "More",
+            menu: [
+              {
+                ...(model.header?.article
+                  ? { title: model.header.article.title }
+                  : {}),
+                items: [
+                  {
+                    id: "new",
+                    title: "New note",
+                    symbol: "square.and.pencil",
+                    disabled: model.savingNew,
+                  },
+                  {
+                    id: "article",
+                    title: "Open article",
+                    symbol: "book.pages",
+                  },
+                  {
+                    id: "refresh",
+                    title: "Refresh",
+                    symbol: "arrow.clockwise",
+                    disabled: model.loading,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        onSelect: (id) =>
+          id === "new"
+            ? Message.StartNewNote({ quote: "", unitIndex: null })
+            : id === "article"
+              ? Message.OpenArticle({ articleId })
+              : Message.Load({ articleId }),
+      }),
+      screenScroll(h, { gap: 22 })
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 8,
+          paddingBottom: 48,
+          gap: 22,
+        })
+        .children(
+          model.loading && !model.loaded && loading(h, "Loading margin"),
+          model.problem !== null &&
+            problem(h, model.problem, {
+              onPress: Message.Load({ articleId }),
+            }),
+          model.actionProblem !== null && problem(h, model.actionProblem),
+          model.loaded &&
+            model.problem === null &&
+            Segmented(h, {
+              props: {
+                segments: tabs.map(
+                  (name, at) => `${name} (${counts[at] ?? 0})`,
+                ),
+                selected: model.tab,
+              },
+              onChange: ({ index }) => Message.SetTab({ tab: index }),
+            }),
+          model.loaded &&
+            !model.loading &&
+            model.problem === null &&
+            totalCount === 0 &&
+            emptyState(h, {
+              symbol: "pencil.line",
+              title: "Nothing in the margin yet",
+              detail: "Write a note or highlight a passage while reading.",
+            }),
+          model.loaded &&
+            showAnnotations &&
+            model.annotations.length > 0 &&
+            h.view
+              .style({ gap: 22 })
+              .children(...model.annotations.map(annotationSection)),
+          model.loaded &&
+            model.tab === 1 &&
+            model.annotations.length === 0 &&
+            text(
+              h,
+              "No AI margin notes on this article yet.",
+              type.subheadline,
+              theme.muted,
+            ),
+          model.loaded &&
+            showHighlights &&
+            model.highlights.length > 0 &&
+            formSection(h, {
+              id: "highlights",
+              header: "Highlights",
+              rows: model.highlights.map((mark) => {
+                const underline = mark.kind === "underline";
+                return h.view.style({ gap: 4 }).children(
+                  text(h, mark.text, {
+                    fontFamily: serif,
+                    fontSize: 17,
+                    lineHeight: 22,
+                    alignSelf: "flex-start",
+                    ...(underline
+                      ? {
+                          textDecorationLine: "underline",
+                          textDecorationColor: markColor(mark.color, true),
+                        }
+                      : { backgroundColor: markColor(mark.color, false) }),
+                  }),
+                  text(
+                    h,
+                    `${underline ? "Underline" : "Highlight"} · ${stamp(mark.createdAt)}`,
+                    { fontSize: 11 },
+                    theme.muted,
+                  ),
+                  h.view.style({ flexDirection: "row", gap: 22 }).children(
+                    textButton(h, {
+                      label: "Add note",
+                      onPress: Message.StartNewNote({
                         quote: mark.text,
                         unitIndex: mark.unitIndex ?? null,
                       }),
-                    ),
-                    button(
-                      h,
-                      "Delete",
-                      Message.AskDelete({
+                    }),
+                    textButton(h, {
+                      label: "Delete",
+                      danger: true,
+                      disabled: model.busyAction,
+                      onPress: Message.AskDelete({
                         target: { kind: "highlight", id: mark._id },
                       }),
-                      { danger: true, disabled: model.busyAction },
-                    ),
+                    }),
                   ),
-                ),
+                );
+              }),
+            }),
+          model.loaded &&
+            model.tab === 2 &&
+            model.highlights.length === 0 &&
+            text(
+              h,
+              "No highlights on this article yet.",
+              type.subheadline,
+              theme.muted,
             ),
-          ),
-        model.loaded &&
-          model.tab === 2 &&
-          model.highlights.length === 0 &&
-          caption(h, "No highlights on this article yet."),
-        model.loaded &&
-          showNotes &&
-          (model.tab === 3 ? model.notes : standaloneNotes).length > 0 &&
-          h.view.style({ gap: 12 }).children(
-            section(h, "Your notes"),
-            ...(model.tab === 3 ? model.notes : standaloneNotes).map((note) =>
-              h.view
-                .key(`un-${note._id}`)
-                .style({
-                  gap: 6,
-                  paddingLeft: 12,
-                  paddingBottom: 12,
-                  borderLeftWidth: 2,
-                  borderColor: colors.ink,
-                })
-                .children(
-                  note.selectedText.length > 0 &&
-                    h.text
-                      .prop("numberOfLines", 2)
-                      .style({
-                        color: colors.soft,
-                        fontSize: 14,
-                        lineHeight: 20,
-                        fontStyle: "italic",
-                      })
-                      .children(note.selectedText),
-                  Pressable(h, {
-                    props: { pressedStyle: { opacity: 0.7 } },
+          model.loaded &&
+            showNotes &&
+            formSection(h, {
+              id: "notes",
+              header: "Your notes",
+              rows: [
+                ...shownNotes.map((note) =>
+                  pressRow({
+                    id: `un-${note._id}`,
+                    label: `Your note: ${note.contentPlain}`,
                     onPress: Message.OpenNote({ noteId: note._id }),
+                    onLongPress: Message.AskDelete({
+                      target: { kind: "note", id: note._id },
+                    }),
                   })
-                    .prop("role", "button")
-                    .children(body(h, note.contentPlain)),
-                  caption(h, shortDate(note.updatedAt)),
-                  h.view.style({ flexDirection: "row", gap: 10 }).children(
-                    button(h, "Edit", Message.OpenNote({ noteId: note._id })),
-                    button(
-                      h,
-                      "Delete",
-                      Message.AskDelete({
-                        target: { kind: "note", id: note._id },
+                    .prop("accessibilityHint", "Opens your note to edit it")
+                    .style({ gap: 6 })
+                    .children(
+                      note.selectedText.length > 0 &&
+                        quoteText(h, note.selectedText, 2),
+                      penned(h, note.contentPlain, {
+                        fontSize: 16,
+                        lineHeight: 21,
                       }),
-                      { danger: true, disabled: model.busyAction },
                     ),
-                  ),
                 ),
-            ),
-          ),
-        model.loaded &&
-          model.tab === 3 &&
-          model.notes.length === 0 &&
-          caption(h, "No notes on this article yet."),
-      ),
+                pressRow({
+                  id: "add-note",
+                  label: "Add another note",
+                  onPress: Message.StartNewNote({
+                    quote: "",
+                    unitIndex: null,
+                  }),
+                })
+                  .style({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    minHeight: 28,
+                  })
+                  .children(
+                    symbol(h, "plus", { size: 15 }),
+                    text(h, "Add another note"),
+                  ),
+              ],
+            }),
+        ),
+      compose(),
     );
   },
 });

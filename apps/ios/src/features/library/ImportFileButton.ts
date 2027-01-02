@@ -3,7 +3,9 @@ import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { AppRoute } from "../../app/Routes";
 import { DocumentUpload, UploadStage } from "../../library/DocumentUpload";
-import { alert, button, caption } from "../kit";
+import { loading, problem, text, textButton } from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
 
 const Message = UiSchema.TaggedEnum({
   Choose: {},
@@ -12,7 +14,7 @@ const Message = UiSchema.TaggedEnum({
   Open: { articleId: Schema.String },
 });
 
-class ChooseFile extends Command.Service<ChooseFile>()("Import.choose", {
+export class ChooseFile extends Command.Service<ChooseFile>()("Import.choose", {
   success: Message.cases.Chosen,
 }) {
   static readonly layer = this.toLayer(
@@ -23,14 +25,44 @@ class ChooseFile extends Command.Service<ChooseFile>()("Import.choose", {
   );
 }
 
-const watchUpload = Subscription.make(
-  "import-file",
-  Stream.unwrap(Effect.map(DocumentUpload, (uploads) => uploads.changes)).pipe(
-    Stream.map((stage) => Message.Observed({ stage })),
-  ),
-);
+export const watchUpload = <Msg>(toMessage: (stage: UploadStage) => Msg) =>
+  Subscription.make(
+    "import-file",
+    Stream.unwrap(
+      Effect.map(DocumentUpload, (uploads) => uploads.changes),
+    ).pipe(Stream.map(toMessage)),
+  );
 
-const busy = ["Choosing", "Sending", "Preparing"];
+export const uploading = (stage: UploadStage) =>
+  ["Choosing", "Sending", "Preparing"].includes(stage._tag);
+
+export function uploadStatus<M>(
+  h: Native.H<M>,
+  stage: UploadStage,
+  onOpen: (articleId: string) => NoInfer<M>,
+) {
+  return (
+    stage._tag !== "Idle" &&
+    stage._tag !== "Choosing" &&
+    h.view
+      .style({ gap: 4 })
+      .children(
+        stage._tag === "Problem" && problem(h, stage.message),
+        stage._tag === "Sending" &&
+          loading(h, `Sending ${stage.name} to your account…`),
+        stage._tag === "Preparing" && loading(h, `${stage.step}…`),
+        stage._tag === "Done" &&
+          text(
+            h,
+            `${stage.title} is ready to read.`,
+            type.footnote,
+            theme.muted,
+          ),
+        stage._tag === "Done" &&
+          textButton(h, { label: "Open it", onPress: onOpen(stage.articleId) }),
+      )
+  );
+}
 
 const ImportView = Native.component({
   name: "ImportFileButton",
@@ -40,7 +72,7 @@ const ImportView = Native.component({
   restore: false,
 }).make({
   init: () => ({ stage: UploadStage.Idle() }),
-  subscriptions: () => [watchUpload],
+  subscriptions: () => [watchUpload((stage) => Message.Observed({ stage }))],
   update: {
     Choose: ($) => $.run(ChooseFile.make({})),
     Chosen: ($) => $,
@@ -54,30 +86,15 @@ const ImportView = Native.component({
   },
   view: (h, { stage }) =>
     h.view.style({ gap: 10 }).children(
-      stage._tag === "Problem" && alert(h, stage.message),
-      stage._tag === "Sending" &&
-        caption(h, `Sending ${stage.name} to your account…`),
-      stage._tag === "Preparing" && caption(h, `${stage.step}…`),
-      stage._tag === "Preparing" &&
-        caption(
-          h,
-          "Your file is being prepared. It will appear in your Library when it is ready.",
-        ),
-      stage._tag === "Done" && caption(h, `${stage.title} is ready to read.`),
-      stage._tag === "Done" &&
-        button(h, "Open it", Message.Open({ articleId: stage.articleId }), {
-          primary: true,
-        }),
-      button(
-        h,
-        stage._tag === "Problem"
-          ? "Try again with a file"
-          : "Import a PDF or EPUB",
-        Message.Choose(),
-        { disabled: busy.includes(stage._tag) },
-      ),
-      stage._tag === "Idle" &&
-        caption(h, "The file and its name are uploaded to your account."),
+      uploadStatus(h, stage, (articleId) => Message.Open({ articleId })),
+      textButton(h, {
+        label:
+          stage._tag === "Problem"
+            ? "Try again with a file"
+            : "Open PDF or EPUB",
+        onPress: Message.Choose(),
+        disabled: uploading(stage),
+      }),
     ),
 });
 

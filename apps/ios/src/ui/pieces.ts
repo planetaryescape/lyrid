@@ -5,8 +5,9 @@ import {
   Pressable,
   SafeArea,
   SFSymbol,
+  Switch,
 } from "@effect/ui-native/kit";
-import { type BarItem, nativeButtons } from "./native";
+import { type BarItem, nativeButtons, sheetSize } from "./native";
 import { theme } from "./theme";
 import { type } from "./type";
 
@@ -104,7 +105,8 @@ export function topBar<M>(
   return h.view.children(
     h.view
       .style({
-        minHeight: 56,
+        minHeight: 53,
+        paddingBottom: 8,
         paddingHorizontal: 16,
         flexDirection: "row",
         alignItems: "center",
@@ -278,7 +280,7 @@ export function group<M>(
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingRight: 16,
+          marginRight: 16,
           paddingVertical: 10,
           borderBottomWidth: last ? 0 : 1,
           borderColor: theme.rule,
@@ -475,22 +477,20 @@ export function problem<M>(
   message: string,
   retry?: { readonly onPress: M; readonly disabled?: boolean },
 ) {
-  return h.view
-    .style({ gap: 4 })
-    .children(
-      h.view
-        .style({
-          borderLeftWidth: 2,
-          borderColor: theme.pencil,
-          paddingLeft: 12,
-        })
-        .children(
-          text(h, message, type.subheadline)
-            .prop("role", "alert")
-            .prop("accessibilityLiveRegion", "polite"),
-        ),
-      retry !== undefined && textButton(h, { label: "Try again", ...retry }),
-    );
+  return h.view.style({ gap: 4 }).children(
+    h.view
+      .style({
+        borderLeftWidth: 2,
+        borderColor: theme.pencil,
+        paddingLeft: 12,
+      })
+      .children(
+        text(h, message, type.subheadline)
+          .prop("role", "alert")
+          .prop("accessibilityLiveRegion", "polite"),
+      ),
+    retry !== undefined && textButton(h, { label: "Try again", ...retry }),
+  );
 }
 
 export function loading<M>(h: Native.H<M>, label: string) {
@@ -507,17 +507,56 @@ export function loading<M>(h: Native.H<M>, label: string) {
     );
 }
 
-/** A system page sheet with a grabber. Render it only while it is open. */
+/** A switch centered in its row; React Native's own sits at the top. */
+export function toggle<M>(
+  h: Native.H<M>,
+  options: {
+    readonly label: string;
+    readonly checked: boolean;
+    readonly disabled?: boolean;
+    readonly onToggle: (checked: boolean) => NoInfer<M>;
+  },
+) {
+  return Switch(h, {
+    props: {
+      checked: options.checked,
+      disabled: options.disabled === true,
+      trackColor: { true: theme.ink },
+    },
+    onToggle: ({ checked }) => options.onToggle(checked),
+  })
+    .prop("accessibilityLabel", options.label)
+    .style({ alignSelf: "center" });
+}
+
+/**
+ * A system sheet with a grabber, half height unless `size` is `"full"`.
+ * `button` puts Done on the right (default), Close on the left, or neither.
+ * Render it only while it is open.
+ */
 export function sheet<M>(
   h: Native.H<M>,
   options: {
     readonly title: string;
     readonly onClose: M;
-    readonly children: Parameters<
-      ReturnType<typeof screenScroll<M>>["children"]
-    >;
+    readonly size?: "half" | "full";
+    readonly button?: "done" | "close" | "none";
+    readonly children: ReadonlyArray<Native.NoTextInput<M>>;
   },
 ) {
+  const button = options.button ?? "done";
+  const label = button === "close" ? "Close" : "Done";
+  const side = (end: boolean) =>
+    h.view
+      .style({ width: 80, alignItems: end ? "flex-end" : "flex-start" })
+      .children(
+        button === (end ? "done" : "close") &&
+          nativeButtons(h, {
+            id: `sheet-${button}`,
+            items: [{ id: button, title: label, label }],
+            onPress: () => options.onClose,
+          }),
+      );
   return Modal(h, {
     presentationStyle: "pageSheet",
     animationType: "slide",
@@ -525,33 +564,22 @@ export function sheet<M>(
     onRequestClose: options.onClose,
   }).children(
     h.view.style({ flex: 1, backgroundColor: theme.page }).children(
-      h.view.style({
-        alignSelf: "center",
-        marginTop: 6,
-        width: 36,
-        height: 5,
-        borderRadius: 3,
-        backgroundColor: theme.rule,
-      }),
+      sheetSize(h, options.size ?? "half"),
       h.view
         .style({
-          minHeight: 60,
-          paddingHorizontal: 16,
+          paddingTop: 14,
+          paddingBottom: 12,
+          paddingHorizontal: 14,
+          minHeight: 71,
           flexDirection: "row",
           alignItems: "center",
         })
         .children(
-          h.view.style({ width: 72 }),
+          side(false),
           h.view
             .style({ flex: 1, alignItems: "center" })
             .children(title(h, options.title, type.headline)),
-          h.view.style({ width: 72, alignItems: "flex-end" }).children(
-            nativeButtons(h, {
-              id: "sheet-done",
-              items: [{ id: "done", title: "Done", label: "Done" }],
-              onPress: () => options.onClose,
-            }),
-          ),
+          side(true),
         ),
       screenScroll(h, { gap: 16 }).children(...options.children),
     ),

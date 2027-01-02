@@ -129,10 +129,18 @@ export function answerLabel(
 }
 
 export function ideaKindLabel(kind: string): string {
-  if (kind === "note") return "Note";
-  if (kind === "highlight") return "Highlight";
-  if (kind === "answer") return "Kept answer";
-  if (kind === "vault") return "Vault note";
+  if (kind === "note") return "Your note";
+  if (kind === "highlight") return "Your highlight";
+  if (kind === "answer") return "Lyrid’s answer, kept";
+  if (kind === "vault") return "From your vault";
   if (kind === "article") return "Article";
   return "Idea";
+}
+
+export function ideaSymbol(kind: string): string {
+  if (kind === "note") return "pencil.line";
+  if (kind === "highlight") return "highlighter";
+  if (kind === "answer") return "text.bubble";
+  if (kind === "vault") return "archivebox";
+  return "book.pages";
 }

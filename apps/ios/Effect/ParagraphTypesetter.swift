@@ -46,7 +46,9 @@ enum ParagraphTheme: String, Equatable, Hashable, Sendable {
 
 enum ParagraphTypeface: String, Equatable, Hashable, Sendable {
   case serif
+  case book
   case sans
+  case legible
 }
 
 struct ParagraphRenderConfig: Equatable, Hashable, Sendable {
@@ -330,11 +332,24 @@ public enum ParagraphTypesetter {
       ofSize: height,
       weight: fontWeight
     ).fontDescriptor
-    let designDescriptor: UIFontDescriptor =
-      switch typeface {
-      case .serif: baseDescriptor.withDesign(.serif) ?? baseDescriptor
-      case .sans: baseDescriptor
+    let heavy = resolvedBold || prefersBold
+    let name: String? =
+      switch (typeface, resolvedItalic) {
+      case (.serif, _), (.sans, _): nil
+      case (.book, false): heavy ? "Literata-Regular_Bold" : "Literata-Regular"
+      case (.book, true): heavy ? "Literata-Italic_Bold-Italic" : "Literata-Italic"
+      case (.legible, false):
+        heavy ? "AtkinsonHyperlegible-Bold" : "AtkinsonHyperlegible-Regular"
+      case (.legible, true):
+        heavy ? "AtkinsonHyperlegible-BoldItalic" : "AtkinsonHyperlegible-Italic"
       }
+    if let name {
+      return UIFont(descriptor: UIFontDescriptor(name: name, size: height), size: height)
+    }
+    let designDescriptor =
+      typeface == .serif
+      ? baseDescriptor.withDesign(.serif) ?? baseDescriptor
+      : baseDescriptor
     guard resolvedItalic else {
       return UIFont(descriptor: designDescriptor, size: height)
     }

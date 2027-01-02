@@ -39,7 +39,9 @@ final class LyridTabBar: UIView, EffectUIHostedView, UITabBarDelegate {
       bar.items = items.enumerated().map { index, item in
         let entry = UITabBarItem(
           title: item["title"] as? String,
-          image: (item["symbol"] as? String).flatMap { UIImage(systemName: $0) }, tag: index)
+          image: (item["symbol"] as? String).flatMap {
+            UIImage(systemName: "\($0).fill") ?? UIImage(systemName: $0)
+          }, tag: index)
         entry.accessibilityIdentifier = "tab-\(item["title"] as? String ?? "")"
         return entry
       }

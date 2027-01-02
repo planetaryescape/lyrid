@@ -8,9 +8,13 @@ export interface MenuItem {
   readonly checked?: boolean;
   readonly destructive?: boolean;
   readonly disabled?: boolean;
+  /** A submenu; the item then opens it instead of sending `select`. */
+  readonly menu?: ReadonlyArray<MenuSection>;
 }
 export interface MenuSection {
   readonly title?: string;
+  /** `medium` is an icon row with labels, `small` icons only. */
+  readonly size?: "small" | "medium";
   readonly items: ReadonlyArray<MenuItem>;
 }
 export interface BarItem {
@@ -33,7 +37,7 @@ type Pressed = { readonly id: string };
 const Buttons = Native.hostedView<
   {
     readonly items: ReadonlyArray<BarItem>;
-    readonly look: "glass" | "text";
+    readonly look: "glass" | "plain" | "text";
     readonly prefix?: string;
     readonly ink: Pair;
     readonly soft: Pair;
@@ -41,6 +45,18 @@ const Buttons = Native.hostedView<
   },
   { readonly activate: Pressed; readonly select: Pressed }
 >("LyridButtons");
+
+const Sheet = Native.hostedView<{ readonly size: "half" | "full" }>(
+  "LyridSheet",
+);
+
+/** Sets the detents of the page sheet `Modal` it is rendered in. */
+export function sheetSize<Msg>(h: Native.H<Msg>, size: "half" | "full") {
+  return Sheet(h)
+    .key("sheet-size")
+    .props({ size })
+    .style({ position: "absolute", width: 0, height: 0 });
+}
 
 const Tabs = Native.hostedView<
   {
@@ -60,7 +76,7 @@ export function nativeButtons<Msg>(
   options: {
     readonly id: string;
     readonly items: ReadonlyArray<BarItem>;
-    readonly look?: "glass" | "text";
+    readonly look?: "glass" | "plain" | "text";
     readonly prefix?: string;
     readonly onPress?: (id: string) => NoInfer<Msg> | undefined;
     readonly onSelect?: (id: string) => NoInfer<Msg> | undefined;

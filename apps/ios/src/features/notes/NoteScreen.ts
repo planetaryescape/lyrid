@@ -5,22 +5,17 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
 import {
-  alert,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  scrollBody,
-} from "../kit";
-import {
-  ArticleHeader,
-  fetchArticleHeaders,
-  hostOf,
-  plainToHtml,
-  shortDate,
-} from "./noteText";
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  text,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
+import { ArticleHeader, fetchArticleHeaders, plainToHtml } from "./noteText";
+import { quoteText } from "./paper";
 
 const NoteDoc = Schema.Struct({
   _id: Schema.String,
@@ -333,129 +328,139 @@ const NoteView = Native.component({
     const busy = model.saving || model.deleting;
     const trimmed = model.draft.trim();
     const changed = trimmed !== model.savedText.trim();
+    const note = model.note;
     const article = model.header?.article ?? null;
-    const host = article ? hostOf(article.url) : null;
 
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack &&
-          button(h, "Back", Message.Back(), { disabled: busy }),
-        heading(h, "Your note"),
-        model.loading && caption(h, "Loading note..."),
-        model.problem !== null && alert(h, model.problem),
-        model.problem !== null &&
-          button(h, "Try again", Message.Load({ noteId: h.props.noteId })),
-        model.deleted && caption(h, "This note was deleted."),
-        model.loaded &&
-          !model.loading &&
-          !model.deleted &&
-          model.problem === null &&
-          model.note === null &&
-          caption(h, "This note is no longer available."),
-        model.note !== null &&
-          h.view.style({ gap: 14 }).children(
-            article !== null
-              ? h.view
-                  .style({
-                    gap: 6,
-                    paddingBottom: 12,
-                    borderBottomWidth: 1,
-                    borderColor: colors.line,
-                  })
-                  .children(
-                    caption(
-                      h,
-                      [host, shortDate(model.note.updatedAt)]
-                        .filter((part): part is string => part !== null)
-                        .join(" · "),
-                    ),
-                    h.text
-                      .style({
-                        color: colors.ink,
-                        fontSize: 18,
-                        fontWeight: "600",
-                      })
-                      .children(article.title),
-                    button(
-                      h,
-                      "Open article",
-                      Message.OpenArticle({ articleId: model.note.articleId }),
-                      { disabled: busy },
-                    ),
-                  )
-              : h.view
-                  .style({
-                    gap: 4,
-                    paddingBottom: 12,
-                    borderBottomWidth: 1,
-                    borderColor: colors.line,
-                  })
-                  .children(
-                    caption(h, "Article no longer in your library"),
-                    caption(h, shortDate(model.note.updatedAt)),
-                  ),
-            model.note.prompt !== undefined &&
-              model.note.prompt !== null &&
-              model.note.prompt.length > 0 &&
-              caption(h, model.note.prompt),
-            model.note.selectedText.length > 0 &&
-              h.view
-                .style({
-                  paddingLeft: 12,
-                  borderLeftWidth: 2,
-                  borderColor: colors.soft,
-                })
-                .children(
-                  h.text
-                    .style({
-                      color: colors.soft,
-                      fontSize: 15,
-                      lineHeight: 22,
-                      fontStyle: "italic",
-                    })
-                    .children(model.note.selectedText),
-                ),
-            h.input
-              .value(model.draft)
-              .placeholder("Write your note")
-              .prop("multiline", true)
-              .prop("editable", !busy)
-              .prop("accessibilityLabel", "Your note")
-              .style({
-                ...inputStyle,
-                minHeight: 160,
-                textAlignVertical: "top",
-              })
-              .on("input", ({ value }) => Message.ChangeDraft({ value })),
-            model.saving && caption(h, "Saving..."),
-            model.deleting && caption(h, "Deleting..."),
-            model.justSaved && caption(h, "Saved."),
-            model.actionProblem !== null && alert(h, model.actionProblem),
-            model.actionProblem !== null &&
-              model.lastFailedAction === "save" &&
-              button(h, "Try again", Message.Save(), { disabled: busy }),
-            model.actionProblem !== null &&
-              model.lastFailedAction === "delete" &&
-              button(
-                h,
-                "Try again",
-                Message.DeleteDecision({ confirmed: true }),
-                { disabled: busy, danger: true },
-              ),
-            h.view
-              .style({ flexDirection: "row", flexWrap: "wrap", gap: 12 })
-              .children(
-                button(h, "Save", Message.Save(), {
-                  primary: true,
-                  disabled: busy || trimmed.length === 0 || !changed,
-                }),
-                button(h, "Delete note", Message.AskDelete(), {
-                  danger: true,
+    return screen(h).children(
+      topBar(h, {
+        title: "Your note",
+        leading: h.props.canGoBack
+          ? [{ id: "cancel", title: "Cancel", label: "Cancel", disabled: busy }]
+          : [],
+        trailing:
+          note === null
+            ? []
+            : [
+                ...(article === null
+                  ? []
+                  : [
+                      {
+                        id: "more",
+                        symbol: "ellipsis",
+                        label: "More",
+                        menu: [
+                          {
+                            title: article.title,
+                            items: [
+                              {
+                                id: "article",
+                                title: "Open article",
+                                symbol: "book.pages",
+                                disabled: busy,
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ]),
+                {
+                  id: "delete",
+                  symbol: "trash",
+                  label: "Delete note",
                   disabled: busy,
+                },
+                {
+                  id: "save",
+                  title: "Save",
+                  label: "Save",
+                  disabled: busy || trimmed.length === 0 || !changed,
+                },
+              ],
+        onPress: (id) =>
+          id === "cancel"
+            ? Message.Back()
+            : id === "delete"
+              ? Message.AskDelete()
+              : Message.Save(),
+        onSelect: () =>
+          note === null
+            ? undefined
+            : Message.OpenArticle({ articleId: note.articleId }),
+      }),
+      screenScroll(h, { gap: 14 })
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 20,
+          paddingVertical: 12,
+          paddingBottom: 96,
+          gap: 14,
+        })
+        .children(
+          model.loading && loading(h, "Loading note"),
+          model.problem !== null &&
+            problem(h, model.problem, {
+              onPress: Message.Load({ noteId: h.props.noteId }),
+            }),
+          model.deleted &&
+            text(h, "This note was deleted.", type.subheadline, theme.muted),
+          model.loaded &&
+            !model.loading &&
+            !model.deleted &&
+            model.problem === null &&
+            note === null &&
+            text(
+              h,
+              "This note is no longer available.",
+              type.subheadline,
+              theme.muted,
+            ),
+          note !== null &&
+            h.view.style({ gap: 14 }).children(
+              model.header !== null &&
+                article === null &&
+                text(
+                  h,
+                  "Article no longer in your library",
+                  type.caption,
+                  theme.muted,
+                ),
+              typeof note.prompt === "string" &&
+                note.prompt !== "" &&
+                text(h, note.prompt, type.subheadline, theme.muted),
+              note.selectedText !== "" && quoteText(h, note.selectedText, 3),
+              model.actionProblem !== null &&
+                problem(
+                  h,
+                  model.actionProblem,
+                  model.lastFailedAction === null
+                    ? undefined
+                    : {
+                        onPress:
+                          model.lastFailedAction === "save"
+                            ? Message.Save()
+                            : Message.DeleteDecision({ confirmed: true }),
+                        disabled: busy,
+                      },
+                ),
+              model.saving && loading(h, "Saving…"),
+              model.deleting && loading(h, "Deleting…"),
+              model.justSaved && text(h, "Saved.", type.caption, theme.muted),
+              h.input
+                .value(model.draft)
+                .prop("placeholder", "Write your note")
+                .prop("placeholderTextColor", theme.muted)
+                .prop("multiline", true)
+                .prop("scrollEnabled", false)
+                .prop("editable", !busy)
+                .prop("accessibilityLabel", "Your note")
+                .on("input", ({ value }) => Message.ChangeDraft({ value }))
+                .style({
+                  minHeight: 320,
+                  fontSize: 17,
+                  color: theme.ink,
+                  textAlignVertical: "top",
                 }),
-              ),
-          ),
-      ),
+            ),
+        ),
     );
   },
 });

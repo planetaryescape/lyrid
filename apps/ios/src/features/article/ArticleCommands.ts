@@ -1,13 +1,24 @@
-import { Linking } from "@effect/ui-native/kit";
+import { Native } from "@effect/ui-native";
+import { Linking, Share } from "@effect/ui-native/kit";
 import { Effect, Schema, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { AccountApi, type AccountApiError } from "../../account/AccountApi";
+import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { Downloads } from "../../downloads/Downloads";
 import { ReadingAppearance } from "../../reader/appearance/ReadingAppearance";
 import { ReadingAppearanceSession } from "../../reader/appearance/ReadingAppearanceSession";
+import { clipText, postSiteEndpoint } from "../ask/AskTransport";
 import { articleBlocks } from "./ArticleContent";
-import { ArticleNote, Change, Mark } from "./ArticleData";
+import {
+  Answer,
+  ArticleNote,
+  Change,
+  Chapter,
+  Mark,
+  Remark,
+} from "./ArticleData";
 import { Message } from "./ArticleMessage";
+import { sourceName } from "./ArticlePlace";
 import { Bootstrap, uuid } from "./ArticleSource";
 
 const failedLoad = (message: string) =>
@@ -33,6 +44,12 @@ const downloadedArticle = (
         article: {
           title: copy.title,
           author: copy.author ?? null,
+          url: null,
+          source: copy.author ?? null,
+          minutes: null,
+          chapters: [],
+          saved: false,
+          remarks: [],
           blocks: copy.paragraphs.map((text, index) => ({
             kind: "text" as const,
             index,
@@ -183,6 +200,30 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                   { articleId, unitIndex: unit ?? undefined },
                   Schema.Array(ArticleNote),
                 ),
+                saved: api
+                  .query("savedArticles:isSaved", { articleId }, Schema.Boolean)
+                  .pipe(Effect.orElseSucceed(() => false)),
+                remarks: api
+                  .query(
+                    "annotations:listByArticle",
+                    { articleId, unitIndex: unit ?? undefined },
+                    Schema.Array(Remark),
+                  )
+                  .pipe(Effect.orElseSucceed(() => [])),
+                chapters: source.isBook
+                  ? api
+                      .query(
+                        "books:get",
+                        { articleId },
+                        Schema.NullOr(
+                          Schema.Struct({ outline: Schema.Array(Chapter) }),
+                        ),
+                      )
+                      .pipe(
+                        Effect.map((book) => book?.outline ?? []),
+                        Effect.orElseSucceed(() => []),
+                      )
+                  : Effect.succeed([]),
                 place: source.isBook
                   ? api
                       .query(
@@ -225,6 +266,12 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                 article: {
                   title: article.title,
                   author: article.author ?? null,
+                  url: article.url ?? null,
+                  source: sourceName(source.feed?.title, article.url ?? null),
+                  minutes: article.estimatedReadMinutes ?? null,
+                  chapters: extras.chapters,
+                  saved: extras.saved,
+                  remarks: extras.remarks,
                   blocks: articleBlocks(
                     article.contentHtml ?? undefined,
                     article.content ?? undefined,
@@ -336,16 +383,18 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
           );
           const act = ((): Effect.Effect<unknown, AccountApiError> => {
             switch (change._tag) {
-              case "Highlight":
-                return write("highlights:create", {
-                  articleId,
-                  kind: "highlight",
-                  text: change.text,
-                  paragraphIndex: change.paragraphIndex,
-                  occurrence: 0,
-                  clientKey: uuid(),
-                  unitIndex: unit,
-                });
+              case "Mark":
+                return Effect.forEach(change.passages, (passage) =>
+                  write("highlights:create", {
+                    articleId,
+                    kind: change.kind,
+                    text: passage.text,
+                    paragraphIndex: passage.paragraphIndex,
+                    occurrence: 0,
+                    clientKey: uuid(),
+                    unitIndex: unit,
+                  }),
+                );
               case "Clear":
                 return Effect.forEach(change.highlightIds, (highlightId) =>
                   write("highlights:remove", { highlightId }),
@@ -364,6 +413,11 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
                   change.loved ? "lovedArticles:love" : "lovedArticles:unlove",
                   { articleId },
                 );
+              case "Save":
+                return write(
+                  change.saved ? "savedArticles:save" : "savedArticles:unsave",
+                  { articleId },
+                );
               case "Finish":
                 return write("readingActivity:checkpoint", {
                   ...checkpoint(visit, activeMs, percent, paragraphIndex),
@@ -379,7 +433,7 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
             Effect.andThen(
               Effect.all({
                 marks:
-                  change._tag === "Highlight" || change._tag === "Clear"
+                  change._tag === "Mark" || change._tag === "Clear"
                     ? marks.pipe(Effect.orElseSucceed(() => null))
                     : Effect.succeed(null),
                 notes:
@@ -491,3 +545,141 @@ export const KeepAppearance = Command.make(
 
 export const OpenLink = (url: string) =>
   Linking.Open.make({ url }).pipe(Command.asNoop);
+
+export class AskPassage extends Command.Service<AskPassage>()(
+  "Article.askPassage",
+  {
+    args: {
+      key: Schema.String,
+      articleId: Schema.String,
+      title: Schema.String,
+      unitIndex: Schema.NullOr(Schema.Finite),
+      paragraphs: Schema.Array(Schema.String),
+      paragraphIndex: Schema.Finite,
+      selection: Schema.String,
+      mode: Answer.fields.mode,
+      question: Schema.NullOr(Schema.String),
+    },
+    success: Message.cases.Asked,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AccountApi;
+      const host = yield* AccountSessionHost;
+      return ({
+        key,
+        articleId,
+        title,
+        unitIndex,
+        paragraphs,
+        paragraphIndex,
+        selection,
+        mode,
+        question,
+      }) =>
+        Effect.gen(function* () {
+          const unit = unitIndex === null ? {} : { unitIndex };
+          const asked = question === null ? {} : { question };
+          const reply = yield* postSiteEndpoint("/api/companion", {
+            mode,
+            articleId,
+            ...unit,
+            title: clipText(title, 500),
+            paragraphs,
+            selection: clipText(selection, 4000),
+            paragraphIndex,
+            ...asked,
+            length: "standard",
+            level: "balanced",
+            depth: "quick",
+            web: false,
+            history: [],
+          });
+          yield* api
+            .mutation(
+              "companionThreads:keep",
+              {
+                articleId,
+                answerId: uuid(),
+                mode,
+                selection: clipText(selection, 4000),
+                paragraphIndex,
+                ...unit,
+                ...asked,
+                turns: [{ role: "assistant", content: reply.text }],
+                ...(reply.model === null ? {} : { model: reply.model }),
+              },
+              Schema.Unknown,
+            )
+            .pipe(Effect.ignore);
+          return Message.Asked({
+            key,
+            answer: { mode, question, text: reply.text },
+            problem: null,
+          });
+        }).pipe(
+          Effect.provideService(AccountSessionHost, host),
+          Effect.catch(({ message }) =>
+            Effect.succeed(
+              Message.Asked({ key, answer: null, problem: message }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
+function isClipboard(
+  value: unknown,
+): value is { setString: (text: string) => void } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "setString" in value &&
+    typeof value.setString === "function"
+  );
+}
+
+const putOnClipboard = (text: string) =>
+  Native.Device.use((device) =>
+    Effect.sync(() => {
+      const clipboard: unknown = device.module("Clipboard");
+      if (!isClipboard(clipboard))
+        return Message.Sent({ problem: "Could not copy that." });
+      clipboard.setString(text);
+      return Message.Sent({ problem: null });
+    }),
+  );
+
+export const CopyText = Command.make(
+  "Article.copy",
+  { args: { text: Schema.String } },
+  ({ text }) => putOnClipboard(text),
+);
+
+export class CopyLink extends Command.Service<CopyLink>()("Article.copyLink", {
+  args: { articleId: Schema.String },
+  success: Message.cases.Sent,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ articleId }) =>
+          api.origin.pipe(
+            Effect.flatMap((origin) =>
+              putOnClipboard(`${origin.replace(/\/$/, "")}/read/${articleId}`),
+            ),
+            Effect.catch(({ message }) =>
+              Effect.succeed(Message.Sent({ problem: message })),
+            ),
+          ),
+    ),
+  );
+}
+
+export const ShareText = (message: string) =>
+  Share.Share.make({ message }).pipe(Command.asNoop);

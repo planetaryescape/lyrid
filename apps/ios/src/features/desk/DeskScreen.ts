@@ -3,6 +3,14 @@ import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
+import { Downloads } from "../../downloads/Downloads";
+import { UploadStage } from "../../library/DocumentUpload";
+import {
+  ChooseFile,
+  uploading,
+  uploadStatus,
+  watchUpload,
+} from "../library/ImportFileButton";
 import { type BarItem, type MenuItem, nativeButtons } from "../../ui/native";
 import {
   filledButton,
@@ -20,15 +28,23 @@ import {
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 import {
+  downloadedOffers,
   findOffers,
   Import,
   Minutes,
   Offer,
   Preferences,
+  Revisit,
   Scope,
   scopeLabels,
 } from "./deskData";
-import { importCard, offerCard, timeChoices } from "./deskViews";
+import {
+  importCard,
+  linkCard,
+  offerCard,
+  revisitCard,
+  timeChoices,
+} from "./deskViews";
 
 const isScope = Schema.is(Scope);
 
@@ -57,6 +73,21 @@ const Message = UiSchema.TaggedEnum({
   SaveImport: {},
   DismissImport: {},
   MenuChosen: { item: Schema.String },
+  Uploaded: { stage: UploadStage },
+  Chosen: {},
+  OpenUpload: { articleId: Schema.String },
+  DownloadsFound: { offers: Schema.Array(Offer), locked: Schema.Boolean },
+  Unlock: {},
+  RevisitLoaded: { revisit: Schema.NullOr(Revisit) },
+  ReadRevisit: {},
+  SnoozeRevisit: {},
+  Reviewed: { articleId: Schema.NullOr(Schema.String) },
+  ReadLink: {},
+  KeepLink: {},
+  LinkKept: { articleId: Schema.String, read: Schema.Boolean },
+  LinkNeedsText: {},
+  LinkFailed: { message: Schema.String },
+  Synced: { notice: Schema.String },
   Retry: {},
   Done: {},
 });
@@ -278,6 +309,157 @@ class OpenPassage extends Command.Service<OpenPassage>()("Desk.passage", {
   );
 }
 
+const onDevice = Effect.catchCause(() =>
+  Effect.succeed(Message.DownloadsFound({ offers: [], locked: false })),
+);
+
+class FindDownloads extends Command.Service<FindDownloads>()("Desk.downloads", {
+  args: {
+    time: Schema.NullOr(Minutes),
+    topic: Schema.String,
+    unlock: Schema.Boolean,
+  },
+  success: Message.cases.DownloadsFound,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) =>
+        ({ time, topic, unlock }) =>
+          Effect.gen(function* () {
+            if (unlock) yield* Effect.ignore(downloads.unlock);
+            const found = yield* downloadedOffers({ time, topic });
+            return Message.DownloadsFound(found);
+          }).pipe(Effect.provideService(Downloads, downloads), onDevice),
+    ),
+  );
+}
+
+class LoadRevisit extends Command.Service<LoadRevisit>()("Desk.revisit", {
+  success: Message.cases.RevisitLoaded,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        api
+          .query("lovedArticles:getDueForReview", {}, Schema.Array(Revisit))
+          .pipe(
+            Effect.map((due) => due[0] ?? null),
+            Effect.orElseSucceed(() => null),
+            Effect.map((revisit) => Message.RevisitLoaded({ revisit })),
+          ),
+    ),
+  );
+}
+
+class Review extends Command.Service<Review>()("Desk.review", {
+  args: { articleId: Schema.String, read: Schema.Boolean },
+  success: Schema.Union([Message.cases.Reviewed, Message.cases.OpenFailed]),
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ articleId, read }) =>
+          api
+            .mutation(
+              read ? "lovedArticles:advanceReview" : "lovedArticles:snooze",
+              { articleId },
+              Schema.Unknown,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: () =>
+                  Message.Reviewed({ articleId: read ? articleId : null }),
+                onFailure: ({ message }) => Message.OpenFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+const Added = Schema.Struct({
+  articleId: Schema.String,
+  needsText: Schema.optionalKey(Schema.Boolean),
+});
+
+class AddPasted extends Command.Service<AddPasted>()("Desk.link", {
+  args: { url: Schema.String, read: Schema.Boolean },
+  success: Schema.Union([
+    Message.cases.LinkKept,
+    Message.cases.LinkNeedsText,
+    Message.cases.LinkFailed,
+  ]),
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ url, read }) =>
+          Effect.gen(function* () {
+            const { articleId, needsText } = yield* api.action(
+              "actions/addArticleByUrl:add",
+              { url },
+              Added,
+            );
+            if (needsText === true) return Message.LinkNeedsText();
+            if (!read) {
+              yield* api.mutation(
+                "savedArticles:save",
+                { articleId },
+                Schema.Unknown,
+              );
+            }
+            return Message.LinkKept({ articleId, read });
+          }).pipe(
+            Effect.catch(({ message }) =>
+              Effect.succeed(Message.LinkFailed({ message })),
+            ),
+          ),
+    ),
+  );
+}
+
+class SyncChanges extends Command.Service<SyncChanges>()("Desk.sync", {
+  success: Message.cases.Synced,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) => () =>
+        Effect.gen(function* () {
+          const shelf = yield* downloads.shelf;
+          const items = shelf._tag === "Ready" ? shelf.items : [];
+          const drafts = yield* Effect.forEach(items, (item) =>
+            downloads.drafts(item.articleId),
+          );
+          const waiting = drafts.some((notes) =>
+            Object.values(notes).some((words) => words.trim() !== ""),
+          );
+          return Message.Synced({
+            notice: waiting
+              ? "Some notes are only on this device. Open their article to send them."
+              : "Everything is synced.",
+          });
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.succeed(
+              Message.Synced({
+                notice: "Lyrid couldn’t check the notes on this device.",
+              }),
+            ),
+          ),
+        ),
+    ),
+  );
+}
+
 const Model = Schema.Struct({
   status: Schema.NullOr(AccountStatus),
   time: Schema.NullOr(Minutes),
@@ -295,6 +477,14 @@ const Model = Schema.Struct({
   incoming: Schema.NullOr(Import),
   incomingSaved: Schema.Boolean,
   incomingBusy: Schema.Boolean,
+  locked: Schema.Boolean,
+  revisit: Schema.NullOr(Revisit),
+  reviewing: Schema.Boolean,
+  linkBusy: Schema.Boolean,
+  linkProblem: Schema.NullOr(Schema.String),
+  needsText: Schema.Boolean,
+  notice: Schema.NullOr(Schema.String),
+  upload: UploadStage,
 });
 type Model = typeof Model.Type;
 
@@ -315,6 +505,14 @@ const initialModel: Model = {
   incoming: null,
   incomingSaved: false,
   incomingBusy: false,
+  locked: false,
+  revisit: null,
+  reviewing: false,
+  linkBusy: false,
+  linkProblem: null,
+  needsText: false,
+  notice: null,
+  upload: UploadStage.Idle(),
 };
 
 const search = (model: Model, changes: Partial<Model>) => {
@@ -328,6 +526,11 @@ const search = (model: Model, changes: Partial<Model>) => {
       findProblem: null,
       actionProblem: null,
       opening: false,
+      revisit: null,
+      reviewing: false,
+      linkProblem: null,
+      needsText: false,
+      notice: null,
     },
     command: Find.make({
       time: next.time,
@@ -349,7 +552,6 @@ const routes = {
   signIn: AppRoute.SignIn(),
   server: AppRoute.Server(),
   add: AppRoute.AddLink(),
-  pdf: AppRoute.AddLink(),
 };
 const isRoute = (item: string): item is keyof typeof routes =>
   Object.hasOwn(routes, item);
@@ -367,6 +569,11 @@ function accountMenu(status: AccountStatus | null): ReadonlyArray<MenuItem> {
           { id: "room", title: "Reading room", symbol: "chart.bar" },
           { id: "bible", title: "Bible", symbol: "book.closed" },
           { id: "sources", title: "Sources", symbol: "newspaper" },
+          {
+            id: "sync",
+            title: "Sync changes",
+            symbol: "arrow.triangle.2.circlepath",
+          },
           { id: "ask", title: "Ask your library", symbol: "text.bubble" },
         ]
       : [
@@ -412,6 +619,15 @@ const today = () =>
     month: "long",
   });
 
+const local = (model: Model, changes: Partial<Model>, unlock = false) => {
+  const next = { ...model, ...changes };
+  return FindDownloads.make({
+    time: next.time,
+    topic: isLink(next.query) ? "" : next.query.trim(),
+    unlock,
+  });
+};
+
 const isLink = (query: string) => /^https?:\/\/\S+$/i.test(query.trim());
 
 const DeskView = Native.component({
@@ -427,7 +643,8 @@ const DeskView = Native.component({
   update: {
     Started: ($, { status }) => {
       if (status !== "signed_in") {
-        return $.set({ ...initialModel, status });
+        const next = { ...initialModel, status };
+        return $.set(next).run(local(next, {}));
       }
       const { changes, command } = search($.model, { status });
       return $.evolve(changes).run(
@@ -439,12 +656,73 @@ const DeskView = Native.component({
     Found: ($, { offers }) => {
       const first = offers[0]?.articleId;
       const found = $.evolve({ offers, index: 0, finding: false });
-      return first == null
-        ? found
-        : found.run(CheckSaved.make({ articleId: first }));
+      const resting = $.model.time === null && $.model.query.trim() === "";
+      if (first == null) {
+        return resting && $.model.scope !== "bible"
+          ? found.run(LoadRevisit.make({}))
+          : found;
+      }
+      const checked = CheckSaved.make({ articleId: first });
+      return resting && offers[0]?.role !== "resume"
+        ? found.run(checked, LoadRevisit.make({}))
+        : found.run(checked);
     },
     FindFailed: ($, { message }) =>
-      $.evolve({ finding: false, findProblem: message }),
+      $.evolve({ finding: false, findProblem: message }).run(
+        local($.model, {}),
+      ),
+    DownloadsFound: ($, { offers, locked }) =>
+      $.model.status === "signed_in" && $.model.findProblem === null
+        ? $
+        : $.evolve({ offers, locked, index: 0, finding: false }),
+    Unlock: ($) => $.run(local($.model, {}, true)),
+    RevisitLoaded: ($, { revisit }) => $.evolve({ revisit }),
+    ReadRevisit: ($) =>
+      $.model.revisit === null || $.model.reviewing
+        ? $
+        : $.evolve({ reviewing: true, actionProblem: null }).run(
+            Review.make({ articleId: $.model.revisit.articleId, read: true }),
+          ),
+    SnoozeRevisit: ($) =>
+      $.model.revisit === null || $.model.reviewing
+        ? $
+        : $.evolve({ reviewing: true, actionProblem: null }).run(
+            Review.make({ articleId: $.model.revisit.articleId, read: false }),
+          ),
+    Reviewed: ($, { articleId }) => {
+      const next = $.evolve({ revisit: null, reviewing: false });
+      return articleId === null ? next : next.run(article(articleId));
+    },
+    ReadLink: ($) =>
+      $.model.linkBusy
+        ? $
+        : $.evolve({ linkBusy: true, linkProblem: null, needsText: false }).run(
+            AddPasted.make({ url: $.model.query.trim(), read: true }),
+          ),
+    KeepLink: ($) =>
+      $.model.linkBusy
+        ? $
+        : $.evolve({ linkBusy: true, linkProblem: null, needsText: false }).run(
+            AddPasted.make({ url: $.model.query.trim(), read: false }),
+          ),
+    LinkKept: ($, { articleId, read }) => {
+      const { changes, command } = search($.model, { query: "" });
+      const next = $.evolve({
+        ...changes,
+        linkBusy: false,
+        notice: read ? null : "Saved to your account.",
+      });
+      return read ? next.run(command, article(articleId)) : next.run(command);
+    },
+    LinkNeedsText: ($) =>
+      $.evolve({
+        linkBusy: false,
+        needsText: true,
+        linkProblem: "Lyrid couldn’t read that page.",
+      }),
+    LinkFailed: ($, { message }) =>
+      $.evolve({ linkBusy: false, linkProblem: message }),
+    Synced: ($, { notice }) => $.evolve({ notice }),
     ImportLoaded: ($, { item }) =>
       $.evolve({
         incoming: item,
@@ -479,10 +757,12 @@ const DeskView = Native.component({
     PassageOpened: ($, { articleId }) =>
       $.evolve({ opening: false }).run(article(articleId)),
     OpenFailed: ($, { message }) =>
-      $.evolve({ opening: false, actionProblem: message }),
+      $.evolve({ opening: false, reviewing: false, actionProblem: message }),
     TimeChosen: ($, { minutes }) => {
       const time = $.model.time === minutes ? null : minutes;
-      if ($.model.status !== "signed_in") return $.evolve({ time });
+      if ($.model.status !== "signed_in") {
+        return $.evolve({ time }).run(local($.model, { time }));
+      }
       const { changes, command } = search($.model, { time });
       return $.evolve(changes).run(command);
     },
@@ -491,8 +771,15 @@ const DeskView = Native.component({
       return $.evolve(changes).run(command);
     },
     QueryChanged: ($, { query }) => {
-      if ($.model.status !== "signed_in" || isLink(query)) {
-        return $.evolve({ query });
+      const edited = {
+        query,
+        linkProblem: null,
+        needsText: false,
+        notice: null,
+      };
+      if (isLink(query)) return $.evolve(edited);
+      if ($.model.status !== "signed_in") {
+        return $.evolve(edited).run(local($.model, { query }));
       }
       const { changes, command } = search($.model, { query });
       return $.evolve(changes).run(command);
@@ -501,7 +788,9 @@ const DeskView = Native.component({
       const index = Math.min($.model.index + 1, $.model.offers.length);
       const id = $.model.offers[index]?.articleId;
       const moved = $.evolve({ index, actionProblem: null, opening: false });
-      return id == null ? moved : moved.run(CheckSaved.make({ articleId: id }));
+      return id == null || $.model.status !== "signed_in"
+        ? moved
+        : moved.run(CheckSaved.make({ articleId: id }));
     },
     Previous: ($) =>
       $.evolve({
@@ -551,7 +840,27 @@ const DeskView = Native.component({
             DismissImport.make({ importId: item._id }),
           );
     },
+    Uploaded: ($, { stage }) => {
+      const next = $.evolve({ upload: stage });
+      return stage._tag === "Done" && $.model.status === "signed_in"
+        ? next.run(LoadImport.make({}))
+        : next;
+    },
+    Chosen: ($) => $,
+    OpenUpload: ($, { articleId }) => $.run(article(articleId)),
     MenuChosen: ($, { item }) => {
+      if (item === "pdf") {
+        if ($.model.status !== "signed_in") {
+          return $.run(
+            go($.model.status === "no_server" ? routes.server : routes.signIn),
+          );
+        }
+        return uploading($.model.upload) ? $ : $.run(ChooseFile.make({}));
+      }
+      if (item === "sync") {
+        const { changes, command } = search($.model, {});
+        return $.evolve(changes).run(command, SyncChanges.make({}));
+      }
       if (isRoute(item)) return $.run(go(routes[item]));
       if (!isScope(item) || item === $.model.scope) return $;
       const { changes, command } = search($.model, { scope: item });
@@ -563,6 +872,7 @@ const DeskView = Native.component({
     Retry: ($) => $.run(Start.make({})),
     Done: ($) => $,
   },
+  subscriptions: () => [watchUpload((stage) => Message.Uploaded({ stage }))],
   view: (h, model) => {
     const signedIn = model.status === "signed_in";
     const offer = model.offers[model.index];
@@ -570,20 +880,41 @@ const DeskView = Native.component({
     const incoming = resting && signedIn ? model.incoming : null;
     const link = isLink(model.query);
 
+    const card = (offer: Offer) =>
+      offerCard(h, offer, {
+        time: model.time,
+        topic: model.query.trim(),
+        opening: model.opening,
+        saved:
+          offer.articleId !== null && model.saved[offer.articleId] === true,
+        saving: model.saving,
+        hasPrevious: model.index > 0,
+        canSave: signedIn,
+        onRead: Message.Read(),
+        onAnother: Message.Another(),
+        onAnyLength: Message.AnyLength(),
+        onSave: Message.ToggleSave(),
+        onPrevious: Message.Previous(),
+      });
+
     const slot = () => {
       if (model.status === null) return loading(h, "Opening your library…");
       if (link) {
-        return h.view
-          .style({ gap: 10 })
-          .children(
-            title(h, "Your link"),
-            text(h, model.query.trim(), type.subheadline, theme.pencil),
-            filledButton(h, {
-              label: "Add it",
-              onPress: Message.MenuChosen({ item: "add" }),
-            }),
-          );
+        return linkCard(h, {
+          url: model.query.trim(),
+          signedIn,
+          busy: model.linkBusy,
+          problem: model.linkProblem,
+          needsText: model.needsText,
+          onRead: Message.ReadLink(),
+          onKeep: Message.KeepLink(),
+          onSignIn: Message.MenuChosen({
+            item: model.status === "no_server" ? "server" : "signIn",
+          }),
+          onAddText: Message.MenuChosen({ item: "add" }),
+        });
       }
+      if (!signedIn && offer !== undefined) return card(offer);
       if (!signedIn) {
         return h.view.style({ gap: 10 }).children(
           title(
@@ -604,6 +935,11 @@ const DeskView = Native.component({
             type.subheadline,
             theme.pencil,
           ),
+          model.locked &&
+            filledButton(h, {
+              label: "Unlock my downloads",
+              onPress: Message.Unlock(),
+            }),
           model.status === "offline" &&
             filledButton(h, { label: "Try again", onPress: Message.Retry() }),
           model.status === "signed_out" &&
@@ -634,29 +970,31 @@ const DeskView = Native.component({
           onRead: Message.ReadImport(),
           onSave: Message.SaveImport(),
           onDismiss: Message.DismissImport(),
-          onChooseAnother: Message.MenuChosen({ item: "add" }),
+          onChooseAnother: Message.MenuChosen({ item: "pdf" }),
         });
       }
       if (model.finding) return loading(h, "Finding an article…");
       if (model.findProblem !== null) {
-        return problem(h, model.findProblem, { onPress: Message.Retry() });
+        return h.view
+          .style({ gap: 16 })
+          .children(
+            offer !== undefined && card(offer),
+            problem(h, model.findProblem, { onPress: Message.Retry() }),
+          );
       }
-      if (offer !== undefined) {
-        return offerCard(h, offer, {
-          time: model.time,
-          topic: model.query.trim(),
-          opening: model.opening,
-          saved:
-            offer.articleId !== null && model.saved[offer.articleId] === true,
-          saving: model.saving,
-          hasPrevious: model.index > 0,
-          onRead: Message.Read(),
-          onAnother: Message.Another(),
-          onAnyLength: Message.AnyLength(),
-          onSave: Message.ToggleSave(),
-          onPrevious: Message.Previous(),
+      if (
+        model.revisit !== null &&
+        resting &&
+        model.index === 0 &&
+        offer?.role !== "resume"
+      ) {
+        return revisitCard(h, model.revisit, {
+          busy: model.reviewing,
+          onRead: Message.ReadRevisit(),
+          onSnooze: Message.SnoozeRevisit(),
         });
       }
+      if (offer !== undefined) return card(offer);
       if (model.offers.length > 0) {
         return h.view
           .style({ gap: 16 })
@@ -714,12 +1052,15 @@ const DeskView = Native.component({
           Message.TimeChosen({ minutes }),
         ),
         h.view.style({ marginTop: 10 }).children(hairline(h)),
-        h.view
-          .style({ minHeight: 236, paddingVertical: 18, gap: 12 })
-          .children(
-            slot(),
-            model.actionProblem !== null && problem(h, model.actionProblem),
+        h.view.style({ minHeight: 236, paddingVertical: 18, gap: 12 }).children(
+          slot(),
+          uploadStatus(h, model.upload, (articleId) =>
+            Message.OpenUpload({ articleId }),
           ),
+          model.actionProblem !== null && problem(h, model.actionProblem),
+          model.notice !== null &&
+            text(h, model.notice, type.subheadline, theme.pencil),
+        ),
         searchField(h, {
           id: "desk-search",
           value: model.query,
@@ -766,11 +1107,18 @@ export const DeskScreen = Component.provide(
   DeskView,
   Layer.mergeAll(
     Start.layer,
+    ChooseFile.layer,
+
     Find.layer,
     LoadImport.layer,
     SaveImport.layer,
     DismissImport.layer,
     LoadPreferences.layer,
+    FindDownloads.layer,
+    LoadRevisit.layer,
+    Review.layer,
+    AddPasted.layer,
+    SyncChanges.layer,
     SaveScope.layer,
     CheckSaved.layer,
     Save.layer,

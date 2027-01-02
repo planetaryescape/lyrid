@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { AccountApi } from "../../account/AccountApi";
+import { Downloads } from "../../downloads/Downloads";
 
 export const Minutes = Schema.Literals([5, 10, 20, 30]);
 export type Minutes = typeof Minutes.Type;
@@ -24,7 +25,7 @@ export const Offer = Schema.Struct({
   source: Schema.String,
   minutes: Schema.NullOr(Schema.Finite),
   progress: Schema.Finite,
-  role: Schema.Literals(["resume", "fit", "topic", "longer"]),
+  role: Schema.Literals(["resume", "best", "fit", "topic", "longer"]),
   reason: Schema.String,
 });
 export type Offer = typeof Offer.Type;
@@ -254,4 +255,76 @@ export const findOffers = Effect.fnUntraced(function* (request: {
             : `Pick up at part ${Math.round(part.number)} of ${Math.round(part.count)}.`,
     },
   ];
+});
+
+export const Revisit = Schema.Struct({
+  articleId: Schema.String,
+  article: Schema.Struct({ title: Schema.String }),
+  daysSinceLastRead: Schema.Finite,
+});
+export type Revisit = typeof Revisit.Type;
+
+export function lovedAgo(days: number) {
+  const ago = (count: number, word: string) =>
+    `${count} ${word}${count === 1 ? "" : "s"} ago`;
+  if (days < 1) return "today";
+  if (days < 30) return ago(days, "day");
+  if (days < 365) return ago(Math.round(days / 30), "month");
+  return ago(Math.round(days / 365), "year");
+}
+
+const readingMinutes = (paragraphs: ReadonlyArray<string>) =>
+  Math.max(
+    1,
+    Math.ceil(
+      paragraphs.reduce(
+        (count, words) => count + words.split(/\s+/).filter(Boolean).length,
+        0,
+      ) / 210,
+    ),
+  );
+
+export const downloadedOffers = Effect.fnUntraced(function* (request: {
+  readonly time: Minutes | null;
+  readonly topic: string;
+}) {
+  const downloads = yield* Downloads;
+  const shelf = yield* downloads.shelf;
+  if (shelf._tag !== "Ready") {
+    return { offers: [], locked: shelf._tag === "Locked" };
+  }
+  const { time } = request;
+  const terms = request.topic.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = yield* Effect.forEach(shelf.items, (item) =>
+    downloads.read(item.articleId, null).pipe(
+      Effect.map((read): ReadonlyArray<Offer> => {
+        if (read._tag !== "Copy") return [];
+        const words = [item.title, item.author ?? "", ...read.copy.paragraphs]
+          .join("\n")
+          .toLowerCase();
+        if (!terms.every((term) => words.includes(term))) return [];
+        const minutes = readingMinutes(read.copy.paragraphs);
+        if (time !== null && time !== 30 && minutes > time) return [];
+        return [
+          {
+            id: item.articleId,
+            articleId: item.articleId,
+            reference: null,
+            title: item.title,
+            source: item.author ?? "On my device",
+            minutes,
+            progress: 0,
+            role: terms.length > 0 ? "topic" : time === null ? "best" : "fit",
+            reason:
+              time !== null
+                ? `You can finish it in ${spoken(time)}.`
+                : minutes <= 10
+                  ? "Short enough for one sitting."
+                  : "A longer read, for when you have the time.",
+          },
+        ];
+      }),
+    ),
+  );
+  return { offers: found.flat(), locked: false };
 });

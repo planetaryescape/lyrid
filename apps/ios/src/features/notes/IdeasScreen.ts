@@ -1,24 +1,37 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Pressable, Segmented } from "@effect/ui-native/kit";
+import { Alert, Pressable } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
+import { nativeButtons } from "../../ui/native";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  row,
-  scrollBody,
-  section,
-} from "../kit";
-import { ideaMap } from "./ideaMap";
-import { ideaKindLabel, plainToHtml, shortDate } from "./noteText";
+  emptyState,
+  hairline,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  symbol,
+  text,
+  title,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
+import { edgePhrase, ideaLegend, ideaMap, ideaSlots, rowSpan } from "./ideaMap";
+import { ideaKindLabel, ideaSymbol, plainToHtml } from "./noteText";
+import {
+  type Child,
+  capsuleSearch,
+  deskButton,
+  editorSheet,
+  iconButton,
+  inkAt,
+  longDate,
+  penColor,
+  symbolLine,
+} from "./paper";
 
 const IdeaRef = Schema.Struct({
   key: Schema.String,
@@ -105,16 +118,22 @@ const EdgePair = Schema.Struct({
   bVia: Schema.NullOr(Schema.String),
 });
 
-const Offset = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+const Connection = Schema.Struct({
+  a: Schema.String,
+  b: Schema.String,
+  explain: Schema.Boolean,
+});
 
-const origin = { x: 0, y: 0 };
+export const IdeasEvents = UiSchema.TaggedEnum({ ShowList: {} });
 
 const Message = UiSchema.TaggedEnum({
-  ShowMode: { map: Schema.Boolean },
-  MapPanStarted: {},
-  MapPanned: { dx: Schema.Finite, dy: Schema.Finite },
-  ZoomMap: { factor: Schema.Finite },
-  RecentreMap: {},
+  Returned: {},
+  CanvasSized: { width: Schema.Finite },
+  OpenConnection: { connection: Connection },
+  CloseConnection: {},
+  AskCloseCompose: {},
+  DiscardDecision: { discard: Schema.Boolean },
+  ShowList: {},
   Load: {
     target: Schema.NullOr(IdeaRef),
     pin: Schema.NullOr(Schema.String),
@@ -145,14 +164,12 @@ const Message = UiSchema.TaggedEnum({
   LinkChanged: {},
   LinkFailed: { message: Schema.String },
   StartCompose: { prompt: Schema.NullOr(Schema.String) },
-  CancelCompose: {},
   ChangeDraft: { value: Schema.String },
   SaveConnected: {},
   ConnectedSaved: { pinnedKey: Schema.String },
   ConnectedFailed: { message: Schema.String },
   OpenArticle: { articleId: Schema.String },
   OpenNote: { noteId: Schema.String },
-  OpenNotes: {},
   Back: {},
 });
 
@@ -402,9 +419,41 @@ function upsertEdgeNote(
   return [...notes.filter((item) => item.edgeId !== edgeId), { edgeId, text }];
 }
 
+function edgeBetween(
+  edges: ReadonlyArray<typeof IdeaEdge.Type>,
+  a: string,
+  b: string,
+): typeof IdeaEdge.Type {
+  return (
+    edges.find(
+      (edge) =>
+        (edge.a === a && edge.b === b) || (edge.a === b && edge.b === a),
+    ) ?? { id: `${a}|${b}`, a, b, reasons: [], needsAi: false }
+  );
+}
+
+function pairOf(
+  graph: typeof IdeaGraphResult.Type,
+  edge: typeof IdeaEdge.Type,
+): typeof EdgePair.Type {
+  const via = (key: string) =>
+    graph.nodes.find((node) => node.key === key)?.via ?? null;
+  return {
+    edgeId: edge.id,
+    a: edge.a,
+    b: edge.b,
+    aVia: via(edge.a),
+    bVia: via(edge.b),
+  };
+}
+
 const IdeasView = Native.component({
   name: "IdeasView",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
+  props: Schema.Struct({
+    canGoBack: Schema.Boolean,
+    active: Schema.optionalKey(Schema.Boolean),
+    inTab: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({
     loading: Schema.Boolean,
     loaded: Schema.Boolean,
@@ -430,12 +479,12 @@ const IdeasView = Native.component({
     composeDraft: Schema.String,
     savingCompose: Schema.Boolean,
     composeProblem: Schema.NullOr(Schema.String),
-    map: Schema.Boolean,
-    mapPan: Offset,
-    mapPanFrom: Offset,
-    mapZoom: Schema.Finite,
+    width: Schema.Finite,
+    reservedRows: Schema.Finite,
+    connection: Schema.NullOr(Connection),
   }),
   message: Message,
+  events: IdeasEvents,
   restore: false,
 }).make({
   init: ($) =>
@@ -464,26 +513,74 @@ const IdeasView = Native.component({
       composeDraft: "",
       savingCompose: false,
       composeProblem: null,
-      map: false,
-      mapPan: origin,
-      mapPanFrom: origin,
-      mapZoom: 0.8,
+      width: 370,
+      reservedRows: 3,
+      connection: null,
     }).run(LoadIdea.make({ target: null, pin: null })),
+  onPropsChange: (props, previous) =>
+    props.active === true && previous.active === false
+      ? Message.Returned()
+      : undefined,
   update: {
-    ShowMode: ($, { map }) => $.evolve({ map, mapPan: origin }),
-    MapPanStarted: ($) => $.evolve({ mapPanFrom: $.model.mapPan }),
-    MapPanned: ($, { dx, dy }) =>
-      $.evolve({
-        mapPan: {
-          x: $.model.mapPanFrom.x + dx,
-          y: $.model.mapPanFrom.y + dy,
-        },
-      }),
-    ZoomMap: ($, { factor }) =>
-      $.evolve({
-        mapZoom: Math.min(1.6, Math.max(0.4, $.model.mapZoom * factor)),
-      }),
-    RecentreMap: ($) => $.evolve({ mapPan: origin }),
+    Returned: ($) => {
+      const target = currentRefOf($.model.graph);
+      return $.evolve({ loading: true, problem: null }).run(
+        LoadIdea.make({ target, pin: null }),
+      );
+    },
+    CanvasSized: ($, { width }) =>
+      width > 0 && width !== $.model.width ? $.evolve({ width }) : $,
+    OpenConnection: ($, { connection }) => {
+      const graph = $.model.graph;
+      if (graph === null) return $;
+      const next = $.evolve({ connection, linkProblem: null });
+      const edge = edgeBetween(graph.edges, connection.a, connection.b);
+      return connection.explain && edge.needsAi
+        ? next
+            .evolve({
+              explainingEdgeId: edge.id,
+              edgeProblemId: null,
+              edgeProblem: null,
+            })
+            .run(ExplainIdeaEdge.make({ pair: pairOf(graph, edge) }))
+        : next;
+    },
+    CloseConnection: ($) =>
+      $.model.linking ? $ : $.evolve({ connection: null, linkProblem: null }),
+    AskCloseCompose: ($) => {
+      if ($.model.savingCompose) return $;
+      if ($.model.composeDraft.trim() === "") {
+        return $.evolve({ composing: false, composeProblem: null });
+      }
+      return $.run(
+        Alert.Alert.make({
+          title: "Discard this note?",
+          buttons: [
+            { id: "stay", text: "Keep writing", style: "cancel" },
+            { id: "discard", text: "Discard", style: "destructive" },
+          ],
+        }).pipe(
+          Command.map((pressed) =>
+            Message.DiscardDecision({
+              discard: Result.getOrUndefined(pressed) === "discard",
+            }),
+          ),
+        ),
+      );
+    },
+    DiscardDecision: ($, { discard }) =>
+      discard
+        ? $.evolve({
+            composing: false,
+            composePrompt: null,
+            composeDraft: "",
+            composeProblem: null,
+          })
+        : $,
+    ShowList: ($) =>
+      $.props.inTab === true
+        ? $.emit(IdeasEvents.ShowList())
+        : $.run(Router.push(AppRoute, AppRoute.Notes()).pipe(Command.asNoop)),
     Load: ($, { target, pin }) =>
       $.evolve({
         loading: true,
@@ -498,8 +595,13 @@ const IdeasView = Native.component({
         graph,
         detail,
         linkProblem: null,
-        mapPan:
-          graph.centre === $.model.graph?.centre ? $.model.mapPan : origin,
+        reservedRows:
+          graph.centre === null
+            ? $.model.reservedRows
+            : Math.max(
+                $.model.reservedRows,
+                rowSpan(ideaSlots(graph.centre, graph.nodes, graph.edges)),
+              ),
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({
@@ -679,6 +781,7 @@ const IdeasView = Native.component({
       return $.evolve({
         linking: false,
         linkProblem: null,
+        connection: null,
         loading: true,
       }).run(LoadIdea.make({ target, pin: null }));
     },
@@ -693,14 +796,6 @@ const IdeasView = Native.component({
         composePrompt: prompt,
         composeProblem: null,
       }),
-    CancelCompose: ($) =>
-      $.model.savingCompose
-        ? $
-        : $.evolve({
-            composing: false,
-            composePrompt: null,
-            composeProblem: null,
-          }),
     ChangeDraft: ($, { value }) =>
       $.evolve({
         composeDraft: value,
@@ -750,430 +845,540 @@ const IdeasView = Native.component({
           Command.asNoop,
         ),
       ),
-    OpenNotes: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.Notes()).pipe(Command.asNoop)),
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
   },
   view: (h, model) => {
     const trimmedQuery = model.query.trim();
     const graph = model.graph;
-    const centreKey = graph?.centre ?? null;
-    const centreNode =
-      graph && centreKey !== null
-        ? (graph.nodes.find((node) => node.key === centreKey) ?? null)
+    const centre =
+      graph?.nodes.find((node) => node.key === graph.centre) ?? null;
+    const detail =
+      model.detail !== null && model.detail.key === centre?.key
+        ? model.detail
         : null;
-    const nodeByKey = new Map(
-      (graph?.nodes ?? []).map((node) => [node.key, node]),
-    );
-    const edgeNoteMap = new Map(
+    const edgeNotes = new Map(
       model.edgeNotes.map((note) => [note.edgeId, note.text]),
     );
-    const connectedNodes =
-      graph && centreKey !== null
-        ? graph.nodes
-            .filter((node) => node.key !== centreKey)
-            .sort((a, b) => a.hop - b.hop)
-        : [];
-    const centreNoteId =
-      centreNode !== null && centreNode.kind === "note"
-        ? centreNode.key.slice("note:".length)
-        : null;
+    const labelOf = (node: typeof IdeaNode.Type) =>
+      node.label === "" ? ideaKindLabel(node.kind) : node.label;
+    const focus = (node: {
+      readonly key: string;
+      readonly via?: string | null;
+    }) => Message.Focus({ target: { key: node.key, via: node.via ?? null } });
 
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Idea map"),
+    const nodeButton = (node: {
+      readonly key: string;
+      readonly kind: string;
+      readonly label: string;
+      readonly via?: string | null;
+    }) =>
+      Pressable(h, {
+        props: { pressedStyle: { opacity: 0.55 } },
+        onPress: focus(node),
+      })
+        .key(`idea-${node.key}`)
+        .prop("testID", `idea-${node.key}`)
+        .prop("accessible", true)
+        .prop("role", "button")
+        .prop(
+          "accessibilityLabel",
+          `${ideaKindLabel(node.kind)}, ${node.label}`,
+        )
+        .style({
+          flex: 1,
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+        })
+        .children(
+          h.view
+            .style({ flex: 1, gap: 4 })
+            .children(
+              symbolLine(h, ideaSymbol(node.kind), ideaKindLabel(node.kind)),
+              text(h, node.label, { ...type.body, fontFamily: serif }),
+            ),
+          symbol(h, "chevron.right", { size: 12, color: theme.muted }),
+        );
+
+    const panel = (words: ReadonlyArray<Child<typeof Message.Type>>) =>
+      h.view
+        .style({
+          gap: 12,
+          padding: 14,
+          backgroundColor: theme.surface,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: inkAt(0.14),
+        })
+        .children(...words);
+
+    const heading = (node: typeof IdeaNode.Type) =>
+      symbolLine(h, ideaSymbol(node.kind), ideaKindLabel(node.kind), {
+        fontSize: 15,
+        fontWeight: "500",
+      });
+
+    const bodyStyle = (kind: string) => ({
+      fontSize: 17,
+      lineHeight: 27,
+      ...(kind === "answer" ? {} : { fontFamily: serif }),
+    });
+
+    const idea = (node: typeof IdeaNode.Type) => {
+      if (detail === null) {
+        return panel([
+          heading(node),
+          text(h, labelOf(node), bodyStyle(node.kind)),
+          h.view.style({
+            height: 14,
+            maxWidth: 220,
+            borderRadius: 6,
+            backgroundColor: theme.chip,
+          }),
+        ]);
+      }
+      const noteId =
+        node.kind === "note" ? node.key.slice("note:".length) : null;
+      const words = text(h, detail.text, bodyStyle(node.kind)).prop(
+        "selectable",
+        true,
+      );
+      return panel([
         h.view
-          .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
+          .style({ flexDirection: "row", alignItems: "center", gap: 8 })
           .children(
-            model.history.length > 0 &&
-              button(h, "Previous idea", Message.GoPrevious(), {
-                disabled: model.loading,
-              }),
-            model.forwardHistory.length > 0 &&
-              button(h, "Next idea", Message.GoNext(), {
-                disabled: model.loading,
-              }),
-            button(h, "Notes list", Message.OpenNotes()),
-          ),
-        h.view.style({ gap: 8 }).children(
-          h.input
-            .value(model.query)
-            .placeholder("Find an idea")
-            .prop("returnKeyType", "search")
-            .prop("autoCapitalize", "none")
-            .prop("autoCorrect", false)
-            .prop("accessibilityLabel", "Find an idea")
-            .style(inputStyle)
-            .on("input", ({ value }) => Message.ChangeQuery({ value })),
-          model.query.length > 0 &&
-            button(h, "Clear search", Message.ClearQuery()),
-        ),
-        trimmedQuery.length > 0
-          ? h.view.style({ gap: 10 }).children(
-              trimmedQuery.length < 2 &&
-                caption(h, "Type at least two characters."),
-              model.searching && caption(h, "Finding ideas..."),
-              model.searchProblem !== null && alert(h, model.searchProblem),
-              model.searchProblem !== null &&
-                button(h, "Try again", Message.RetrySearch()),
-              !model.searching &&
-                model.searchProblem === null &&
-                trimmedQuery.length >= 2 &&
-                model.searchedQuery === trimmedQuery &&
-                model.searchHits.length === 0 &&
-                caption(h, "No matching ideas."),
-              ...model.searchHits.map((hit) =>
-                row(h, {
-                  id: `idea-hit-${hit.key}`,
-                  note: ideaKindLabel(hit.kind),
-                  title: hit.label,
-                  onPress: Message.Focus({
-                    target: { key: hit.key, via: hit.via ?? null },
-                  }),
-                }),
-              ),
-            )
-          : h.view.style({ gap: 16 }).children(
-              centreNode !== null &&
-                Segmented(h, {
-                  props: {
-                    segments: ["List", "Map"],
-                    selected: model.map ? 1 : 0,
+            h.view.style({ flex: 1 }).children(heading(node)),
+            noteId !== null &&
+              nativeButtons(h, {
+                id: "idea-more",
+                items: [
+                  {
+                    id: "more",
+                    symbol: "ellipsis",
+                    label: "More note actions",
+                    menu: [
+                      {
+                        items: [
+                          {
+                            id: "edit",
+                            title: "Edit note",
+                            symbol: "pencil",
+                          },
+                        ],
+                      },
+                    ],
                   },
-                  onChange: ({ index }) =>
-                    Message.ShowMode({ map: index === 1 }),
-                }).prop("testID", "ideas-mode"),
-              model.loading && caption(h, "Opening ideas..."),
-              model.problem !== null && alert(h, model.problem),
-              model.problem !== null &&
-                button(
-                  h,
-                  "Try again",
-                  Message.Load({ target: model.requestedTarget, pin: null }),
-                ),
-              model.loaded &&
-                !model.loading &&
-                model.problem === null &&
-                centreNode === null &&
-                caption(
-                  h,
-                  "No ideas yet. Write a note as you read, or search for a highlight or a kept answer.",
-                ),
-              model.map &&
-                graph !== null &&
-                centreNode !== null &&
-                ideaMap(h, {
-                  centreKey: centreNode.key,
-                  nodes: graph.nodes,
-                  edges: graph.edges,
-                  pan: model.mapPan,
-                  zoom: model.mapZoom,
-                  onSelect: (node) =>
-                    node.key === centreNode.key
-                      ? Message.RecentreMap()
-                      : Message.Focus({
-                          target: { key: node.key, via: node.via ?? null },
-                        }),
-                  onPanStart: Message.MapPanStarted(),
-                  onPanMove: (dx, dy) => Message.MapPanned({ dx, dy }),
-                  onZoomIn: Message.ZoomMap({ factor: 1.25 }),
-                  onZoomOut: Message.ZoomMap({ factor: 0.8 }),
-                  onRecentre: Message.RecentreMap(),
+                ],
+                onSelect: () => Message.OpenNote({ noteId }),
+              }),
+          ),
+        typeof detail.prompt === "string" &&
+          detail.prompt !== "" &&
+          text(h, detail.prompt, { fontSize: 16 }, theme.muted),
+        typeof detail.quote === "string" &&
+          detail.quote !== "" &&
+          text(
+            h,
+            detail.quote,
+            { ...type.body, fontStyle: "italic" },
+            theme.muted,
+          ),
+        node.kind === "note"
+          ? h.view
+              .style({
+                borderLeftWidth: 2,
+                borderColor: penColor(),
+                paddingLeft: 10,
+              })
+              .children(words)
+          : words,
+        detail.filePath !== null &&
+          text(h, detail.filePath, type.caption, theme.muted),
+        text(h, longDate(detail.createdAt), type.caption, theme.muted),
+        detail.articleId !== null &&
+          Pressable(h, {
+            props: { pressedStyle: { opacity: 0.55 } },
+            onPress: Message.OpenArticle({ articleId: detail.articleId }),
+          })
+            .prop("accessible", true)
+            .prop("role", "button")
+            .prop("accessibilityLabel", detail.articleTitle ?? "Open article")
+            .style({ minHeight: 44, justifyContent: "center" })
+            .children(
+              symbolLine(
+                h,
+                "book.pages",
+                detail.articleTitle ?? "Open article",
+                type.body,
+                theme.ink,
+              ),
+            ),
+        detail.canWrite &&
+          h.view
+            .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
+            .children(
+              node.kind !== "article" &&
+                deskButton(h, {
+                  label: "Reply",
+                  symbol: "arrowshape.turn.up.left",
+                  onPress: Message.StartCompose({ prompt: detail.text }),
                 }),
-              centreNode !== null &&
-                h.view
-                  .style({
-                    gap: 10,
-                    padding: 16,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                    borderRadius: 12,
-                  })
-                  .children(
-                    caption(
-                      h,
-                      `${ideaKindLabel(centreNode.kind)} · ${shortDate(model.detail?.createdAt ?? centreNode.createdAt)}`,
-                    ),
-                    model.detail !== null &&
-                      model.detail.prompt !== undefined &&
-                      model.detail.prompt !== null &&
-                      model.detail.prompt.length > 0 &&
-                      caption(h, model.detail.prompt),
-                    model.detail !== null &&
-                      model.detail.quote !== undefined &&
-                      model.detail.quote !== null &&
-                      model.detail.quote.length > 0 &&
-                      h.text
-                        .style({
-                          color: colors.soft,
-                          fontSize: 15,
-                          lineHeight: 22,
-                          fontStyle: "italic",
-                        })
-                        .children(model.detail.quote),
-                    body(
-                      h,
-                      model.detail !== null
-                        ? model.detail.text
-                        : centreNode.label,
-                    ),
-                    model.detail !== null &&
-                      model.detail.filePath !== null &&
-                      caption(h, model.detail.filePath),
-                    h.view
-                      .style({
-                        flexDirection: "row",
-                        flexWrap: "wrap",
-                        gap: 10,
-                      })
-                      .children(
-                        model.detail !== null &&
-                          model.detail.articleId !== null &&
-                          button(
-                            h,
-                            model.detail.articleTitle ?? "Open article",
-                            Message.OpenArticle({
-                              articleId: model.detail.articleId,
-                            }),
-                          ),
-                        centreNoteId !== null &&
-                          button(
-                            h,
-                            "Edit note",
-                            Message.OpenNote({ noteId: centreNoteId }),
-                          ),
-                        model.detail !== null &&
-                          model.detail.canWrite &&
-                          centreNode.kind !== "article" &&
-                          button(
-                            h,
-                            "Reply",
-                            Message.StartCompose({
-                              prompt: model.detail.text,
-                            }),
-                          ),
-                        model.detail !== null &&
-                          model.detail.canWrite &&
-                          button(
-                            h,
-                            "New connected note",
-                            Message.StartCompose({ prompt: null }),
-                          ),
-                      ),
-                    model.detail !== null &&
-                      !model.detail.canWrite &&
-                      centreNode.kind === "vault" &&
-                      caption(
-                        h,
-                        "You can write beside a vault note once it connects to an article.",
-                      ),
-                  ),
-              model.composing &&
-                centreNode !== null &&
-                h.view
-                  .style({
-                    gap: 10,
-                    padding: 16,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                    borderRadius: 10,
-                  })
-                  .children(
-                    section(
-                      h,
-                      model.composePrompt !== null ? "Reply" : "Connected note",
-                    ),
-                    model.composePrompt !== null &&
-                      h.text
-                        .prop("numberOfLines", 3)
-                        .style({
-                          color: colors.soft,
-                          fontSize: 14,
-                          lineHeight: 20,
-                        })
-                        .children(model.composePrompt),
-                    h.input
-                      .value(model.composeDraft)
-                      .placeholder("Write your connected note")
-                      .prop("multiline", true)
-                      .prop("editable", !model.savingCompose)
-                      .prop("accessibilityLabel", "Connected note")
-                      .style({
-                        ...inputStyle,
-                        minHeight: 110,
-                        textAlignVertical: "top",
-                      })
-                      .on("input", ({ value }) =>
-                        Message.ChangeDraft({ value }),
-                      ),
-                    model.savingCompose && caption(h, "Saving..."),
-                    model.composeProblem !== null &&
-                      alert(h, model.composeProblem),
-                    model.composeProblem !== null &&
-                      button(h, "Try again", Message.SaveConnected(), {
-                        disabled: model.savingCompose,
-                      }),
-                    h.view.style({ flexDirection: "row", gap: 10 }).children(
-                      button(h, "Save", Message.SaveConnected(), {
-                        primary: true,
-                        disabled:
-                          model.savingCompose ||
-                          model.composeDraft.trim().length === 0,
-                      }),
-                      button(h, "Cancel", Message.CancelCompose(), {
-                        disabled: model.savingCompose,
-                      }),
-                    ),
-                  ),
-              model.linkProblem !== null && alert(h, model.linkProblem),
-              centreNode !== null &&
-                connectedNodes.length === 0 &&
-                !model.loading &&
-                caption(
-                  h,
-                  "No connections yet. Write a connected note to start a thread here.",
-                ),
-              !model.map &&
-                centreNode !== null &&
-                connectedNodes.length > 0 &&
-                h.view.style({ gap: 12 }).children(
-                  section(h, "Connections"),
-                  ...connectedNodes.map((node) => {
-                    const edges = (graph?.edges ?? []).filter(
-                      (edge) =>
-                        (edge.a === node.key && edge.b === centreNode.key) ||
-                        (edge.b === node.key && edge.a === centreNode.key) ||
-                        (node.hop > 1 &&
-                          (edge.a === node.key || edge.b === node.key)),
-                    );
-                    return h.view
-                      .key(`node-${node.key}`)
-                      .style({
-                        gap: 8,
-                        paddingBottom: 14,
-                        borderBottomWidth: 1,
-                        borderColor: colors.line,
-                      })
-                      .children(
-                        Pressable(h, {
-                          props: { pressedStyle: { opacity: 0.7 } },
-                          onPress: Message.Focus({
-                            target: { key: node.key, via: node.via ?? null },
-                          }),
-                        })
-                          .prop("role", "button")
-                          .style({ gap: 4 })
-                          .children(
-                            caption(
-                              h,
-                              node.hop > 1
-                                ? `${ideaKindLabel(node.kind)} · Further out`
-                                : ideaKindLabel(node.kind),
-                            ),
-                            h.text
-                              .style({
-                                color: colors.ink,
-                                fontSize: 18,
-                                fontWeight: "600",
-                              })
-                              .children(node.label),
-                          ),
-                        ...edges.map((edge) => {
-                          const otherKey =
-                            edge.a === node.key ? edge.b : edge.a;
-                          const otherNode = nodeByKey.get(otherKey) ?? null;
-                          const isLinked = edge.reasons.some(
-                            (reason) => reason.type === "linked",
-                          );
-                          const explainedText =
-                            edgeNoteMap.get(edge.id) ?? null;
-                          const isExplaining =
-                            model.explainingEdgeId === edge.id;
-                          const hasExplainError =
-                            model.edgeProblemId === edge.id &&
-                            model.edgeProblem !== null;
-                          const nodeA = nodeByKey.get(edge.a);
-                          const nodeB = nodeByKey.get(edge.b);
-                          const pair = {
-                            edgeId: edge.id,
-                            a: edge.a,
-                            b: edge.b,
-                            aVia: nodeA?.via ?? null,
-                            bVia: nodeB?.via ?? null,
-                          };
-                          const reasonSummary = edge.reasons
-                            .map((reason) => reason.text)
-                            .join(" · ");
-                          const headingLabel =
-                            otherKey === centreNode.key
-                              ? reasonSummary
-                              : `Linked to ${otherNode?.label ?? "another idea"}${reasonSummary.length > 0 ? ` · ${reasonSummary}` : ""}`;
+              deskButton(h, {
+                label: "New connected note",
+                symbol: "square.and.pencil",
+                onPress: Message.StartCompose({ prompt: null }),
+              }),
+            ),
+        !detail.canWrite &&
+          node.kind === "vault" &&
+          text(
+            h,
+            "You can write beside a vault note once it connects to an article.",
+            { fontSize: 16 },
+            theme.muted,
+          ),
+      ]);
+    };
 
-                          return h.view
-                            .key(`edge-${edge.id}-${node.key}`)
-                            .style({
-                              gap: 6,
-                              paddingLeft: 12,
-                              borderLeftWidth: 2,
-                              borderColor: colors.line,
-                            })
-                            .children(
-                              headingLabel.length > 0 &&
-                                caption(h, headingLabel),
-                              explainedText !== null && body(h, explainedText),
-                              isExplaining &&
-                                caption(h, "Looking at both ideas..."),
-                              hasExplainError &&
-                                model.edgeProblem !== null &&
-                                alert(h, model.edgeProblem),
-                              h.view
-                                .style({
-                                  flexDirection: "row",
-                                  flexWrap: "wrap",
-                                  gap: 10,
-                                })
-                                .children(
-                                  edge.needsAi &&
-                                    explainedText === null &&
-                                    button(
-                                      h,
-                                      hasExplainError
-                                        ? "Try again"
-                                        : "Why these connect",
-                                      Message.ExplainEdge({ pair }),
-                                      { disabled: isExplaining },
-                                    ),
-                                  isLinked
-                                    ? button(
-                                        h,
-                                        "Remove link",
-                                        Message.AskRemoveLink({
-                                          a: edge.a,
-                                          b: edge.b,
-                                        }),
-                                        {
-                                          danger: true,
-                                          disabled: model.linking,
-                                        },
-                                      )
-                                    : button(
-                                        h,
-                                        "Keep this link",
-                                        Message.KeepLink({
-                                          a: edge.a,
-                                          b: edge.b,
-                                        }),
-                                        { disabled: model.linking },
-                                      ),
-                                ),
-                            );
+    const connections = (
+      current: typeof IdeaNode.Type,
+      map: typeof IdeaGraphResult.Type,
+    ) =>
+      h.view.style({ gap: 10 }).children(
+        title(h, "Connections", { ...type.headline, paddingTop: 4 }),
+        ...map.nodes
+          .filter((node) => node.key !== current.key)
+          .map((node) =>
+            h.view
+              .key(`node-${node.key}`)
+              .style({ gap: 2 })
+              .children(
+                h.view
+                  .style({ flexDirection: "row", alignItems: "center", gap: 8 })
+                  .children(
+                    nodeButton(node),
+                    nativeButtons(h, {
+                      id: `connect-${node.key}`,
+                      items: [
+                        {
+                          id: "connect",
+                          symbol: "link",
+                          label: `Connect ${node.label} to another idea`,
+                          menu: [
+                            {
+                              items: map.nodes
+                                .filter((other) => other.key !== node.key)
+                                .map((other) => ({
+                                  id: other.key,
+                                  title: labelOf(other),
+                                })),
+                            },
+                          ],
+                        },
+                      ],
+                      onSelect: (id) =>
+                        Message.OpenConnection({
+                          connection: { a: node.key, b: id, explain: false },
                         }),
+                    }),
+                  ),
+                ...map.edges
+                  .filter(
+                    (edge) =>
+                      (edge.a === current.key ? edge.b : edge.a) === node.key,
+                  )
+                  .map((edge) => {
+                    const otherKey = edge.a === node.key ? edge.b : edge.a;
+                    const other = map.nodes.find(
+                      (item) => item.key === otherKey,
+                    );
+                    const words = [
+                      otherKey === current.key
+                        ? "Why these connect"
+                        : `Connection to ${other?.label ?? "another idea"}`,
+                      edgePhrase(edge),
+                    ]
+                      .filter((part) => part !== "")
+                      .join(" · ");
+                    return Pressable(h, {
+                      props: { pressedStyle: { opacity: 0.55 } },
+                      onPress: Message.OpenConnection({
+                        connection: { a: edge.a, b: edge.b, explain: true },
+                      }),
+                    })
+                      .key(`edge-${edge.id}`)
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", words)
+                      .style({ minHeight: 44, justifyContent: "center" })
+                      .children(
+                        symbolLine(
+                          h,
+                          "link",
+                          words,
+                          type.subheadline,
+                          theme.ink,
+                        ),
                       );
                   }),
-                ),
+                hairline(h),
+              ),
+          ),
+      );
+
+    const results = () =>
+      h.view.style({ gap: 14 }).children(
+        trimmedQuery.length < 2 &&
+          text(h, "Type at least two characters.", type.body, theme.muted),
+        model.searching && loading(h, "Finding ideas"),
+        model.searchProblem !== null &&
+          problem(h, "Couldn’t search your ideas. Check your connection.", {
+            onPress: Message.RetrySearch(),
+          }),
+        !model.searching &&
+          model.searchProblem === null &&
+          trimmedQuery.length >= 2 &&
+          model.searchedQuery === trimmedQuery &&
+          model.searchHits.length === 0 &&
+          emptyState(h, {
+            symbol: "magnifyingglass",
+            title: `No results for “${trimmedQuery}”`,
+            detail: "Check the spelling, or try other words.",
+          }),
+        trimmedQuery.length >= 2 &&
+          !model.searching &&
+          h.view
+            .style({ gap: 10 })
+            .children(
+              ...model.searchHits.map((hit) =>
+                h.view
+                  .key(`hit-${hit.key}`)
+                  .style({ flexDirection: "row" })
+                  .children(nodeButton(hit)),
+              ),
             ),
-      ),
+      );
+
+    const map = () => {
+      if (graph === null || centre === null) {
+        if (model.loading) {
+          return h.view
+            .style({ minHeight: 220, alignItems: "center", paddingTop: 80 })
+            .children(loading(h, "Opening ideas"));
+        }
+        return (
+          model.problem === null &&
+          model.loaded &&
+          emptyState(h, {
+            symbol: "pencil.line",
+            title: "No notes yet",
+            detail:
+              "Write a note as you read, or search for a highlight or a kept answer.",
+          })
+        );
+      }
+      return h.view.style({ gap: 14 }).children(
+        graph.nodes.length > 1 &&
+          ideaMap(h, {
+            centreKey: centre.key,
+            nodes: graph.nodes,
+            edges: graph.edges,
+            width: model.width,
+            minRows: model.reservedRows,
+            onSelect: (node) =>
+              node.key === centre.key ? Message.CloseConnection() : focus(node),
+            onSized: (width) => Message.CanvasSized({ width }),
+          }),
+        idea(centre),
+        detail !== null &&
+          graph.nodes.length === 1 &&
+          detail.canWrite &&
+          text(
+            h,
+            "Write a connected note to start a thread here.",
+            type.body,
+            theme.muted,
+          ),
+        graph.nodes.length > 1 && connections(centre, graph),
+        graph.nodes.length > 1 && ideaLegend(h, graph.nodes),
+      );
+    };
+
+    const compose = () => {
+      if (!model.composing || centre === null) return false;
+      return editorSheet(h, {
+        title: model.composePrompt === null ? "Connected note" : "Reply",
+        closeTitle: "Close",
+        onClose: Message.AskCloseCompose(),
+        dismissible: !model.savingCompose && model.composeDraft.trim() === "",
+        save: {
+          disabled: model.savingCompose || model.composeDraft.trim() === "",
+          onPress: Message.SaveConnected(),
+        },
+        children: [
+          text(
+            h,
+            model.composePrompt ?? centre.label,
+            { ...type.body, fontFamily: serif },
+            theme.muted,
+          ).prop("numberOfLines", 6),
+          h.input
+            .value(model.composeDraft)
+            .prop("placeholder", "Your note")
+            .prop("placeholderTextColor", theme.muted)
+            .prop("multiline", true)
+            .prop("autoFocus", true)
+            .prop("editable", !model.savingCompose)
+            .prop("accessibilityLabel", "Your note")
+            .on("input", ({ value }) => Message.ChangeDraft({ value }))
+            .style({
+              minHeight: 140,
+              padding: 16,
+              borderRadius: 14,
+              backgroundColor: theme.chip,
+              color: theme.ink,
+              fontSize: 17,
+              textAlignVertical: "top",
+            }),
+          model.savingCompose && loading(h, "Saving"),
+          model.composeProblem !== null &&
+            problem(h, model.composeProblem, {
+              onPress: Message.SaveConnected(),
+              disabled: model.savingCompose,
+            }),
+        ],
+      });
+    };
+
+    const connect = () => {
+      const chosen = model.connection;
+      if (chosen === null || graph === null) return false;
+      const edge = edgeBetween(graph.edges, chosen.a, chosen.b);
+      const a = graph.nodes.find((node) => node.key === edge.a);
+      const b = graph.nodes.find((node) => node.key === edge.b);
+      if (a === undefined || b === undefined) return false;
+      const linked = edge.reasons.some((reason) => reason.type === "linked");
+      const explanation = edgeNotes.get(edge.id);
+      const failed =
+        model.edgeProblemId === edge.id && model.edgeProblem !== null;
+      const asked =
+        explanation !== undefined ||
+        failed ||
+        model.explainingEdgeId === edge.id;
+      const save = linked
+        ? Message.AskRemoveLink({ a: edge.a, b: edge.b })
+        : Message.KeepLink({ a: edge.a, b: edge.b });
+      const idea = { fontFamily: serif, fontSize: 20 };
+      return editorSheet(h, {
+        title:
+          chosen.explain && edge.reasons.length > 0
+            ? "Why these connect"
+            : "Connect ideas",
+        closeTitle: "Close",
+        onClose: Message.CloseConnection(),
+        dismissible: !model.linking,
+        children: [
+          text(h, a.label, idea),
+          symbol(h, "link", { color: theme.muted }),
+          text(h, b.label, idea),
+          hairline(h),
+          edge.needsAi && !asked
+            ? deskButton(h, {
+                label: "Why these connect",
+                onPress: Message.ExplainEdge({ pair: pairOf(graph, edge) }),
+              })
+            : edge.needsAi
+              ? explanation !== undefined
+                ? text(h, explanation).prop("selectable", true)
+                : failed
+                  ? problem(h, "Couldn’t explain this link. Try again.", {
+                      onPress: Message.ExplainEdge({
+                        pair: pairOf(graph, edge),
+                      }),
+                    })
+                  : loading(h, "Looking at both ideas")
+              : h.view
+                  .style({ gap: 10 })
+                  .children(
+                    ...edge.reasons.map((reason, index) =>
+                      text(h, reason.text).key(`reason-${index}`),
+                    ),
+                  ),
+          deskButton(h, {
+            label: linked ? "Remove link" : "Keep this link",
+            ...(linked ? { danger: true } : { symbol: "link", primary: true }),
+            disabled: model.linking,
+            onPress: save,
+          }),
+          model.linking && loading(h, "Saving"),
+          model.linkProblem !== null &&
+            problem(h, model.linkProblem, { onPress: save }),
+        ],
+      });
+    };
+
+    const history =
+      trimmedQuery === "" &&
+      (model.history.length > 0 || model.forwardHistory.length > 0);
+
+    return screen(h).children(
+      topBar(h, {
+        title: "Map of ideas",
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        trailing: [{ id: "list", symbol: "list.bullet", label: "Notes list" }],
+        onPress: () => Message.ShowList(),
+      }),
+      screenScroll(h, { gap: 14 })
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: 96,
+          gap: 14,
+        })
+        .children(
+          h.view
+            .style({ flexDirection: "row", alignItems: "center", gap: 6 })
+            .children(
+              history &&
+                model.history.length > 0 &&
+                iconButton(h, {
+                  symbol: "arrow.uturn.backward",
+                  label: "Previous idea",
+                  onPress: Message.GoPrevious(),
+                  disabled: model.loading,
+                }),
+              history &&
+                model.forwardHistory.length > 0 &&
+                iconButton(h, {
+                  symbol: "arrow.uturn.forward",
+                  label: "Next idea",
+                  onPress: Message.GoNext(),
+                  disabled: model.loading,
+                }),
+              capsuleSearch(h, {
+                id: "idea-search",
+                value: model.query,
+                placeholder: "Find an idea",
+                ...(model.loading && graph !== null
+                  ? { busy: "Updating map" }
+                  : {}),
+                onInput: (value) => Message.ChangeQuery({ value }),
+                onClear: Message.ClearQuery(),
+              }),
+            ),
+          trimmedQuery === "" &&
+            model.problem !== null &&
+            problem(h, model.problem, {
+              onPress: Message.Load({
+                target: model.requestedTarget,
+                pin: null,
+              }),
+            }),
+          trimmedQuery === "" ? map() : results(),
+        ),
+      compose(),
+      connect(),
     );
   },
 });

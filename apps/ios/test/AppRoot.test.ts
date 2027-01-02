@@ -370,7 +370,7 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
         yield* play.fire(openServer, "press");
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText("Checking server…");
@@ -426,17 +426,17 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${serverA.serverOrigin}.`);
         expect(platform.authRequests).toEqual([]);
 
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         expect(router.location().url).toBe("/sign-in");
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverA.serverOrigin}`);
+          .toHaveText(`${serverA.serverOrigin}`);
         expect(platform.authRequests).toEqual([]);
 
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
@@ -445,7 +445,7 @@ it.effect(
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -478,11 +478,7 @@ it.effect(
         yield* play
           .expect(Locator.testId("active-server"))
           .toHaveText(`Current server: ${serverA.serverOrigin}`);
-        yield* play.fire(
-          Locator.testId("open-current-sign-in"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("open-current-sign-in"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -539,11 +535,11 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverA.serverOrigin}`);
+          .toHaveText(`${serverA.serverOrigin}`);
 
         const firstBinding = yield* host.currentBinding;
         expect(Option.isSome(firstBinding)).toBe(true);
@@ -561,7 +557,7 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverB.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${serverB.serverOrigin}.`);
@@ -569,7 +565,7 @@ it.effect(
         expect(platform.events).not.toContain(`cancelAuth:${stalledId}`);
 
         const eventsBeforeSwitch = platform.events.length;
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
 
         const switchEvents = platform.events.slice(eventsBeforeSwitch);
         const cancelIdx = switchEvents.indexOf(`cancelAuth:${stalledId}`);
@@ -590,14 +586,14 @@ it.effect(
 
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverB.serverOrigin}`);
+          .toHaveText(`${serverB.serverOrigin}`);
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
           value: SYNTHETIC_EMAIL,
         });
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -630,11 +626,7 @@ it.effect(
           .toHaveText("Choose a server first");
         expect(platform.events).toEqual([]);
 
-        yield* play.fire(
-          Locator.testId("sign-in-choose-server"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-choose-server"), "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(desk).toExist();
@@ -675,11 +667,7 @@ it.effect(
         yield* play
           .expect(Locator.testId("sign-in-unavailable-heading"))
           .toHaveText("Choose a server first");
-        yield* play.fire(
-          Locator.testId("sign-in-choose-server"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-choose-server"), "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(desk).toExist();
@@ -707,8 +695,8 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
 
         const binding = yield* host.currentBinding;
         expect(Option.isSome(binding)).toBe(true);
@@ -724,17 +712,13 @@ it.effect(
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
         expect((yield* session.currentState)._tag).toBe("Authenticating");
 
-        yield* play.fire(
-          Locator.testId("sign-in-back-to-password"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("Your reading desk");
@@ -751,7 +735,7 @@ it.effect(
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
@@ -766,30 +750,22 @@ it.effect(
 
         // 3) Re-opening sign-in and completing with a recovery code still succeeds.
         yield* play.fire(openServer, "press");
-        yield* play.fire(
-          Locator.testId("open-current-sign-in"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("open-current-sign-in"), "press");
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
           value: SYNTHETIC_EMAIL,
         });
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
-        yield* play.fire(
-          Locator.testId("sign-in-use-recovery"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-use-recovery"), "press");
         yield* play.fire(Locator.testId("sign-in-code"), "input", {
           value: "SYNTH-RECOV-7777",
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");

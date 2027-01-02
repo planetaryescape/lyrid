@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { AppState, Button, SafeArea } from "@effect/ui-native/kit";
+import { AppState } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { DiscoveredServer } from "../discovery/MobileServerConfig";
@@ -17,6 +17,16 @@ import {
   serverActivationFailureText,
   serverActivationResultFields,
 } from "./ServerSelection";
+import { nativeButtons } from "../ui/native";
+import {
+  cell,
+  formScroll,
+  pressCell,
+  section,
+} from "../features/settings/rows";
+import { screen, text, title } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
 
 const Status = UiSchema.TaggedEnum({
   Idle: {},
@@ -204,56 +214,61 @@ export const ServerScreen = Native.component({
       model.status._tag === "Activating" ||
       model.status._tag === "ActivationFailed";
 
-    return SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
-      .children(
-        h.scroll.prop("automaticallyAdjustKeyboardInsets", true).children(
-          h.view.style({ padding: 28, gap: 24 }).children(
-            h.text
-              .prop("accessibilityRole", "header")
-              .style({ color: "#252b22", fontSize: 32 })
-              .children("Choose a server"),
-            h.text.children(
-              "Enter the address of your Lyrid server, then check it.",
-            ),
-            SavedServerNotice(h, {
-              key: "saved-server",
-              props: { state: model.savedServer },
+    return screen(h).children(
+      h.view
+        .style({
+          minHeight: 56,
+          paddingHorizontal: 16,
+          flexDirection: "row",
+          alignItems: "center",
+        })
+        .children(
+          h.view.style({ width: 88 }).children(
+            nativeButtons(h, {
+              id: "back-from-server",
+              items: [{ id: "cancel", title: "Cancel", label: "Cancel" }],
+              onPress: () => Message.Leave(),
             }),
-            h.input
-              .prop("testID", "server-address")
-              .prop("accessibilityLabel", "Server address")
-              .prop("value", Redacted.value(model.address))
-              .prop("placeholder", "https://reader.example.com")
-              .prop("keyboardType", "url")
-              .prop("autoCapitalize", "none")
-              .prop("autoCorrect", false)
-              .prop("editable", !isBusy)
-              .prop("maxLength", 2048)
-              .style({
-                padding: 14,
-                borderWidth: 1,
-                borderColor: "#5e6659",
-                borderRadius: 8,
-                color: "#252b22",
-                fontSize: 18,
-              })
-              .on("input", ({ value }) =>
-                Message.AddressChanged({ address: Redacted.make(value) }),
-              ),
-            Button(h, {
-              props: {
-                label: "Use hosted server",
-                bezel: "plain",
-                disabled: isBusy,
-              },
-              onActivate: Message.Hosted(),
-            }).prop("testID", "use-hosted-server"),
-            h.text
-              .prop("testID", "server-status")
-              .prop("role", isAlert ? "alert" : "status")
-              .prop("accessibilityLiveRegion", "polite")
-              .children(
+          ),
+          h.view
+            .style({ flex: 1, alignItems: "center" })
+            .children(title(h, "Choose a server", type.headline)),
+          h.view.style({ width: 88 }),
+        ),
+      formScroll(h).children(
+        SavedServerNotice(h, {
+          key: "saved-server",
+          props: { state: model.savedServer },
+        }),
+        section(
+          h,
+          {
+            id: "address",
+            header: "Reader address",
+            footer:
+              "Enter the web address of a Lyrid server you trust. Sign in with your account on that server. Each server keeps its own library.",
+          },
+          [
+            h.view.children(
+              h.input
+                .prop("testID", "server-address")
+                .prop("accessibilityLabel", "Server address")
+                .prop("value", Redacted.value(model.address))
+                .prop("placeholder", "https://read.example.org")
+                .prop("placeholderTextColor", theme.muted)
+                .prop("keyboardType", "url")
+                .prop("autoCapitalize", "none")
+                .prop("autoCorrect", false)
+                .prop("editable", !isBusy)
+                .prop("maxLength", 2048)
+                .style({ minHeight: 52, color: theme.ink, fontSize: 17 })
+                .on("input", ({ value }) =>
+                  Message.AddressChanged({ address: Redacted.make(value) }),
+                ),
+            ),
+            cell(h).children(
+              text(
+                h,
                 Status.match(model.status, {
                   Idle: () =>
                     "You can keep reading on this device without a server.",
@@ -267,60 +282,73 @@ export const ServerScreen = Native.component({
                   ActivationFailed: ({ reason }) =>
                     serverActivationFailureText[reason],
                 }),
-              ),
-            Button(h, {
-              props: {
-                label:
-                  model.status._tag === "Failed" ? "Retry" : "Check server",
-                disabled: isBusy,
-              },
-              onActivate: Message.Check(),
-            }).prop("testID", "check-server"),
+                type.subheadline,
+                isAlert ? theme.loud : theme.muted,
+              )
+                .prop("testID", "server-status")
+                .prop("role", isAlert ? "alert" : "status")
+                .prop("accessibilityLiveRegion", "polite"),
+            ),
+            pressCell(h, {
+              id: "check-server",
+              testID: "check-server",
+              title:
+                model.status._tag === "Failed" ? "Retry" : "Use this server",
+              disabled: isBusy,
+              onPress: Message.Check(),
+            }),
             canContinueToSignIn &&
-              Button(h, {
-                props: {
-                  label:
-                    model.status._tag === "Activating"
-                      ? "Opening sign-in…"
-                      : "Continue to sign in",
-                  disabled: model.status._tag === "Activating",
-                },
-                onActivate: Message.ContinueToSignIn(),
-              }).prop("testID", "continue-to-sign-in"),
-            model.activeAccount !== null &&
-              !canContinueToSignIn &&
-              h.view.style({ gap: 12 }).children(
-                h.text
-                  .prop("testID", "active-server")
-                  .style({ color: "#5e6659", fontSize: 14 })
-                  .children(
-                    `Current server: ${Redacted.value(model.activeAccount.serverOrigin)}`,
-                  ),
-                Button(h, {
-                  props: {
-                    label: "Open sign-in",
-                    bezel: "plain",
-                    disabled: isBusy,
-                  },
-                  onActivate: Message.OpenCurrentSignIn(),
-                }).prop("testID", "open-current-sign-in"),
-              ),
-            Button(h, {
-              props: {
-                label:
+              pressCell(h, {
+                id: "continue-to-sign-in",
+                testID: "continue-to-sign-in",
+                title:
+                  model.status._tag === "Activating"
+                    ? "Opening sign-in…"
+                    : "Continue to sign in",
+                disabled: model.status._tag === "Activating",
+                onPress: Message.ContinueToSignIn(),
+              }),
+            isBusy &&
+              pressCell(h, {
+                id: "cancel-server-check",
+                testID: "cancel-server-check",
+                title:
                   model.status._tag === "Activating"
                     ? "Cancel"
                     : "Cancel check",
-                disabled: !isBusy,
-              },
-              onActivate: Message.Cancel(),
-            }).prop("testID", "cancel-server-check"),
-            Button(h, {
-              props: { label: "Back", bezel: "plain" },
-              onActivate: Message.Leave(),
-            }).prop("testID", "back-from-server"),
-          ),
+                onPress: Message.Cancel(),
+              }),
+          ],
         ),
-      );
+        section(h, { id: "hosted" }, [
+          pressCell(h, {
+            id: "use-hosted-server",
+            testID: "use-hosted-server",
+            title: `Use ${DEFAULT_SERVER_ORIGIN}`,
+            disabled: isBusy,
+            onPress: Message.Hosted(),
+          }),
+        ]),
+        model.activeAccount !== null &&
+          !canContinueToSignIn &&
+          h.view.style({ gap: 8 }).children(
+            text(
+              h,
+              `Current server: ${Redacted.value(model.activeAccount.serverOrigin)}`,
+              { ...type.footnote, paddingHorizontal: 16 },
+              theme.muted,
+            ).prop("testID", "active-server"),
+            section(h, { id: "current" }, [
+              pressCell(h, {
+                id: "open-current-sign-in",
+                testID: "open-current-sign-in",
+                title: "Open sign-in",
+                disabled: isBusy,
+                onPress: Message.OpenCurrentSignIn(),
+              }),
+            ]),
+          ),
+      ),
+    );
   },
 });

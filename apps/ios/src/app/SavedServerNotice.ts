@@ -1,9 +1,11 @@
 import { Native } from "@effect/ui-native";
-import { Button } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import type { SelectedServerStorageError } from "../discovery/NativeSelectedServerStore";
 import { RetrySavedServer, SavedServerState } from "./SavedServerHost";
+import { textButton } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
 
 const failureText: Readonly<
   Record<SelectedServerStorageError["reason"], string>
@@ -34,11 +36,12 @@ export const SavedServerNotice = Native.component({
   },
   view: (h) => {
     const { state } = h.props;
-    return h.view.style({ gap: 12 }).children(
+    return h.view.style({ gap: 4, paddingHorizontal: 16 }).children(
       h.text
         .prop("testID", "saved-server-status")
         .prop("role", state._tag === "ReadFailed" ? "alert" : "status")
         .prop("accessibilityLiveRegion", "polite")
+        .style({ ...type.footnote, color: theme.muted })
         .children(
           SavedServerState.match(state, {
             Loading: () =>
@@ -50,9 +53,9 @@ export const SavedServerNotice = Native.component({
           }),
         ),
       state._tag === "ReadFailed" &&
-        Button(h, {
-          props: { label: "Retry saved server", bezel: "plain" },
-          onActivate: Message.Retry(),
+        textButton(h, {
+          label: "Retry saved server",
+          onPress: Message.Retry(),
         }).prop("testID", "retry-saved-server"),
     );
   },

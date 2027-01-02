@@ -31,7 +31,10 @@ final class LyridButtons: UIView, EffectUIHostedView {
   required init?(coder: NSCoder) { nil }
 
   override var intrinsicContentSize: CGSize {
-    content?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+    guard let size = content?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) else {
+      return .zero
+    }
+    return CGSize(width: size.width, height: max(44, size.height))
   }
 
   override func layoutSubviews() {
@@ -43,7 +46,8 @@ final class LyridButtons: UIView, EffectUIHostedView {
     for (key, value) in changed { props[key] = value is NSNull ? nil : value }
     content?.removeFromSuperview()
     let items = props["items"] as? [[String: Any]] ?? []
-    let next = props["look"] as? String == "text" ? textMenu(items) : glass(items)
+    let look = props["look"] as? String
+    let next = look == "text" ? textMenu(items) : look == "plain" ? row(items) : glass(items)
     content = next
     addSubview(next)
     invalidateIntrinsicContentSize()
@@ -55,19 +59,7 @@ final class LyridButtons: UIView, EffectUIHostedView {
     effect.isInteractive = true
     let capsule = UIVisualEffectView(effect: effect)
     capsule.cornerConfiguration = .capsule()
-    let stack = UIStackView(arrangedSubviews: items.map { item in
-      var configuration = UIButton.Configuration.plain()
-      configuration.baseForegroundColor = lyridColor(props["ink"])
-      let symbol = item["symbol"] as? String
-      configuration.image = symbol.flatMap { UIImage(systemName: $0) }
-      configuration.preferredSymbolConfigurationForImage = .init(pointSize: 18, weight: .medium)
-      configuration.title = symbol == nil ? item["title"] as? String : nil
-      let button = make(item, configuration)
-      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-      button.widthAnchor.constraint(greaterThanOrEqualToConstant: items.count > 1 ? 52 : 44)
-        .isActive = true
-      return button
-    })
+    let stack = row(items)
     stack.translatesAutoresizingMaskIntoConstraints = false
     capsule.contentView.addSubview(stack)
     NSLayoutConstraint.activate([
@@ -77,6 +69,28 @@ final class LyridButtons: UIView, EffectUIHostedView {
       stack.bottomAnchor.constraint(equalTo: capsule.contentView.bottomAnchor),
     ])
     return capsule
+  }
+
+  private func row(_ items: [[String: Any]]) -> UIStackView {
+    return UIStackView(arrangedSubviews: items.map { item in
+      var configuration = UIButton.Configuration.plain()
+      configuration.baseForegroundColor = lyridColor(props["ink"])
+      let symbol = item["symbol"] as? String
+      configuration.image = symbol.flatMap { UIImage(systemName: $0) }
+      configuration.preferredSymbolConfigurationForImage = .init(pointSize: 18, weight: .medium)
+      configuration.title = symbol == nil ? item["title"] as? String : nil
+      if symbol != nil { configuration.contentInsets = .zero }
+      let button = make(item, configuration)
+      button.heightAnchor.constraint(equalToConstant: 45).isActive = true
+      if items.count > 1 {
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+      } else if symbol != nil {
+        button.widthAnchor.constraint(equalToConstant: 45).isActive = true
+      } else {
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      }
+      return button
+    })
   }
 
   private func textMenu(_ items: [[String: Any]]) -> UIView {
@@ -93,8 +107,9 @@ final class LyridButtons: UIView, EffectUIHostedView {
       attributes: [.font: font, .foregroundColor: lyridColor(props["soft"])]))
     var configuration = UIButton.Configuration.plain()
     configuration.attributedTitle = AttributedString(title)
-    configuration.image = UIImage(systemName: "chevron.up.chevron.down")
-    configuration.preferredSymbolConfigurationForImage = .init(textStyle: .caption2)
+    configuration.image = UIImage(
+      systemName: "chevron.up.chevron.down",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .medium))
     configuration.imagePlacement = .trailing
     configuration.imagePadding = 6
     configuration.contentInsets = .zero
@@ -114,6 +129,7 @@ final class LyridButtons: UIView, EffectUIHostedView {
     if let sections = item["menu"] as? [[String: Any]] {
       button.menu = menu(sections)
       button.showsMenuAsPrimaryAction = true
+      button.preferredMenuElementOrder = .fixed
     } else {
       button.addAction(
         UIAction { [context] _ in context.emit("activate", ["id": id]) }, for: .primaryActionTriggered)
@@ -122,19 +138,36 @@ final class LyridButtons: UIView, EffectUIHostedView {
   }
 
   private func menu(_ sections: [[String: Any]]) -> UIMenu {
-    UIMenu(children: sections.map { section in
-      let actions = (section["items"] as? [[String: Any]] ?? []).map { item -> UIAction in
-        let id = item["id"] as? String ?? ""
-        var attributes: UIMenuElement.Attributes = []
-        if item["destructive"] as? Bool == true { attributes.insert(.destructive) }
-        if item["disabled"] as? Bool == true { attributes.insert(.disabled) }
-        return UIAction(
-          title: item["title"] as? String ?? "",
-          image: (item["symbol"] as? String).flatMap { UIImage(systemName: $0) },
-          attributes: attributes, state: item["checked"] as? Bool == true ? .on : .off
-        ) { [context] _ in context.emit("select", ["id": id]) }
+    UIMenu(children: self.sections(sections))
+  }
+
+  private func sections(_ sections: [[String: Any]]) -> [UIMenu] {
+    sections.map { section in
+      let group = UIMenu(
+        title: section["title"] as? String ?? "", options: .displayInline,
+        children: (section["items"] as? [[String: Any]] ?? []).map(element))
+      switch section["size"] as? String {
+      case "small": group.preferredElementSize = .small
+      case "medium": group.preferredElementSize = .medium
+      default: break
       }
-      return UIMenu(title: section["title"] as? String ?? "", options: .displayInline, children: actions)
-    })
+      return group
+    }
+  }
+
+  private func element(_ item: [String: Any]) -> UIMenuElement {
+    let id = item["id"] as? String ?? ""
+    let title = item["title"] as? String ?? ""
+    let image = (item["symbol"] as? String).flatMap { UIImage(systemName: $0) }
+    if let nested = item["menu"] as? [[String: Any]] {
+      return UIMenu(title: title, image: image, children: sections(nested))
+    }
+    var attributes: UIMenuElement.Attributes = []
+    if item["destructive"] as? Bool == true { attributes.insert(.destructive) }
+    if item["disabled"] as? Bool == true { attributes.insert(.disabled) }
+    return UIAction(
+      title: title, image: image, attributes: attributes,
+      state: item["checked"] as? Bool == true ? .on : .off
+    ) { [context] _ in context.emit("select", ["id": id]) }
   }
 }

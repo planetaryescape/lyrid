@@ -1,27 +1,55 @@
 import type { Native } from "@effect/ui-native";
-import { alert, body, button, caption, colors } from "../kit";
+import { Modal, Pressable } from "@effect/ui-native/kit";
+import {
+  loading,
+  problem,
+  quietButton,
+  symbol,
+  text,
+  textButton,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
+import { sheetBar } from "./libraryPieces";
 import type { Action, Details } from "./ShelfCommands";
 
-function confirmQuestion(action: Action, warning: string | null): string {
+function confirmation(
+  action: Action,
+  book: boolean,
+  warning: string | null,
+): { readonly question: string; readonly answer: string } {
   switch (action) {
     case "delete":
-      return warning ?? "Checking what you saved in it…";
+      return {
+        question: warning ?? "Checking what you saved in it…",
+        answer: book ? "Delete book" : "Delete article",
+      };
     case "unsave":
-      return "Remove this from Saved?";
+      return {
+        question: "Remove this article from Saved?",
+        answer: "Remove from Saved",
+      };
     case "restore":
-      return "Mark it unread? This can reset your reading place.";
-    case "archive":
+      return {
+        question: book
+          ? "Mark the whole book unread? This can reset your chapter progress."
+          : "Start this article again? Your notes will stay.",
+        answer: "Mark unread",
+      };
     case "finish":
+      return { question: "Finish the whole book?", answer: "Finish book" };
+    case "archive":
     case "love":
     case "save":
     case "unlove":
-      return "Do this to the whole book?";
+      return { question: "Archive the whole book?", answer: "Archive book" };
   }
 }
 
-export function rowPanel<M>(
+export function rowSheet<M>(
   h: Native.H<M>,
   panel: {
+    readonly title: string;
     readonly details: Details | null;
     readonly busy: boolean;
     readonly problem: string | null;
@@ -38,59 +66,142 @@ export function rowPanel<M>(
   },
 ) {
   const { details, busy, confirming } = panel;
-  const choice = (label: string, message: M, danger = false) =>
-    button(h, label, message, { disabled: busy, danger });
-  return h.view
-    .style({
-      paddingVertical: 8,
-      gap: 4,
-      borderBottomWidth: 1,
-      borderColor: colors.line,
+  const choice = (label: string, icon: string, message: M, danger = false) =>
+    Pressable(h, {
+      props: { disabled: busy, pressedStyle: { opacity: 0.55 } },
+      onPress: message,
     })
-    .children(
-      panel.problem !== null && alert(h, panel.problem),
-      details === null && panel.problem === null && caption(h, "Checking…"),
-      details === null &&
-        panel.problem !== null &&
-        choice("Try again", messages.retry),
-      busy && caption(h, "Working…"),
-      ...(details === null || confirming !== null
-        ? []
-        : [
-            details.saved
-              ? choice("Remove from Saved", messages.confirm("unsave"))
-              : choice("Save for later", messages.act("save")),
-            details.loved
-              ? choice("Remove from Loved", messages.act("unlove"))
-              : choice("Love", messages.act("love")),
-            ...(details.archived
-              ? [choice("Mark unread", messages.confirm("restore"))]
-              : [
-                  choice(
-                    "Finish",
-                    details.book
-                      ? messages.confirm("finish")
-                      : messages.act("finish"),
-                  ),
-                  choice(
-                    "Archive",
-                    details.book
-                      ? messages.confirm("archive")
-                      : messages.act("archive"),
-                  ),
-                ]),
-            choice("Delete", messages.askDelete, true),
-          ]),
-      confirming !== null &&
-        body(h, confirmQuestion(confirming, panel.warning)),
-      confirming !== null &&
-        (confirming !== "delete" || panel.warning !== null) &&
-        choice(
-          confirming === "delete" ? "Delete for good" : "Yes",
-          messages.act(confirming),
-          true,
+      .key(label)
+      .prop("accessible", true)
+      .prop("role", "button")
+      .prop("accessibilityLabel", label)
+      .style({
+        minHeight: 52,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        borderTopWidth: 1,
+        borderColor: theme.rule,
+      })
+      .children(
+        h.view.style({ width: 28, alignItems: "center" }).children(
+          symbol(h, icon, {
+            size: 19,
+            color: danger ? theme.loud : theme.ink,
+          }),
         ),
-      confirming !== null && choice("Keep", messages.cancel),
-      choice("Close", messages.close),
-    );
+        text(h, label, type.body, danger ? theme.loud : theme.ink),
+      );
+  const asked =
+    confirming === null
+      ? null
+      : confirmation(confirming, details?.book === true, panel.warning);
+  return Modal(h, {
+    presentationStyle: "pageSheet",
+    animationType: "slide",
+    allowSwipeDismissal: !busy,
+    onRequestClose: messages.close,
+  }).children(
+    h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+      sheetBar(h, {
+        title: "Library",
+        cancel: {
+          id: "row-close",
+          label: "Close",
+          disabled: busy,
+          onPress: messages.close,
+        },
+      }),
+      h.scroll.style({ flex: 1 }).children(
+        h.view.style({ padding: 16, gap: 16 }).children(
+          h.view
+            .style({
+              backgroundColor: theme.surface,
+              borderRadius: 26,
+              paddingHorizontal: 18,
+            })
+            .children(
+              text(h, panel.title, {
+                fontFamily: serif,
+                fontSize: 20,
+                paddingVertical: 16,
+              }),
+              ...(details === null || confirming !== null
+                ? []
+                : [
+                    details.saved
+                      ? choice(
+                          "Remove from Saved",
+                          "bookmark.slash",
+                          messages.confirm("unsave"),
+                        )
+                      : choice(
+                          "Save for later",
+                          "bookmark",
+                          messages.act("save"),
+                        ),
+                    details.loved
+                      ? choice(
+                          "Remove from Loved",
+                          "heart.slash",
+                          messages.act("unlove"),
+                        )
+                      : choice("Love", "heart", messages.act("love")),
+                    ...(details.archived
+                      ? [
+                          choice(
+                            "Mark unread",
+                            "arrow.uturn.backward",
+                            messages.confirm("restore"),
+                          ),
+                        ]
+                      : [
+                          choice(
+                            "Finish",
+                            "checkmark",
+                            details.book
+                              ? messages.confirm("finish")
+                              : messages.act("finish"),
+                          ),
+                          choice(
+                            "Archive",
+                            "archivebox",
+                            details.book
+                              ? messages.confirm("archive")
+                              : messages.act("archive"),
+                          ),
+                        ]),
+                    choice("Delete", "trash", messages.askDelete, true),
+                  ]),
+            ),
+          panel.problem !== null &&
+            problem(
+              h,
+              panel.problem,
+              details === null ? { onPress: messages.retry } : undefined,
+            ),
+          details === null &&
+            panel.problem === null &&
+            loading(h, "Checking your shelves"),
+          busy && loading(h, "Updating library"),
+          asked !== null && text(h, asked.question),
+          asked !== null &&
+            confirming !== null &&
+            (confirming !== "delete" || panel.warning !== null) &&
+            quietButton(h, {
+              label: asked.answer,
+              onPress: messages.act(confirming),
+              disabled: busy,
+              danger: true,
+            }),
+          asked !== null &&
+            textButton(h, {
+              label: confirming === "delete" ? "Keep" : "Cancel",
+              onPress: messages.cancel,
+              disabled: busy,
+            }),
+        ),
+      ),
+    ),
+  );
 }

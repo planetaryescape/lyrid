@@ -934,34 +934,26 @@ it.live(
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: password,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
-          yield* play.fire(
-            Locator.testId("sign-in-back-to-password"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: password,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
-          yield* play.fire(
-            Locator.testId("sign-in-use-recovery"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-use-recovery"), "press");
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: recovery,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signed in.");
@@ -1175,7 +1167,7 @@ it.live(
           yield* play.fire(Locator.testId("server-address"), "input", {
             value: `https://reader:${invalidSecret}@${invalidHost}/secret?token=${invalidToken}`,
           });
-          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
             .toHaveText(/without a path, password or query/);
@@ -1184,15 +1176,11 @@ it.live(
           yield* play.fire(Locator.testId("server-address"), "input", {
             value: localOrigin,
           });
-          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
             .toHaveText(`Server ready: ${localOrigin}.`);
-          yield* play.fire(
-            Locator.testId("continue-to-sign-in"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
             .toHaveText(/requires an HTTPS server/);
@@ -1201,15 +1189,11 @@ it.live(
           yield* play.fire(Locator.testId("server-address"), "input", {
             value: httpsOrigin,
           });
-          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
             .toHaveText(`Server ready: ${httpsOrigin}.`);
-          yield* play.fire(
-            Locator.testId("continue-to-sign-in"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         }).pipe(Effect.provide(uiLayer), Effect.scoped),
       );
 

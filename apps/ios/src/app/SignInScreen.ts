@@ -1,11 +1,9 @@
 import { Native } from "@effect/ui-native";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   AppState,
-  Button,
   Keyboard,
-  SafeArea,
+  Linking,
 } from "@effect/ui-native/kit";
 import { Effect, Equal, Match, Option, Redacted, Schema, Stream } from "effect";
 import {
@@ -30,6 +28,11 @@ import {
   SignInSubmission,
   SubmitSignIn,
 } from "./SignInCommand";
+import { nativeButtons } from "../ui/native";
+import { filledButton, loading, screen, text, textButton } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
+import { AppRoute } from "./Routes";
 
 const EMPTY_SECRET = Redacted.make("");
 
@@ -86,6 +89,8 @@ const Message = UiSchema.TaggedEnum({
   Backgrounded: {},
   Active: {},
   Leave: {},
+  ChooseServer: {},
+  OpenPrivacy: {},
   ...signInResultFields,
   ...cancelTwoFactorResultFields,
 });
@@ -104,14 +109,17 @@ type SignInModel = typeof Model.Type;
 const isBusyStatus = (status: typeof Status.Type) =>
   status._tag === "Submitting" || status._tag === "Cancelling";
 
-const INPUT_STYLE = {
-  padding: 14,
+const inputStyle = (): Native.TextStyle & Native.ViewStyle => ({
+  backgroundColor: theme.surface,
   borderWidth: 1,
-  borderColor: "#5e6659",
-  borderRadius: 8,
-  color: "#252b22",
-  fontSize: 18,
-} as const;
+  borderColor: theme.rule,
+  borderRadius: 6,
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+  minHeight: 48,
+  color: theme.ink,
+  fontSize: 17,
+});
 
 const watchAuthSession = Subscription.make(
   "sign-in-session",
@@ -241,31 +249,18 @@ function headingDetail(model: SignInModel): string {
 }
 
 function serverLabel(server: SignInServerSnapshot | null): string {
-  if (server === null) return "Loading selected server…";
-  const origin = Redacted.value(server.serverOrigin);
-  return server.isDefaultServer
-    ? `Hosted server: ${origin}`
-    : `Selected server: ${origin}`;
+  return server === null
+    ? "Loading selected server…"
+    : Redacted.value(server.serverOrigin);
 }
 
-function statusText(model: SignInModel): string {
+function statusText(model: SignInModel): string | null {
   return Status.match(model.status, {
     Idle: () => {
       if (model.server === null) return "Loading selected server…";
-      return Match.value(model.step).pipe(
-        Match.when("Password", () =>
-          model.server !== null && !model.server.supportsPassword
-            ? "Password sign-in is disabled on this server."
-            : "Enter your email and password to sign in.",
-        ),
-        Match.when("Totp", () => "Enter your authenticator code to finish."),
-        Match.when("Recovery", () => "Enter a saved recovery code to finish."),
-        Match.when(
-          "Refused",
-          () => "This account cannot open the reader right now.",
-        ),
-        Match.exhaustive,
-      );
+      return model.step === "Password" && !model.server.supportsPassword
+        ? "Password sign-in is disabled on this server."
+        : null;
     },
     Submitting: () =>
       model.step === "Password" ? "Signing in…" : "Verifying code…",
@@ -464,6 +459,20 @@ export const SignInScreen = Native.component({
       return $.evolve({ password: EMPTY_SECRET, code: EMPTY_SECRET });
     },
     Active: ($) => $,
+    ChooseServer: ($) => {
+      if (isBusyStatus($.model.status) || $.model.step !== "Password") return $;
+      return $.evolve(CLEARED_CREDENTIALS).run(
+        Router.replace(AppRoute, AppRoute.Server()).pipe(Command.asNoop),
+      );
+    },
+    OpenPrivacy: ($) =>
+      $.model.server === null
+        ? $
+        : $.run(
+            Linking.Open.make({
+              url: `${Redacted.value($.model.server.serverOrigin)}/privacy`,
+            }).pipe(Command.asNoop),
+          ),
     Leave: ($) => {
       if ($.model.status._tag === "Cancelling") {
         if ($.model.status.after === "leave") return $;
@@ -621,33 +630,74 @@ export const SignInScreen = Native.component({
     const actionLabel =
       model.step === "Password" ? "Sign in" : "Verify and sign in";
 
-    return SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
-      .children(
-        h.scroll
-          .prop("automaticallyAdjustKeyboardInsets", true)
-          .prop("keyboardDismissMode", "interactive")
-          .keyboardShouldPersistTaps("handled")
-          .children(
-            h.view.style({ padding: 28, gap: 20 }).children(
-              h.text
-                .prop("testID", "sign-in-heading")
-                .prop("role", "heading")
-                .style({ color: "#252b22", fontSize: 32 })
-                .children(headingTitle(model)),
-              h.text
-                .style({ color: "#5e6659", fontSize: 16, lineHeight: 24 })
-                .children(headingDetail(model)),
-              h.text
-                .prop("testID", "sign-in-server")
-                .style({ color: "#5e6659", fontSize: 14 })
-                .children(serverLabel(model.server)),
+    const status = statusText(model);
+    const note = (words: string) => text(h, words, type.footnote, theme.pencil);
+    const label = (words: string) =>
+      text(h, words, type.subheadline, theme.soft);
+    const link = (
+      words: string,
+      onPress: typeof Message.Type,
+      testID: string,
+    ) =>
+      textButton(h, { label: words, disabled: isBusy, onPress })
+        .style({ alignSelf: "center" })
+        .prop("testID", testID);
+
+    return screen(h).children(
+      h.view.style({ paddingHorizontal: 16, paddingTop: 6 }).children(
+        h.view.style({ width: 88 }).children(
+          nativeButtons(h, {
+            id: "sign-in-back",
+            items: [
+              {
+                id: "close",
+                title: isSignedIn ? "Done" : "Close",
+                label: isSignedIn ? "Done" : "Close",
+                disabled: isLeaving,
+              },
+            ],
+            onPress: () => Message.Leave(),
+          }),
+        ),
+      ),
+      h.scroll
+        .prop("automaticallyAdjustKeyboardInsets", true)
+        .prop("keyboardDismissMode", "interactive")
+        .keyboardShouldPersistTaps("handled")
+        .children(
+          h.view
+            .style({
+              width: "100%",
+              maxWidth: 420,
+              alignSelf: "center",
+              paddingHorizontal: 24,
+              paddingVertical: 32,
+              gap: 20,
+            })
+            .children(
+              h.view
+                .style({ gap: 10 })
+                .children(
+                  text(h, headingTitle(model), type.largeTitle)
+                    .prop("testID", "sign-in-heading")
+                    .prop("role", "heading"),
+                  text(h, headingDetail(model), type.subheadline, theme.pencil),
+                ),
+              note(serverLabel(model.server)).prop("testID", "sign-in-server"),
+              !isSignedIn &&
+                !isBusy &&
+                model.step === "Password" &&
+                model.server !== null &&
+                textButton(h, {
+                  label: model.server.isDefaultServer
+                    ? "Use your own server"
+                    : "Change server",
+                  onPress: Message.ChooseServer(),
+                }).prop("testID", "sign-in-change-server"),
               !isSignedIn &&
                 model.step === "Password" &&
-                h.view.style({ gap: 14 }).children(
-                  h.text
-                    .style({ color: "#252b22", fontSize: 14 })
-                    .children("Email"),
+                h.view.style({ gap: 8 }).children(
+                  label("Email"),
                   h.input
                     .prop("testID", "sign-in-email")
                     .prop("accessibilityLabel", "Email")
@@ -659,7 +709,6 @@ export const SignInScreen = Native.component({
                       disabled: isBusy || !supportsPassword,
                     })
                     .prop("value", Redacted.value(model.email))
-                    .prop("placeholder", "you@example.com")
                     .prop("keyboardType", "email-address")
                     .prop("autoCapitalize", "none")
                     .prop("autoCorrect", false)
@@ -667,14 +716,12 @@ export const SignInScreen = Native.component({
                     .prop("editable", !isBusy && supportsPassword)
                     .prop("maxLength", 320)
                     .prop("textContentType", "username")
-                    .style(INPUT_STYLE)
+                    .style(inputStyle())
                     .on("input", ({ value }) =>
                       Message.EmailChanged({ email: Redacted.make(value) }),
                     )
                     .on("submit", () => Message.FocusPassword()),
-                  h.text
-                    .style({ color: "#252b22", fontSize: 14 })
-                    .children("Password"),
+                  label("Password"),
                   h.input
                     .ref(passwordInputRef)
                     .prop("testID", "sign-in-password")
@@ -684,7 +731,6 @@ export const SignInScreen = Native.component({
                       disabled: isBusy || !supportsPassword,
                     })
                     .prop("value", Redacted.value(model.password))
-                    .prop("placeholder", "Password")
                     .prop("secureTextEntry", true)
                     .prop("autoCapitalize", "none")
                     .prop("autoCorrect", false)
@@ -692,27 +738,23 @@ export const SignInScreen = Native.component({
                     .prop("editable", !isBusy && supportsPassword)
                     .prop("maxLength", 512)
                     .prop("textContentType", "password")
-                    .style(INPUT_STYLE)
+                    .style(inputStyle())
                     .on("input", ({ value }) =>
                       Message.PasswordChanged({
                         password: Redacted.make(value),
                       }),
                     )
                     .on("submit", () => Message.Submit()),
-                  h.text
-                    .style({ color: "#5e6659", fontSize: 14 })
-                    .children("Lyrid cannot reset a password by email yet."),
+                  note("Lyrid can’t reset a password yet."),
                 ),
               !isSignedIn &&
                 isTwoFactor &&
-                h.view.style({ gap: 14 }).children(
-                  h.text
-                    .style({ color: "#252b22", fontSize: 14 })
-                    .children(
-                      model.step === "Totp"
-                        ? "Authenticator code"
-                        : "Recovery code",
-                    ),
+                h.view.style({ gap: 8 }).children(
+                  label(
+                    model.step === "Totp"
+                      ? "Authenticator code"
+                      : "Recovery code",
+                  ),
                   h.input
                     .prop("testID", "sign-in-code")
                     .prop(
@@ -730,10 +772,6 @@ export const SignInScreen = Native.component({
                     .prop("accessibilityState", { disabled: isBusy })
                     .prop("value", Redacted.value(model.code))
                     .prop(
-                      "placeholder",
-                      model.step === "Totp" ? "123456" : "Recovery code",
-                    )
-                    .prop(
                       "keyboardType",
                       model.step === "Totp" ? "number-pad" : "ascii-capable",
                     )
@@ -743,99 +781,71 @@ export const SignInScreen = Native.component({
                     .prop("editable", !isBusy)
                     .prop("maxLength", 128)
                     .prop("textContentType", "oneTimeCode")
-                    .style(INPUT_STYLE)
+                    .style(inputStyle())
                     .on("input", ({ value }) =>
                       Message.CodeChanged({ code: Redacted.make(value) }),
                     )
                     .on("submit", () => Message.Submit()),
                 ),
-              h.view
-                .style({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                })
-                .children(
-                  isBusy &&
-                    ActivityIndicator(h, {
-                      props: { animating: true, color: "#252b22" },
-                    }).prop("testID", "sign-in-busy"),
-                  h.text
-                    .prop("testID", "sign-in-status")
-                    .prop("role", isAlert ? "alert" : "status")
-                    .prop("accessibilityLiveRegion", "polite")
-                    .style({
-                      color: isAlert ? "#8c2d19" : "#252b22",
-                      fontSize: 16,
-                      flexShrink: 1,
-                    })
-                    .children(statusText(model)),
-                ),
+              isBusy &&
+                loading(h, "Please wait…").prop("testID", "sign-in-busy"),
+              status !== null &&
+                text(
+                  h,
+                  status,
+                  type.subheadline,
+                  isAlert ? theme.loud : theme.soft,
+                )
+                  .prop("testID", "sign-in-status")
+                  .prop("role", isAlert ? "alert" : "status")
+                  .prop("accessibilityLiveRegion", "polite"),
               !isSignedIn &&
                 model.step !== "Refused" &&
-                Button(h, {
-                  props: {
-                    label: isBusy ? "Please wait…" : actionLabel,
-                    disabled: pendingSubmission(model) === undefined,
-                  },
-                  onActivate: Message.Submit(),
+                filledButton(h, {
+                  label: isBusy ? "Please wait…" : actionLabel,
+                  disabled: pendingSubmission(model) === undefined,
+                  onPress: Message.Submit(),
                 }).prop("testID", "sign-in-submit"),
               !isSignedIn &&
                 model.step === "Totp" &&
-                Button(h, {
-                  props: {
-                    label: "Use a recovery code",
-                    bezel: "plain",
-                    disabled: isBusy,
-                  },
-                  onActivate: Message.UseRecoveryCode(),
-                }).prop("testID", "sign-in-use-recovery"),
+                link(
+                  "Use a recovery code",
+                  Message.UseRecoveryCode(),
+                  "sign-in-use-recovery",
+                ),
               !isSignedIn &&
                 model.step === "Recovery" &&
-                Button(h, {
-                  props: {
-                    label: "Use an authenticator code",
-                    bezel: "plain",
-                    disabled: isBusy,
-                  },
-                  onActivate: Message.UseAuthenticatorCode(),
-                }).prop("testID", "sign-in-use-totp"),
+                link(
+                  "Use an authenticator code",
+                  Message.UseAuthenticatorCode(),
+                  "sign-in-use-totp",
+                ),
               !isSignedIn &&
                 isTwoFactor &&
-                Button(h, {
-                  props: {
-                    label: "Back to sign in",
-                    bezel: "plain",
-                    disabled: isBusy,
-                  },
-                  onActivate: Message.ReturnToPassword(),
-                }).prop("testID", "sign-in-back-to-password"),
+                link(
+                  "Back to sign in",
+                  Message.ReturnToPassword(),
+                  "sign-in-back-to-password",
+                ),
               !isSignedIn &&
                 model.step === "Refused" &&
-                Button(h, {
-                  props: {
-                    label: "Use another account",
-                  },
-                  onActivate: Message.ReturnToPassword(),
+                filledButton(h, {
+                  label: "Use another account",
+                  onPress: Message.ReturnToPassword(),
                 }).prop("testID", "sign-in-try-another"),
-              !isSignedIn &&
-                Button(h, {
-                  props: {
-                    label: "Cancel sign-in",
-                    disabled: !isSubmitting,
-                  },
-                  onActivate: Message.Cancel(),
-                }).prop("testID", "sign-in-cancel"),
-              Button(h, {
-                props: {
-                  label: isSignedIn ? "Done" : "Back",
-                  bezel: "plain",
-                  disabled: isLeaving,
-                },
-                onActivate: Message.Leave(),
-              }).prop("testID", "sign-in-back"),
+              isSubmitting &&
+                textButton(h, {
+                  label: "Cancel sign-in",
+                  onPress: Message.Cancel(),
+                })
+                  .style({ alignSelf: "center" })
+                  .prop("testID", "sign-in-cancel"),
+              textButton(h, {
+                label: "Privacy policy",
+                onPress: Message.OpenPrivacy(),
+              }),
             ),
-          ),
-      );
+        ),
+    );
   },
 });

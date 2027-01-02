@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
-import { fetchRows, Request, Row } from "./shelfData";
+import { Counts, fetchCounts, fetchRows, Request, Row } from "./shelfData";
 
 export const Details = Schema.Struct({
   id: Schema.String,
@@ -65,6 +65,24 @@ export class LoadShelf extends Command.Service<LoadShelf>()("Shelves.load", {
         }),
       );
     }),
+  );
+}
+
+export const countFields = { Counted: { counts: Counts } };
+const CountResult = UiSchema.TaggedEnum(countFields);
+
+export class LoadCounts extends Command.Service<LoadCounts>()(
+  "Shelves.counts",
+  { success: CountResult.cases.Counted, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        Effect.map(fetchCounts(api), (counts) =>
+          CountResult.Counted({ counts }),
+        ),
+    ),
   );
 }
 

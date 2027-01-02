@@ -1,32 +1,53 @@
 import { Native } from "@effect/ui-native";
-import { RefreshControl } from "@effect/ui-native/kit";
+import { RefreshControl, Segmented } from "@effect/ui-native/kit";
 import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../../app/Routes";
-import { alert, button, caption, heading, inputStyle, page, row } from "../kit";
+import { UploadStage } from "../../library/DocumentUpload";
+import { nativeButtons } from "../../ui/native";
+import {
+  emptyState,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  tabBarClearance,
+  text,
+  textButton,
+  topBar,
+} from "../../ui/pieces";
+import { type } from "../../ui/type";
+import {
+  ChooseFile,
+  uploading,
+  uploadStatus,
+  watchUpload,
+} from "./ImportFileButton";
+import { articleRow, pillSearch } from "./libraryPieces";
 import {
   Action,
   ActOnRow,
+  countFields,
   Details,
   InspectRow,
   loadFields,
+  LoadCounts,
   LoadShelf,
   panelFields,
   PreviewDeletion,
 } from "./ShelfCommands";
-import { ImportFileButton } from "./ImportFileButton";
-import { Row, Shelf, shelfEmpty, shelfNames } from "./shelfData";
-import { rowPanel } from "./ShelfPanel";
+import { Counts, Row, Shelf, shelfEmpty, shelfNames } from "./shelfData";
+import { rowSheet } from "./ShelfPanel";
 
 const Message = UiSchema.TaggedEnum({
   Back: {},
-  Add: {},
-  Saved: {},
+  Bar: { item: Schema.String },
+  ShelfMenu: { item: Schema.String },
+  Chosen: {},
+  Observed: { stage: UploadStage },
   Open: { articleId: Schema.String },
-  Choose: { shelf: Shelf },
   Search: { text: Schema.String },
   ByTopic: { byTopic: Schema.Boolean },
-  Limit: { minutes: Schema.NullOr(Schema.Finite) },
   Refresh: {},
   More: {},
   Options: { id: Schema.String, title: Schema.String },
@@ -37,6 +58,7 @@ const Message = UiSchema.TaggedEnum({
   Act: { action: Action },
   ...loadFields,
   ...panelFields,
+  ...countFields,
 });
 
 function emptyMessage(
@@ -47,7 +69,7 @@ function emptyMessage(
 ): string {
   if (term.length === 1 && !byTopic) return "Enter at least two characters.";
   if (loaded > 0) return "Nothing loaded is that short.";
-  return term !== "" ? "No matches." : emptyShelf;
+  return term !== "" ? `No results for “${term}”` : emptyShelf;
 }
 
 const Model = Schema.Struct({
@@ -69,6 +91,8 @@ const Model = Schema.Struct({
   panelProblem: Schema.NullOr(Schema.String),
   warning: Schema.NullOr(Schema.String),
   confirming: Schema.NullOr(Action),
+  counts: Counts,
+  upload: UploadStage,
 });
 
 const closed = {
@@ -108,6 +132,16 @@ function load(
   });
 }
 
+const lengths = [null, 5, 10, 20];
+
+const push = (route: Parameters<typeof Router.push<typeof AppRoute>>[1]) =>
+  Router.push(AppRoute, route).pipe(Command.asNoop);
+
+const article = (articleId: string) =>
+  push(AppRoute.Article({ params: { articleId } }));
+
+const isShelf = Schema.is(Shelf);
+
 const ShelvesView = Native.component({
   name: "ShelvesScreen",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
@@ -122,23 +156,46 @@ const ShelvesView = Native.component({
       search: "",
       byTopic: false,
       limit: null,
-    }).run(load({ shelf: "upNext", search: "", byTopic: false })),
+      counts: { upNext: null, saved: null, loved: null, finished: null },
+      upload: UploadStage.Idle(),
+    }).run(
+      load({ shelf: "upNext", search: "", byTopic: false }),
+      LoadCounts.make({}),
+    ),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    Add: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.AddLink()).pipe(Command.asNoop)),
-    Saved: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.Downloads()).pipe(Command.asNoop)),
-    Open: ($, { articleId }) =>
-      $.run(
-        Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
-          Command.asNoop,
-        ),
-      ),
-    Choose: ($, { shelf }) =>
-      $.model.busy
-        ? $
-        : $.evolve({ ...fresh, shelf }).run(load({ ...$.model, shelf })),
+    Bar: ($, { item }) => {
+      if (item === "ask") return $.run(push(AppRoute.Ask()));
+      if (item === "downloads") return $.run(push(AppRoute.Downloads()));
+      if (item === "add") return $.run(push(AppRoute.AddLink()));
+      if (item === "sources") return $.run(push(AppRoute.Sources()));
+      return item === "pdf" && !uploading($.model.upload)
+        ? $.run(ChooseFile.make({}))
+        : $;
+    },
+    ShelfMenu: ($, { item }) => {
+      if (isShelf(item)) {
+        return $.model.busy
+          ? $
+          : $.evolve({ ...fresh, shelf: item }).run(
+              load({ ...$.model, shelf: item }),
+            );
+      }
+      const minutes = lengths.find((value) => `length-${value}` === item);
+      return minutes === undefined ? $ : $.evolve({ limit: minutes });
+    },
+    Chosen: ($) => $,
+    Observed: ($, { stage }) => $.evolve({ upload: stage }),
+    Counted: ($, { counts }) =>
+      $.evolve({
+        counts: {
+          upNext: counts.upNext ?? $.model.counts.upNext,
+          saved: counts.saved ?? $.model.counts.saved,
+          loved: counts.loved ?? $.model.counts.loved,
+          finished: counts.finished ?? $.model.counts.finished,
+        },
+      }),
+    Open: ($, { articleId }) => $.run(article(articleId)),
     Search: ($, { text }) =>
       $.model.busy || text === $.model.search
         ? $
@@ -149,12 +206,12 @@ const ShelvesView = Native.component({
       $.model.busy
         ? $
         : $.evolve({ ...fresh, byTopic }).run(load({ ...$.model, byTopic })),
-    Limit: ($, { minutes }) => $.evolve({ limit: minutes }),
     Refresh: ($) =>
       $.model.busy || $.model.refreshing
         ? $
         : $.evolve({ refreshing: true, loadingMore: false, problem: null }).run(
             load($.model),
+            LoadCounts.make({}),
           ),
     More: ($) =>
       $.model.loadingMore || $.model.refreshing || $.model.cursor === null
@@ -217,10 +274,12 @@ const ShelvesView = Native.component({
     Acted: ($) =>
       $.evolve({ ...closed, loadingMore: false, refreshing: true }).run(
         load($.model),
+        LoadCounts.make({}),
       ),
     PanelFailed: ($, { message }) =>
       $.evolve({ busy: false, panelProblem: message }),
   },
+  subscriptions: () => [watchUpload((stage) => Message.Observed({ stage }))],
   view: (h, model) => {
     const term = model.search.trim();
     const limit = model.limit;
@@ -230,131 +289,227 @@ const ShelvesView = Native.component({
         : model.rows.filter(
             (item) => item.minutes !== null && item.minutes <= limit,
           );
-    const chip = (
-      label: string,
-      selected: boolean,
-      message: typeof Message.Type,
-    ) => button(h, label, message, { primary: selected });
-    const chips = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
-    return page(h).children(
-      h.scroll
-        .prop("automaticallyAdjustKeyboardInsets", true)
-        .keyboardShouldPersistTaps("handled")
-        .style({ flex: 1 })
+    const label = (shelf: Shelf) => {
+      const count =
+        shelf === "upNext" ||
+        shelf === "saved" ||
+        shelf === "loved" ||
+        shelf === "finished"
+          ? model.counts[shelf]
+          : null;
+      return count === null
+        ? shelfNames[shelf]
+        : `${shelfNames[shelf]} · ${count}`;
+    };
+    const empty =
+      !model.loading && model.problem === null && shown.length === 0;
+
+    return screen(h).children(
+      topBar(h, {
+        title: "Library",
+        large: true,
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        leading: [
+          { id: "ask", symbol: "text.bubble", label: "Ask your library" },
+        ],
+        trailing: [
+          {
+            id: "add-menu",
+            symbol: "plus",
+            label: "Add",
+            menu: [
+              {
+                items: [
+                  {
+                    id: "pdf",
+                    title: "Open PDF or EPUB",
+                    symbol: "doc.richtext",
+                    disabled: uploading(model.upload),
+                  },
+                  { id: "add", title: "Add link or text", symbol: "plus" },
+                ],
+              },
+            ],
+          },
+          {
+            id: "downloads",
+            symbol: "arrow.down.circle",
+            label: "Downloads",
+          },
+        ],
+        onPress: (item) => Message.Bar({ item }),
+        onSelect: (item) => Message.Bar({ item }),
+      }),
+      screenScroll(h)
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 10,
+          paddingBottom: tabBarClearance,
+        })
         .children(
           RefreshControl(h)
             .refreshing(model.refreshing)
             .on("refresh", Message.Refresh()),
-          h.view.style({ padding: 24, gap: 18 }).children(
-            h.props.canGoBack && button(h, "Back", Message.Back()),
-            heading(h, "Library"),
-            button(h, "Add", Message.Add(), { primary: true }),
-            ImportFileButton(h, { key: "import", props: {} }),
-            h.input
-              .prop("accessibilityLabel", "Search your library")
-              .prop("placeholder", "Title, text or tag")
-              .prop("placeholderTextColor", "#5e6659")
-              .prop("value", model.search)
-              .prop("autoCorrect", false)
-              .prop("returnKeyType", "search")
-              .style(inputStyle)
-              .on("input", ({ value }) => Message.Search({ text: value })),
-            h.view
-              .style(chips)
-              .children(
-                ...(model.search === ""
-                  ? Shelf.literals.map((shelf) =>
-                      chip(
-                        shelfNames[shelf],
-                        model.shelf === shelf,
-                        Message.Choose({ shelf }),
-                      ),
-                    )
-                  : [
-                      chip(
-                        "All matches",
-                        !model.byTopic,
-                        Message.ByTopic({ byTopic: false }),
-                      ),
-                      chip(
-                        "Exact tag",
-                        model.byTopic,
-                        Message.ByTopic({ byTopic: true }),
-                      ),
-                      chip("Clear", false, Message.Search({ text: "" })),
-                    ]),
-              ),
-            h.view
-              .style(chips)
-              .children(
-                ...[null, 5, 10, 20].map((minutes) =>
-                  chip(
-                    minutes === null ? "Any length" : `${minutes} min or less`,
-                    model.limit === minutes,
-                    Message.Limit({ minutes }),
-                  ),
-                ),
-              ),
-            model.problem !== null && alert(h, model.problem),
-            model.problem !== null && button(h, "Try again", Message.Refresh()),
-            button(h, "Downloaded articles", Message.Saved(), {
-              primary: model.problem !== null,
+          h.view.style({ gap: 12 }).children(
+            pillSearch(h, {
+              id: "library-search",
+              value: model.search,
+              placeholder: "Title, text or topic",
+              onInput: (value) => Message.Search({ text: value }),
+              onClear: Message.Search({ text: "" }),
             }),
-            model.loading && caption(h, "Loading…"),
-            !model.loading &&
-              model.problem === null &&
-              shown.length === 0 &&
-              caption(
-                h,
-                emptyMessage(
-                  term,
-                  model.byTopic,
-                  model.rows.length,
-                  shelfEmpty[model.shelf],
-                ),
-              ),
-            ...shown.flatMap((item) => [
-              row(h, {
+            uploadStatus(h, model.upload, (articleId) =>
+              Message.Open({ articleId }),
+            ),
+            model.search === ""
+              ? h.view
+                  .style({
+                    minHeight: 64,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  })
+                  .children(
+                    text(h, "Shelf"),
+                    nativeButtons(h, {
+                      id: "shelf-menu",
+                      look: "text",
+                      items: [
+                        {
+                          id: "shelf",
+                          title: label(model.shelf),
+                          label: "Shelf",
+                          menu: [
+                            {
+                              items: Shelf.literals.map((shelf) => ({
+                                id: shelf,
+                                title: label(shelf),
+                                checked: shelf === model.shelf,
+                              })),
+                            },
+                            {
+                              title: "Reading time",
+                              items: lengths.map((minutes) => ({
+                                id: `length-${minutes}`,
+                                title:
+                                  minutes === null
+                                    ? "Any length"
+                                    : `${minutes} min or less`,
+                                checked: minutes === model.limit,
+                              })),
+                            },
+                          ],
+                        },
+                      ],
+                      onSelect: (item) => Message.ShelfMenu({ item }),
+                    }),
+                  )
+              : Segmented(h, {
+                  props: {
+                    segments: ["All matches", "Exact topic"],
+                    selected: model.byTopic ? 1 : 0,
+                  },
+                  onChange: ({ index }) =>
+                    Message.ByTopic({ byTopic: index === 1 }),
+                })
+                  .prop("testID", "library-match")
+                  .prop("accessibilityLabel", "Match"),
+          ),
+          model.problem !== null &&
+            problem(h, model.problem, { onPress: Message.Refresh() }),
+          model.loading &&
+            loading(
+              h,
+              term === "" ? `Loading ${shelfNames[model.shelf]}` : "Searching",
+            ),
+          h.view.children(
+            ...shown.map((item) =>
+              articleRow(h, {
                 id: item.id,
                 title: item.title,
-                ...(item.detail ? { note: item.detail } : {}),
-                ...(item.note ? { detail: item.note } : {}),
+                detail: item.detail,
+                rating: item.rating,
+                note: item.note,
+                book: item.book,
                 onPress: Message.Open({ articleId: item.id }),
+                onOptions: Message.Options({
+                  id: item.id,
+                  title: item.title,
+                }),
               }),
-              model.selected?.id === item.id
-                ? rowPanel(
-                    h,
-                    {
-                      details: model.details,
-                      busy: model.busy,
-                      problem: model.panelProblem,
-                      warning: model.warning,
-                      confirming: model.confirming,
-                    },
-                    {
-                      act: (action) => Message.Act({ action }),
-                      confirm: (action) => Message.Confirm({ action }),
-                      cancel: Message.Cancel(),
-                      askDelete: Message.AskDelete(),
-                      retry: Message.Options(model.selected),
-                      close: Message.Close(),
-                    },
-                  ).key(`panel-${item.id}`)
-                : button(
-                    h,
-                    "Options",
-                    Message.Options({ id: item.id, title: item.title }),
-                  ).key(`options-${item.id}`),
-            ]),
-            model.cursor !== null &&
-              !model.loading &&
-              button(
-                h,
-                model.loadingMore ? "Loading…" : "Load more",
-                Message.More(),
-                { disabled: model.loadingMore || model.refreshing },
-              ),
+            ),
           ),
+          empty &&
+            emptyState(h, {
+              symbol: term === "" ? "books.vertical" : "magnifyingglass",
+              title:
+                term === ""
+                  ? "Nothing here yet"
+                  : emptyMessage(
+                      term,
+                      model.byTopic,
+                      model.rows.length,
+                      shelfEmpty[model.shelf],
+                    ),
+              detail:
+                term === ""
+                  ? emptyMessage(
+                      term,
+                      model.byTopic,
+                      model.rows.length,
+                      shelfEmpty[model.shelf],
+                    )
+                  : "Check the spelling, or try other words.",
+              ...(term === ""
+                ? {
+                    action: {
+                      label:
+                        model.shelf === "upNext"
+                          ? "Manage sources"
+                          : "See what’s up next",
+                      onPress:
+                        model.shelf === "upNext"
+                          ? Message.Bar({ item: "sources" })
+                          : Message.ShelfMenu({ item: "upNext" }),
+                    },
+                  }
+                : {}),
+            }),
+          model.cursor !== null &&
+            !model.loading &&
+            textButton(h, {
+              label: model.loadingMore ? "Loading…" : "More articles",
+              onPress: Message.More(),
+              disabled: model.loadingMore || model.refreshing,
+            }),
+          model.shelf === "books" &&
+            term === "" &&
+            !model.loading &&
+            text(
+              h,
+              "This shelf shows your five newest unfinished books and books with downloaded chapters. Search for a title to find another book.",
+              type.footnote,
+            ),
+        ),
+      model.selected !== null &&
+        rowSheet(
+          h,
+          {
+            title: model.selected.title,
+            details: model.details,
+            busy: model.busy,
+            problem: model.panelProblem,
+            warning: model.warning,
+            confirming: model.confirming,
+          },
+          {
+            act: (action) => Message.Act({ action }),
+            confirm: (action) => Message.Confirm({ action }),
+            cancel: Message.Cancel(),
+            askDelete: Message.AskDelete(),
+            retry: Message.Options(model.selected),
+            close: Message.Close(),
+          },
         ),
     );
   },
@@ -364,6 +519,8 @@ export const ShelvesScreen = Component.provide(
   ShelvesView,
   Layer.mergeAll(
     LoadShelf.layer,
+    LoadCounts.layer,
+    ChooseFile.layer,
     InspectRow.layer,
     PreviewDeletion.layer,
     ActOnRow.layer,

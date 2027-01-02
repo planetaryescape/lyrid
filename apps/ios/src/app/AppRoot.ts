@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
-import { Dimensions, Stack } from "@effect/ui-native/kit";
+import { Dimensions, Modal, Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
-import { Command, type Router, RouterStack, UiSchema } from "effect/ui";
+import { Command, Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
 import type { ReadingLibrary } from "../library/ReadingLibrary";
 import type {
@@ -53,6 +53,7 @@ const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
   Resized: { wide: Schema.Boolean },
   Themed: { theme: ThemeName },
+  SheetClosed: {},
 });
 
 const barless: ReadonlyArray<string> = [
@@ -105,6 +106,7 @@ export const AppRoot = Native.component({
         stack: RouterStack.follow(AppRoute, $.model.stack, navigation),
       }),
     Resized: ($, { wide }) => $.evolve({ wide }),
+    SheetClosed: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     Themed: ($, { theme: next }) =>
       next === $.model.theme
         ? $
@@ -129,9 +131,15 @@ export const AppRoot = Native.component({
     ),
     themeChanges((name) => Message.Themed({ theme: name })),
   ],
-  view: (h, { stack: entries, wide, theme: chosen, looks }) =>
-    Stack(h, {
-      entries,
+  view: (h, { stack: entries, wide, theme: chosen, looks }) => {
+    const top = entries[entries.length - 1];
+    const adding = entries.length > 1 && top?.route._tag === "AddLink";
+    const [first, ...rest] = entries;
+    const shown: typeof entries = adding
+      ? [first, ...rest.slice(0, -1)]
+      : entries;
+    const stack = Stack(h, {
+      entries: shown,
       screen: (
         screen,
         entry,
@@ -291,5 +299,25 @@ export const AppRoot = Native.component({
               }),
           );
       },
-    }),
+    });
+    return h.view.style({ flex: 1 }).children(
+      stack,
+      adding &&
+        Modal(h, {
+          presentationStyle: "pageSheet",
+          animationType: "slide",
+          allowSwipeDismissal: false,
+          onRequestClose: Message.SheetClosed(),
+        }).children(
+          h.view
+            .style({ flex: 1, backgroundColor: theme.page })
+            .children(
+              AddLinkScreen(h, {
+                key: "addLinkSheet",
+                props: { canGoBack: true },
+              }),
+            ),
+        ),
+    );
+  },
 });

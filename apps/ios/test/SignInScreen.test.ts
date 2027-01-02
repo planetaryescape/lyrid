@@ -217,7 +217,7 @@ describe("SignInScreen", () => {
 
           yield* play
             .expect(Locator.testId("sign-in-server"))
-            .toHaveText("Selected server: https://private.example.test:8443");
+            .toHaveText("https://private.example.test:8443");
 
           const heading = play.root.get(Locator.testId("sign-in-heading"));
           expect(heading.props?.role).toBe("heading");
@@ -240,8 +240,9 @@ describe("SignInScreen", () => {
           expect(passwordInput.props?.textContentType).toBe("password");
 
           expect(
-            play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
-          ).toBe(true);
+            play.root.get(Locator.testId("sign-in-submit")).props
+              ?.accessibilityState,
+          ).toMatchObject({ disabled: true });
 
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: SYNTHETIC_EMAIL,
@@ -262,17 +263,19 @@ describe("SignInScreen", () => {
           ).toBe(true);
 
           expect(
-            play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
-          ).toBe(true);
+            play.root.get(Locator.testId("sign-in-submit")).props
+              ?.accessibilityState,
+          ).toMatchObject({ disabled: true });
 
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
           expect(
-            play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
-          ).toBe(false);
+            play.root.get(Locator.testId("sign-in-submit")).props
+              ?.accessibilityState,
+          ).not.toMatchObject({ disabled: true });
 
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signed in.");
@@ -327,7 +330,7 @@ describe("SignInScreen", () => {
 
           yield* play
             .expect(Locator.testId("sign-in-server"))
-            .toHaveText(`Hosted server: ${DEFAULT_SERVER_ORIGIN}`);
+            .toHaveText(`${DEFAULT_SERVER_ORIGIN}`);
 
           yield* play.fire(Locator.testId("sign-in-email"), "input", {
             value: SYNTHETIC_EMAIL,
@@ -335,7 +338,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
 
           yield* play
             .expect(Locator.testId("sign-in-heading"))
@@ -353,18 +356,14 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/Try a fresh code or a recovery code/);
           expect(secret(play.root.model()?.code)).toBe("");
 
           // Switch to recovery code, verify keyboard/label, and finish sign-in.
-          yield* play.fire(
-            Locator.testId("sign-in-use-recovery"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-use-recovery"), "press");
           const recoveryInput = play.root.get(Locator.testId("sign-in-code"));
           expect(recoveryInput.props?.accessibilityLabel).toBe("Recovery code");
           expect(recoveryInput.props?.keyboardType).toBe("ascii-capable");
@@ -372,7 +371,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_RECOVERY,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signed in.");
@@ -451,7 +450,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/Try a fresh code or a recovery code/);
@@ -478,7 +477,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("No access right now");
@@ -495,11 +494,7 @@ describe("SignInScreen", () => {
               ),
           ).toBe(true);
 
-          yield* play.fire(
-            Locator.testId("sign-in-try-another"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-try-another"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
@@ -557,7 +552,7 @@ describe("SignInScreen", () => {
           expect(secret(play.root.model()?.password)).toBe(SYNTHETIC_PASSWORD);
 
           // First submit starts work; a second keyboard submit while busy does not start another run.
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signing in…");
@@ -567,7 +562,7 @@ describe("SignInScreen", () => {
           expect(yield* Ref.get(attempts)).toBe(1);
 
           // Explicit cancel interrupts, ignores late completion, and announces to VoiceOver.
-          yield* play.fire(Locator.testId("sign-in-cancel"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-cancel"), "press");
           yield* Deferred.succeed(releaseFirst, undefined);
           yield* Deferred.await(firstInterrupted);
           yield* TestHost.settle;
@@ -589,7 +584,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           expect(yield* Ref.get(attempts)).toBe(2);
           device.setAppState("inactive");
           yield* TestHost.settle;
@@ -713,7 +708,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signing in…");
@@ -738,7 +733,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/selected server changed/);
@@ -755,10 +750,11 @@ describe("SignInScreen", () => {
           yield* TestHost.settle;
           yield* play
             .expect(Locator.testId("sign-in-server"))
-            .toHaveText("Selected server: https://c.example.test");
+            .toHaveText("https://c.example.test");
           expect(
-            play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
-          ).toBe(true);
+            play.root.get(Locator.testId("sign-in-submit")).props
+              ?.accessibilityState,
+          ).toMatchObject({ disabled: true });
         }).pipe(
           Effect.provide(
             screenLayer(harness.layer, () =>
@@ -848,6 +844,7 @@ describe("SignInScreen", () => {
               ): Native.NoTextInput<
                 never,
                 | Router.Push
+                | Router.Replace
                 | Router.Back
                 | SubmitSignIn
                 | CancelTwoFactor
@@ -871,7 +868,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           expect(yield* Ref.get(attempts)).toBe(1);
 
           yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
@@ -879,9 +876,7 @@ describe("SignInScreen", () => {
           expect(yield* Ref.get(cancellations)).toBe(1);
 
           yield* play.fire(Locator.testId("home-open"), "press", {});
-          yield* play
-            .expect(Locator.testId("sign-in-status"))
-            .toHaveText(/Enter your email and password/);
+          yield* play.expect(Locator.testId("sign-in-status")).toBeAbsent();
           expect(yield* Ref.get(attempts)).toBe(1);
         }).pipe(
           Effect.provide(
@@ -1009,7 +1004,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
@@ -1017,7 +1012,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText(/Try a fresh code or a recovery code/);
@@ -1030,7 +1025,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
@@ -1046,16 +1041,16 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* Deferred.await(hangStarted);
-          yield* play.fire(Locator.testId("sign-in-cancel"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-cancel"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
@@ -1069,19 +1064,15 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
-          yield* play.fire(
-            Locator.testId("sign-in-use-recovery"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-use-recovery"), "press");
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_RECOVERY,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signed in.");
@@ -1236,6 +1227,7 @@ describe("SignInScreen", () => {
               ): Native.NoTextInput<
                 never,
                 | Router.Push
+                | Router.Replace
                 | Router.Back
                 | SubmitSignIn
                 | CancelTwoFactor
@@ -1277,7 +1269,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
@@ -1299,18 +1291,15 @@ describe("SignInScreen", () => {
                 entry.name === "Keyboard.dismiss",
             ).length;
 
-          yield* play.fire(
-            Locator.testId("sign-in-back-to-password"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
           yield* Deferred.await(entered1);
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Cancelling sign-in…");
           expect(
-            play.root.get(Locator.testId("sign-in-submit")).props?.disabled,
-          ).toBe(true);
+            play.root.get(Locator.testId("sign-in-submit")).props
+              ?.accessibilityState,
+          ).toMatchObject({ disabled: true });
           expect(
             play.root
               .log()
@@ -1327,9 +1316,7 @@ describe("SignInScreen", () => {
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
-          yield* play
-            .expect(Locator.testId("sign-in-status"))
-            .toHaveText(/Enter your email and password/);
+          yield* play.expect(Locator.testId("sign-in-status")).toBeAbsent();
           expect((yield* auth.currentState)._tag).toBe("SignedOut");
           expect(yield* Ref.get(clears)).toBe(1);
           expect(yield* Ref.get(signOuts)).toBe(0);
@@ -1341,16 +1328,12 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
           yield* Ref.set(failClear, true);
-          yield* play.fire(
-            Locator.testId("sign-in-back-to-password"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("Your reading desk");
@@ -1365,7 +1348,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
@@ -1404,7 +1387,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
@@ -1422,7 +1405,7 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
@@ -1444,14 +1427,14 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
           yield* play.fire(Locator.testId("sign-in-code"), "input", {
             value: SYNTHETIC_TOTP,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-status"))
             .toHaveText("Signed in.");
@@ -1492,17 +1475,13 @@ describe("SignInScreen", () => {
           yield* play.fire(Locator.testId("sign-in-password"), "input", {
             value: SYNTHETIC_PASSWORD,
           });
-          yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
           yield* play
             .expect(Locator.testId("sign-in-heading"))
             .toHaveText("One more check");
           expect(secret(play.root.model()?.email)).toBe(SYNTHETIC_EMAIL);
 
-          yield* play.fire(
-            Locator.testId("sign-in-back-to-password"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
           yield* Deferred.await(cancelEntered);
 
           // Another source completes authentication while CancelTwoFactor is still settling.

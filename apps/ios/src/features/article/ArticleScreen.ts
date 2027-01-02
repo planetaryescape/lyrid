@@ -1,25 +1,31 @@
 import { Native } from "@effect/ui-native";
-import {
-  Appearance,
-  Button,
-  Modal,
-  SafeArea,
-  VirtualList,
-} from "@effect/ui-native/kit";
-import { Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { Alert, VirtualList } from "@effect/ui-native/kit";
+import { Effect, Layer, Result, Schema, Stream, SubscriptionRef } from "effect";
 import { Command, Component, Router, Subscription } from "effect/ui";
 import { AccountStatus } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
 import {
   DEFAULT_READING_APPEARANCE,
   ReadingAppearance,
-  readingPalette,
 } from "../../reader/appearance/ReadingAppearance";
 import { ReadingAppearancePanel } from "../../reader/appearance/ReadingAppearancePanel";
 import { ReadingAppearanceSession } from "../../reader/appearance/ReadingAppearanceSession";
-import { alert, button, caption, heading, page, scrollBody } from "../kit";
 import {
+  emptyState,
+  loading,
+  problem,
+  quietButton,
+  screen,
+  screenScroll,
+  topBar,
+} from "../../ui/pieces";
+import { currentTheme, themeChanges } from "../../ui/theme";
+import { articleBar } from "./ArticleBar";
+import {
+  AskPassage,
   ChangeArticle,
+  CopyLink,
+  CopyText,
   KeepAppearance,
   KeepDownload,
   KeepDraft,
@@ -28,12 +34,22 @@ import {
   OpenLink,
   ReloadMarks,
   SavePlace,
+  ShareText,
 } from "./ArticleCommands";
 import type { TextBlock } from "./ArticleContent";
-import { type Change, LoadedArticle } from "./ArticleData";
-import { Message } from "./ArticleMessage";
-import { blockRow, marksOn } from "./ArticleRows";
-import { paragraphSheet } from "./ArticleSheet";
+import { Answer, type Change, LoadedArticle } from "./ArticleData";
+import { articleFoot, articleHead } from "./ArticleEnds";
+import { chaptersPanel, mapPanel } from "./ArticleMapPanel";
+import { ArticlePanelName, Message } from "./ArticleMessage";
+import { panel } from "./ArticlePanel";
+import {
+  highlightsOn,
+  paragraphPlace,
+  textBlocks,
+  underlinesOn,
+} from "./ArticlePlace";
+import { blockRow } from "./ArticleRows";
+import { passageSheet } from "./ArticleSheet";
 import { uuid } from "./ArticleSource";
 
 const IDLE_LIMIT_MS = 60_000;
@@ -46,21 +62,29 @@ const Model = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
   percent: Schema.Finite,
   paragraph: Schema.Finite,
+  line: Schema.Finite,
+  top: Schema.Finite,
+  jump: Schema.NullOr(Schema.Struct({ row: Schema.Finite, id: Schema.String })),
   moved: Schema.Boolean,
   activeMs: Schema.Finite,
   movedAt: Schema.Finite,
   unsaved: Schema.Boolean,
   open: Schema.NullOr(Schema.Finite),
+  through: Schema.NullOr(Schema.Finite),
   drafts: Schema.Record(Schema.String, Schema.String),
   noteKeys: Schema.Record(Schema.String, Schema.String),
+  question: Schema.String,
+  answers: Schema.Record(Schema.String, Schema.Array(Answer)),
+  asking: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
-  showingAppearance: Schema.Boolean,
+  panel: ArticlePanelName,
+  query: Schema.String,
+  marked: Schema.Boolean,
   locked: Schema.Boolean,
   downloaded: Schema.Boolean,
   downloading: Schema.Boolean,
   downloadProblem: Schema.NullOr(Schema.String),
   appearance: ReadingAppearance,
-  scheme: Schema.Literals(["light", "dark"]),
 });
 type Model = typeof Model.Type;
 
@@ -78,32 +102,34 @@ const fresh = {
   problem: null,
   percent: 0,
   paragraph: 0,
+  line: 0,
+  top: 0,
+  jump: null,
   moved: false,
   activeMs: 0,
   movedAt: 0,
   unsaved: false,
   open: null,
+  through: null,
+  question: "",
+  asking: null,
   busy: false,
-  showingAppearance: false,
+  panel: "none" as const,
+  query: "",
+  marked: false,
   locked: false,
   downloaded: false,
   downloading: false,
   downloadProblem: null,
 };
 
-const textBlock = (
-  article: LoadedArticle,
-  index: number,
-): TextBlock | undefined =>
-  article.blocks.find(
-    (block): block is TextBlock =>
-      block.kind === "text" && block.index === index,
+const openBlocks = (model: Model): ReadonlyArray<TextBlock> => {
+  const { article, open, through } = model;
+  if (article === null || open === null) return [];
+  return textBlocks(article).filter(
+    (block) => block.index >= open && block.index <= (through ?? open),
   );
-
-const openBlock = (model: Model) =>
-  model.article !== null && model.open !== null
-    ? textBlock(model.article, model.open)
-    : undefined;
+};
 
 const draftKey = (model: Model) =>
   `${model.article?.unitIndex ?? 0}:${model.open}`;
@@ -177,8 +203,8 @@ const View = Native.component({
       ...fresh,
       drafts: {},
       noteKeys: {},
-      appearance: DEFAULT_READING_APPEARANCE,
-      scheme: "light",
+      answers: {},
+      appearance: { ...DEFAULT_READING_APPEARANCE, theme: currentTheme() },
     }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex: null })),
   onPropsChange: (props, previous) => {
     if (props.articleId !== previous.articleId) return Message.Retry();
@@ -202,6 +228,8 @@ const View = Native.component({
             drafts: { ...outcome.drafts, ...$.model.drafts },
             percent: outcome.article.percent,
             paragraph: outcome.article.resumeAt,
+            line: outcome.article.resumeAt,
+            top: outcome.article.resumeAt > 0 ? 1 : 0,
           });
         case "Locked":
           return $.evolve({ loading: false, locked: true });
@@ -215,8 +243,13 @@ const View = Native.component({
     },
     Scrolled: ($, { first, last, atEnd, scrolling }) => {
       const { article, movedAt, activeMs, moved } = $.model;
-      if (article === null || article.offline) return $;
+      if (article === null) return $;
       if (!scrolling && !moved) return $;
+      const top = article.blocks
+        .slice(Math.max(0, first - 1))
+        .find((block) => block.kind === "text");
+      const line = top?.kind === "text" ? top.index : $.model.line;
+      if (article.offline) return $.evolve({ line, top: first });
       const now = Date.now();
       const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
       const count = article.blocks.length;
@@ -224,10 +257,9 @@ const View = Native.component({
         ? 100
         : Math.min(100, Math.round((Math.min(last, count) / count) * 100));
       const further = percent >= $.model.percent;
-      const top = article.blocks
-        .slice(Math.max(0, first - 1))
-        .find((block) => block.kind === "text");
       const next = $.evolve({
+        line,
+        top: first,
         moved: true,
         movedAt: now,
         activeMs: activeMs + spent,
@@ -282,7 +314,9 @@ const View = Native.component({
         "sign-in": () => AppRoute.SignIn(),
         downloads: () => AppRoute.Downloads(),
       }[to]();
-      return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
+      return $.evolve({ open: null, panel: "none" }).run(
+        Router.push(AppRoute, route).pipe(Command.asNoop),
+      );
     },
     Turned: ($, { unitIndex }) =>
       $.model.busy
@@ -290,10 +324,12 @@ const View = Native.component({
         : $.evolve({ ...fresh }).run(
             LoadArticle.make({ articleId: $.props.articleId, unitIndex }),
           ),
-    Opened: ($, { index }) => $.evolve({ open: index, problem: null }),
+    Opened: ($, { index }) =>
+      $.evolve({ open: index, through: null, question: "", problem: null }),
+    Extend: ($, { through }) => $.evolve({ through }),
     Closed: ($) => {
       const { article, open } = $.model;
-      const next = $.evolve({ open: null, problem: null });
+      const next = $.evolve({ open: null, through: null, problem: null });
       const words = $.model.drafts[draftKey($.model)];
       return article === null || open === null || words === undefined
         ? next
@@ -319,33 +355,85 @@ const View = Native.component({
         drafts: { ...$.model.drafts, [draftKey($.model)]: words },
         noteKeys: { ...$.model.noteKeys, [draftKey($.model)]: "" },
       }),
-    Highlight: ($) => {
-      const block = openBlock($.model);
-      if (!block) return $;
-      if ($.model.article?.offline)
-        return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+    Highlight: ($, { on }) => {
+      const blocks = openBlocks($.model);
+      const { article } = $.model;
+      if (!article || blocks.length === 0) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      const command = changeCommand(
+        $.props.articleId,
+        $.model,
+        on
+          ? {
+              _tag: "Mark",
+              kind: "highlight",
+              passages: blocks
+                .filter(
+                  (block) => highlightsOn(block, article.marks).length === 0,
+                )
+                .map((block) => ({
+                  text: block.text,
+                  paragraphIndex: block.index,
+                })),
+            }
+          : {
+              _tag: "Clear",
+              highlightIds: blocks.flatMap((block) =>
+                highlightsOn(block, article.marks).map((mark) => mark._id),
+              ),
+            },
+      );
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    Underline: ($) => {
+      const blocks = openBlocks($.model);
+      const { article } = $.model;
+      if (!article || blocks.length === 0) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      if (
+        blocks.some((block) => underlinesOn(block, article.marks).length > 0)
+      ) {
+        return $.run(
+          Alert.Alert.make({
+            title: "Remove underline from this paragraph?",
+            message: "This removes your underlines in this paragraph.",
+            buttons: [
+              { id: "cancel", text: "Cancel", style: "cancel" },
+              { id: "remove", text: "Remove", style: "destructive" },
+            ],
+          }).pipe(
+            Command.map((pressed) =>
+              Message.RemoveUnderlineConfirmed({
+                confirmed: Result.getOrUndefined(pressed) === "remove",
+              }),
+            ),
+          ),
+        );
+      }
       const command = changeCommand($.props.articleId, $.model, {
-        _tag: "Highlight",
-        text: block.text,
-        paragraphIndex: block.index,
+        _tag: "Mark",
+        kind: "underline",
+        passages: blocks.map((block) => ({
+          text: block.text,
+          paragraphIndex: block.index,
+        })),
       });
       return command ? $.evolve(saving).run(command) : $;
     },
-    Clear: ($) => {
-      const block = openBlock($.model);
-      if (!block) return $;
-      if ($.model.article?.offline)
-        return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+    RemoveUnderlineConfirmed: ($, { confirmed }) => {
+      const { article } = $.model;
+      if (!confirmed || !article) return $;
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Clear",
-        highlightIds: marksOn(block, $.model.article?.marks ?? []).map(
-          (mark) => mark._id,
+        highlightIds: openBlocks($.model).flatMap((block) =>
+          underlinesOn(block, article.marks).map((mark) => mark._id),
         ),
       });
       return command ? $.evolve(saving).run(command) : $;
     },
     SaveNote: ($) => {
-      const block = openBlock($.model);
+      const blocks = openBlocks($.model);
+      const block = blocks[0];
       const words = ($.model.drafts[draftKey($.model)] ?? "").trim();
       const { article } = $.model;
       if (!block || !words || !article) return $;
@@ -356,7 +444,7 @@ const View = Native.component({
       const clientKey = held === "" ? uuid() : held;
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
-        selectedText: block.text,
+        selectedText: blocks.map((part) => part.text).join("\n"),
         words,
         paragraphIndex: block.index,
         clientKey,
@@ -377,9 +465,21 @@ const View = Native.component({
       });
       return command ? $.evolve(saving).run(command) : $;
     },
-    Finish: ($) => {
+    ToggleSaved: ($) => {
       const command = changeCommand($.props.articleId, $.model, {
-        _tag: "Finish",
+        _tag: "Save",
+        saved: !$.model.article?.saved,
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    ToggleDone: ($) => {
+      const { article } = $.model;
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: article?.finished
+          ? "Restore"
+          : article?.unitIndex === null
+            ? "Finish"
+            : "Archive",
       });
       return command ? $.evolve(saving).run(command) : $;
     },
@@ -413,6 +513,7 @@ const View = Native.component({
           marks: result.marks ?? article.marks,
           notes: result.notes ?? article.notes,
           loved: done._tag === "Love" ? done.loved : article.loved,
+          saved: done._tag === "Save" ? done.saved : article.saved,
           finished: finishedAfter(done._tag, article.finished),
         },
       });
@@ -427,78 +528,129 @@ const View = Native.component({
           )
         : next;
     },
-    ShowAppearance: ($, { open }) => $.evolve({ showingAppearance: open }),
+    Asking: ($, { question }) => $.evolve({ question }),
+    Ask: ($, { mode }) => {
+      const blocks = openBlocks($.model);
+      const block = blocks[0];
+      const { article, asking } = $.model;
+      const question = mode === "ask" ? $.model.question.trim() : null;
+      if (!article || !block || asking !== null || question === "") return $;
+      const key = draftKey($.model);
+      return $.evolve({ asking: key, problem: null }).run(
+        AskPassage.make({
+          key,
+          articleId: $.props.articleId,
+          title: article.title,
+          unitIndex: article.unitIndex,
+          paragraphs: textBlocks(article).map((part) => part.text),
+          paragraphIndex: block.index,
+          selection: blocks.map((part) => part.text).join("\n\n"),
+          mode,
+          question,
+        }),
+      );
+    },
+    Asked: ($, { key, answer, problem }) =>
+      $.evolve({
+        asking: null,
+        problem,
+        question: answer?.mode === "ask" ? "" : $.model.question,
+        answers:
+          answer === null
+            ? $.model.answers
+            : {
+                ...$.model.answers,
+                [key]: [...($.model.answers[key] ?? []), answer],
+              },
+      }),
+    Show: ($, { panel }) => $.evolve({ panel, query: "", marked: false }),
+    Jumped: ($, { row }) => {
+      const block = $.model.article?.blocks[Math.max(0, row - 1)];
+      return $.evolve({
+        panel: "none",
+        jump: { row, id: uuid() },
+        top: row,
+        line: block?.kind === "text" ? block.index : $.model.line,
+      });
+    },
+    MapSearched: ($, { query }) => $.evolve({ query }),
+    MapFiltered: ($, { marked }) => $.evolve({ marked }),
+    Copy: ($, { text }) => $.run(CopyText.make({ text })),
+    CopyLink: ($) => $.run(CopyLink.make({ articleId: $.props.articleId })),
+    SharePassage: ($, { text }) => $.run(ShareText(text)),
+    ShareArticle: ($) => {
+      const { article } = $.model;
+      if (!article) return $;
+      return $.run(
+        ShareText(
+          article.url ??
+            textBlocks(article)
+              .map((block) => block.text)
+              .join("\n\n"),
+        ),
+      );
+    },
+    Sent: ($, { problem }) => $.evolve({ problem }),
     AppearancePicked: ($, { appearance }) =>
       $.evolve({ appearance }).run(
         KeepAppearance.make({ appearance }).pipe(Command.asNoop),
       ),
-    AppearanceObserved: ($, { appearance }) => $.evolve({ appearance }),
-    SchemeChanged: ($, { scheme }) => $.evolve({ scheme }),
+    AppearanceObserved: ($, { appearance }) =>
+      $.evolve({
+        appearance: { ...appearance, theme: currentTheme() },
+      }),
+    Themed: ($, { theme }) =>
+      $.evolve({ appearance: { ...$.model.appearance, theme } }),
     Link: ($, { url }) => $.run(OpenLink(url)),
   },
   subscriptions: () => [
     watchAppearance,
-    Appearance.onChange((scheme) => Message.SchemeChanged({ scheme })),
+    themeChanges((theme) => Message.Themed({ theme })),
   ],
   view: (h, model) => {
     const { article, appearance } = model;
-    const palette = readingPalette(appearance.theme, model.scheme);
-    const back = h.props.canGoBack && button(h, "Back", Message.Back());
 
     if (article === null) {
-      return page(h).children(
-        scrollBody(h).children(
-          back,
-          model.loading && caption(h, "Opening the article…"),
-          model.missing && heading(h, "This article is gone"),
+      return screen(h).children(
+        topBar(h, {
+          ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        }),
+        screenScroll(h, { gap: 12 }).children(
+          model.loading && loading(h, "Opening the article…"),
+          model.missing &&
+            emptyState(h, {
+              symbol: "doc.text",
+              title: "This article is gone",
+            }),
           model.unavailable === "signed_out" &&
-            button(h, "Sign in", Message.Go({ to: "sign-in" }), {
-              primary: true,
+            quietButton(h, {
+              label: "Sign in",
+              onPress: Message.Go({ to: "sign-in" }),
             }),
           model.unavailable === "no_server" &&
-            caption(h, "Connect your account to read this."),
+            problem(h, "Connect your account to read this."),
           model.unavailable === "offline" &&
-            alert(h, "Could not reach your server."),
-          model.problem !== null && alert(h, model.problem),
+            problem(h, "Could not reach your server."),
+          model.problem !== null && problem(h, model.problem),
           model.locked &&
-            caption(h, "Your downloads are locked while you are offline."),
+            problem(h, "Your downloads are locked while you are offline."),
           model.locked &&
-            button(h, "Unlock my downloads", Message.Unlock(), {
-              primary: true,
+            quietButton(h, {
+              label: "Unlock my downloads",
+              onPress: Message.Unlock(),
             }),
           model.unavailable === "offline" &&
-            button(h, "Downloaded articles", Message.Go({ to: "downloads" })),
+            quietButton(h, {
+              label: "Downloaded articles",
+              onPress: Message.Go({ to: "downloads" }),
+            }),
           (model.unavailable !== null || model.problem !== null) &&
-            button(h, "Try again", Message.Retry()),
+            quietButton(h, { label: "Try again", onPress: Message.Retry() }),
         ),
       );
     }
 
-    const tool = (label: string, message: Message, disabled = false) =>
-      Button(h, {
-        props: { label, bezel: "plain", tint: palette.ink, disabled },
-        onActivate: message,
-      });
-    const quiet = (text: string) =>
-      h.text.style({ color: palette.ink, fontSize: 14 }).children(text);
     const unit = article.unitIndex;
-    const turns =
-      unit !== null &&
-      article.unitCount > 1 &&
-      h.view
-        .style({ flexDirection: "row", justifyContent: "space-between" })
-        .children(
-          tool(
-            "Previous part",
-            Message.Turned({ unitIndex: unit - 1 }),
-            unit === 0,
-          ),
-          tool(
-            "Next part",
-            Message.Turned({ unitIndex: unit + 1 }),
-            unit >= article.unitCount - 1,
-          ),
-        );
     const keys = [
       "head",
       ...article.blocks.map((_, at) => `block-${unit ?? 0}-${at}`),
@@ -507,31 +659,17 @@ const View = Native.component({
     const resume = article.blocks.findIndex(
       (block) => block.kind === "text" && block.index === article.resumeAt,
     );
-    const open =
-      model.open === null ? undefined : textBlock(article, model.open);
+    const scrollTo = model.jump
+      ? { row: model.jump.row, id: model.jump.id }
+      : resume > 0
+        ? { row: resume + 1, id: article.visitId }
+        : null;
+    const position = paragraphPlace(article, model.line);
+    const opened = openBlocks(model);
+    const lastOpened = opened.at(-1);
 
     const row = (at: number) => {
-      if (at === 0) {
-        return h.view
-          .style({ gap: 10, paddingVertical: 16 })
-          .children(
-            h.text
-              .prop("role", "heading")
-              .style({ color: palette.ink, fontSize: 30, fontWeight: "700" })
-              .children(article.title),
-            article.author !== null && quiet(article.author),
-            article.unitTitle !== null && quiet(article.unitTitle),
-            turns,
-            article.offline &&
-              quiet(
-                "Offline copy. Highlights and notes need a connection, and pictures are not included.",
-              ),
-            article.offline && tool("Try again", Message.Retry()),
-            model.downloadProblem !== null && alert(h, model.downloadProblem),
-            article.blocks.length === 0 &&
-              quiet("There is no readable text in this article."),
-          );
-      }
+      if (at === 0) return articleHead(h, article, model.downloadProblem);
       const block = article.blocks[at - 1];
       if (block) {
         return blockRow(h, {
@@ -540,138 +678,103 @@ const View = Native.component({
           block,
           marks: article.marks,
           notes: article.notes,
+          remarks: article.remarks,
           appearance,
-          ink: palette.ink,
         });
       }
-      return h.view
-        .style({ gap: 12, paddingVertical: 24 })
-        .children(
-          turns,
-          !article.offline &&
-            unit === null &&
-            tool(
-              article.finished ? "Finished" : "Mark finished",
-              Message.Finish(),
-              model.busy || article.finished,
-            ),
-          !article.offline &&
-            tool(
-              article.loved ? "Loved. Undo" : "Love",
-              Message.ToggleLove(),
-              model.busy,
-            ),
-          !article.offline &&
-            tool(
-              article.finished ? "Put back in queue" : "Archive",
-              Message.ToggleArchive(),
-              model.busy,
-            ),
-          model.problem !== null && alert(h, model.problem),
-          !article.offline && tool("Reflect", Message.Go({ to: "reflect" })),
-        );
+      return articleFoot(h, {
+        article,
+        busy: model.busy,
+        problem: model.open === null ? model.problem : null,
+      });
     };
 
-    return SafeArea(h)
-      .style({ flex: 1, backgroundColor: palette.page })
-      .children(
-        h.view
-          .style({
-            flexDirection: "row",
-            justifyContent: "space-between",
-            paddingHorizontal: 12,
-          })
-          .children(
-            h.props.canGoBack && tool("Back", Message.Back()),
-            model.downloaded
-              ? tool(
-                  "Remove download",
-                  Message.Download({ keep: false }),
-                  model.downloading,
-                )
-              : !article.offline &&
-                  tool(
-                    model.downloading ? "Downloading…" : "Download",
-                    Message.Download({ keep: true }),
-                    model.downloading,
-                  ),
-            tool("Appearance", Message.ShowAppearance({ open: true })),
-          ),
-        VirtualList(h, {
-          key: `article-list-${unit ?? 0}`,
-          props: {
-            keys,
-            itemSize: 90,
-            initialCount: 16,
-            overscan: 4,
-            ...(resume > 0
-              ? {
-                  scrollTo: {
-                    target: { _tag: "Index", index: resume + 1 },
-                    align: "start",
-                    id: article.visitId,
-                  },
-                }
-              : {}),
-          },
-          onEmit: ({ first, last, atEnd, scrolling }) =>
-            Message.Scrolled({ first, last, atEnd, scrolling }),
-          view: (list) =>
-            list.list(h.scroll.style({ flex: 1 })).children(
-              ...list.items.map((at) =>
-                list
-                  .item({
-                    element: h.view
-                      .key(keys[at] ?? "foot")
-                      .style({ paddingHorizontal: 24 }),
-                    index: at,
-                  })
-                  .children(row(at)),
-              ),
+    return screen(h).children(
+      articleBar(h, {
+        article,
+        downloaded: model.downloaded,
+        downloading: model.downloading,
+        busy: model.busy,
+        canGoBack: h.props.canGoBack,
+        showTitle: model.top > 0,
+        number: position.number,
+        count: position.count,
+        share: position.share,
+        endRow: article.blocks.length + 1,
+      }),
+      VirtualList(h, {
+        key: `article-list-${unit ?? 0}`,
+        props: {
+          keys,
+          itemSize: 90,
+          initialCount: 16,
+          overscan: 4,
+          ...(scrollTo
+            ? {
+                scrollTo: {
+                  target: { _tag: "Index", index: scrollTo.row },
+                  align: "start",
+                  id: scrollTo.id,
+                },
+              }
+            : {}),
+        },
+        onEmit: ({ first, last, atEnd, scrolling }) =>
+          Message.Scrolled({ first, last, atEnd, scrolling }),
+        view: (list) =>
+          list.list(h.scroll.style({ flex: 1 })).children(
+            ...list.items.map((at) =>
+              list
+                .item({
+                  element: h.view
+                    .key(keys[at] ?? "foot")
+                    .style({ paddingHorizontal: 23 }),
+                  index: at,
+                })
+                .children(row(at)),
             ),
+          ),
+      }),
+      opened.length > 0 &&
+        passageSheet(h, {
+          article,
+          blocks: opened,
+          canExtend:
+            lastOpened !== undefined &&
+            textBlocks(article).some(
+              (block) => block.index === lastOpened.index + 1,
+            ),
+          selection: opened.map((block) => block.text).join("\n\n"),
+          draft: model.drafts[draftKey(model)] ?? "",
+          question: model.question,
+          answers: model.answers[draftKey(model)] ?? [],
+          asking: model.asking !== null,
+          busy: model.busy,
+          problem: model.problem,
         }),
-        !article.offline &&
-          h.view
-            .style({
-              flexDirection: "row",
-              justifyContent: "space-around",
-              borderTopWidth: 1,
-              borderColor: palette.ink,
-            })
-            .children(
-              tool("Ask", Message.Go({ to: "ask" })),
-              tool("Margin", Message.Go({ to: "margin" })),
-              tool("Listen", Message.Go({ to: "listen" })),
-              tool("Share", Message.Go({ to: "share" })),
-            ),
-        open &&
-          paragraphSheet(h, {
-            block: open,
-            marks: article.marks,
-            notes: article.notes,
-            draft: model.drafts[draftKey(model)] ?? "",
-            busy: model.busy,
-            problem: model.problem,
-          }),
-        model.showingAppearance &&
-          Modal(h, {
-            presentationStyle: "pageSheet",
-            animationType: "slide",
-            onRequestClose: Message.ShowAppearance({ open: false }),
-          }).children(
-            SafeArea(h)
-              .style({ flex: 1, backgroundColor: palette.page })
-              .children(
-                tool("Done", Message.ShowAppearance({ open: false })),
-                ReadingAppearancePanel(h, {
-                  key: "article-appearance",
-                  props: { appearance },
-                  onEmit: ({ appearance }) =>
-                    Message.AppearancePicked({ appearance }),
-                }),
-              ),
-          ),
-      );
+      model.panel === "map" &&
+        mapPanel(h, {
+          article,
+          line: model.line,
+          query: model.query,
+          marked: model.marked,
+        }),
+      model.panel === "chapters" && chaptersPanel(h, article),
+      model.panel === "style" &&
+        panel(h, {
+          title: "Reading style",
+          close: "Done",
+          onClose: Message.Show({ panel: "none" }),
+          children: [
+            ReadingAppearancePanel(h, {
+              key: "article-appearance",
+              props: { appearance },
+              onEmit: ({ appearance }) =>
+                Message.AppearancePicked({ appearance }),
+            }),
+          ],
+        }),
+    );
   },
 });
 
@@ -685,5 +788,7 @@ export const ArticleScreen = Component.provide(
     UnlockDownloads.layer,
     KeepDownload.layer,
     KeepDraft.layer,
+    AskPassage.layer,
+    CopyLink.layer,
   ),
 );

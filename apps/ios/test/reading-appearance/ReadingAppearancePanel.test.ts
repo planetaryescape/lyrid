@@ -16,6 +16,7 @@ import {
   ParagraphTheme,
   ParagraphTypeface,
 } from "../../src/reader/ParagraphView";
+import { currentTheme, SetTheme } from "../../src/ui/theme";
 
 const control = (name: string) => Locator.testId(`reading-appearance-${name}`);
 const preview = control("preview-paragraph");
@@ -29,14 +30,30 @@ const press = {
   timestamp: 0,
 };
 
+const picked: Readonly<Record<string, readonly [string, string]>> = {
+  serif: ["typeface", "serif"],
+  book: ["typeface", "book"],
+  sans: ["typeface", "sans"],
+  legible: ["typeface", "legible"],
+  snug: ["spacing", "0.16"],
+  even: ["spacing", "0.32"],
+  airy: ["spacing", "0.5"],
+  spaced: ["paragraphs", "spaced"],
+  indented: ["paragraphs", "indented"],
+};
+
 function choose(
   scene: Pick<
     Effect.Success<ReturnType<typeof makeScene>>,
-    "fire" | "get" | "emitted"
+    "fire" | "get" | "emitted" | "resolve"
   >,
   name: string,
 ) {
-  scene.fire(control(name), "press", press);
+  const menu = picked[name];
+  if (menu) scene.fire(control(menu[0]), "select", { id: menu[1] });
+  else if (name === "justify")
+    scene.fire(control(name), "change", { value: true });
+  else scene.fire(control(name), "press", press);
   const shown = scene.get(preview).props ?? {};
   scene.emitted(
     changed(
@@ -50,6 +67,8 @@ function choose(
       }),
     ),
   );
+  if (ParagraphTheme.literals.some((theme) => theme === name))
+    scene.resolve(SetTheme, undefined);
 }
 
 const makeScene = () => Scene.make(ReadingAppearancePanel, {});
@@ -72,7 +91,7 @@ it.effect(
         textVersion: 0,
         paragraphIndex: 0,
       });
-      expect(initialPreview.props?.text).toContain("not a saved article");
+      expect(initialPreview.props?.text).toContain("close a book");
       for (const theme of ParagraphTheme.literals) {
         choose(scene, theme);
         expect(scene.get(preview).props?.theme).toBe(theme);
@@ -88,9 +107,6 @@ it.effect(
       for (const typeface of ParagraphTypeface.literals) {
         choose(scene, typeface);
         expect(scene.get(preview).props?.typeface).toBe(typeface);
-        expect(scene.get(control(typeface)).props?.accessibilityState).toEqual({
-          selected: true,
-        });
       }
       for (const [label, spacing] of [
         ["snug", 0.16],
@@ -99,27 +115,20 @@ it.effect(
       ] as const) {
         choose(scene, label);
         expect(scene.get(preview).props?.lineSpacing).toBe(spacing);
-        expect(scene.get(control(label)).props?.accessibilityState).toEqual({
-          selected: true,
-        });
       }
       choose(scene, "indented");
       expect(scene.get(preview).props?.indented).toBe(true);
-      expect(scene.get(control("indented")).props?.accessibilityState).toEqual({
-        selected: true,
-      });
+
       choose(scene, "spaced");
       expect(scene.get(preview).props?.indented).toBe(false);
       choose(scene, "justify");
       expect(scene.get(control("justify")).props).toMatchObject({
-        role: "switch",
         accessibilityLabel: "Justify text",
-        accessibilityState: { checked: true },
       });
       expect(scene.get(preview).props?.justified).toBe(true);
       choose(scene, "justify");
       expect(scene.get(preview).props?.justified).toBe(false);
-      for (const unsupported of ["Book", "Legible", "Width", "Drop cap"]) {
+      for (const unsupported of ["Width", "Drop cap"]) {
         scene.expect(Locator.text(unsupported)).toBeAbsent();
       }
       scene.expectExact();
@@ -203,15 +212,12 @@ it.effect(
         ReadingAppearanceMessage.JustificationToggled(),
       ]) {
         first.send(message);
-        first.emitted(changed(first.model.appearance)).expectExact();
+        first.emitted(changed(first.model.appearance));
+        if (message._tag === "ThemeSelected")
+          first.resolve(SetTheme, undefined);
+        first.expectExact();
       }
-      first
-        .send(
-          ReadingAppearanceMessage.SystemAppearanceChanged({ scheme: "dark" }),
-        )
-        .expectExact();
       expect(second.model.appearance).toEqual(DEFAULT_READING_APPEARANCE);
-      expect(second.model.systemScheme).toBe("light");
       first.send(ReadingAppearanceMessage.TextReset());
       first.emitted(changed(first.model.appearance)).expectExact();
       expect(first.model.appearance.theme).toBe("ink");
@@ -220,28 +226,20 @@ it.effect(
     }),
 );
 
-it.effect(
-  "observes simulated system appearance without overriding it or requiring storage services",
-  () =>
-    Effect.gen(function* () {
-      const device = yield* TestDevice.TestDevice;
-      device.setColorScheme("dark");
-      const play = yield* Play.make(ReadingAppearancePanel, {});
-      yield* TestHost.settle;
-      expect(play.root.model()?.systemScheme).toBe("dark");
-      expect(play.root.get(preview).props?.theme).toBe("auto");
-      yield* play.fire(control("sepia"), "press", press);
-      device.setColorScheme("light");
-      yield* TestHost.settle;
-      expect(play.root.model()?.systemScheme).toBe("light");
-      expect(play.root.get(preview).props?.theme).toBe("sepia");
-      yield* play.fire(control("auto"), "press", press);
-      expect(play.root.get(preview).props?.theme).toBe("auto");
-      expect(
-        device.log().filter((entry) => entry._tag === "SetColorScheme"),
-      ).toEqual([]);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(TestHost.layer(), TestDevice.layer("ios"))),
-      Effect.scoped,
-    ),
+it.effect("changes the whole app when a theme is chosen", () =>
+  Effect.gen(function* () {
+    const device = yield* TestDevice.TestDevice;
+    const play = yield* Play.make(ReadingAppearancePanel, {});
+    yield* TestHost.settle;
+    yield* play.fire(control("sepia"), "press", press);
+    yield* TestHost.settle;
+    expect(play.root.get(preview).props?.theme).toBe("sepia");
+    expect(currentTheme()).toBe("sepia");
+    expect(
+      device.log().filter((entry) => entry._tag === "SetColorScheme"),
+    ).not.toEqual([]);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(TestHost.layer(), TestDevice.layer("ios"))),
+    Effect.scoped,
+  ),
 );
