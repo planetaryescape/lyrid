@@ -45,6 +45,7 @@ targets:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
     dependencies:
       - target: LyridEffectShare
+      - target: LyridEffectWidgets
       - sdk: AppIntents.framework
       - sdk: CoreSpotlight.framework
     postBuildScripts:
@@ -161,6 +162,31 @@ targets:
                   AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url")
                 ).@count > 0
               ).@count == 1
+  LyridEffectWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ../EffectWidgets
+      - ../Effect/PrivacyInfo.xcprivacy
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.lyrid.effectui.Widgets
+      PRODUCT_NAME: LyridEffectWidgets
+      SKIP_INSTALL: YES
+    entitlements:
+      path: ../EffectWidgets/EffectWidgets.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+    info:
+      path: ../EffectWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Lyrid Effect
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        GlanceKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+        ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   EffectNativeTests:
     type: bundle.unit-test
     platform: iOS

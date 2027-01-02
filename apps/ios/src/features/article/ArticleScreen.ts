@@ -12,6 +12,7 @@ import {
 } from "effect";
 import { Command, Component, Renderer, Router, Subscription } from "effect/ui";
 import { AccountStatus } from "../../account/AccountApi";
+import { glanceFromArticle, PublishGlance } from "../../app/Glance";
 import { AppRoute, passageSearch } from "../../app/Routes";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -784,10 +785,17 @@ const View = Native.component({
           const opened = outcome.article.offline
             ? loaded
             : loaded.run(LoadClosing.make({ articleId: $.props.articleId }));
-          if ($.model.arrived) return opened;
+          const glance = (line: number) =>
+            PublishGlance.make(
+              glanceFromArticle($.props.articleId, outcome.article, line),
+            ).pipe(Command.asNoop);
+          if ($.model.arrived)
+            return opened.run(glance(outcome.article.resumeAt));
           const found = findArrival(outcome.article, $.props);
           return found === null
-            ? opened.evolve({ arrived: true })
+            ? opened
+                .evolve({ arrived: true })
+                .run(glance(outcome.article.resumeAt))
             : opened
                 .evolve({
                   arrived: true,
@@ -797,7 +805,8 @@ const View = Native.component({
                   line: found.index,
                   open: found.note ? found.index : null,
                 })
-                .run(FadeArrival.make({}));
+                .run(FadeArrival.make({}))
+                .run(glance(found.index));
         }
         case "Locked":
           return $.evolve({
@@ -867,7 +876,11 @@ const View = Native.component({
           line,
           top: first,
           activityAt: now,
-        });
+        }).run(
+          PublishGlance.make(
+            glanceFromArticle($.props.articleId, article, line),
+          ).pipe(Command.asNoop),
+        );
       const thought = ask ? { closing: asking } : {};
       const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
       const count = article.blocks.length;
@@ -899,9 +912,13 @@ const View = Native.component({
       });
       const thinking = ask ? next.run(suggest) : next;
       if (scrolling) return thinking;
-      return thinking.run(
-        SavePlace.make(place($.props.articleId, visited, next.model)),
-      );
+      return thinking
+        .run(SavePlace.make(place($.props.articleId, visited, next.model)))
+        .run(
+          PublishGlance.make(
+            glanceFromArticle($.props.articleId, visited, next.model.line),
+          ).pipe(Command.asNoop),
+        );
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
     Returned: ($) =>
