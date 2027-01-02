@@ -31,7 +31,7 @@ import { GuestReaderScreen } from "../src/reader/GuestReaderScreen";
 import { SafeLinkUrl } from "../src/reader/ParagraphView";
 import { StoryId } from "../src/story/SwiftPrimitives";
 import { localTelemetry } from "../src/telemetry/Telemetry";
-import { noServerAccountLayer, openDownloads } from "./AccountApiFixture";
+import { noServerAccountLayer, accountMenu } from "./AccountApiFixture";
 import { makeGuestHostFixture } from "./GuestHostFixture";
 import { emptySavedServerLayer } from "./SavedServerFixture";
 
@@ -137,7 +137,7 @@ it.effect(
         const router = yield* Router.Router;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
         const safeAreas = play.root.all(Locator.tag("safeArea"));
         expect(safeAreas.length).toBeGreaterThanOrEqual(2);
@@ -204,7 +204,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
         yield* play.fire(ferryRow, "press", { x: 0, y: 0 });
         yield* play
@@ -224,7 +224,7 @@ it.effect(
         const device = yield* TestDevice.TestDevice;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
         yield* play.fire(ferryRow, "press", { x: 0, y: 0 });
         yield* play
@@ -362,7 +362,7 @@ it.effect(
         const router = yield* Router.Router;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
         yield* play.fire(ferryRow, "press", { x: 0, y: 0 });
         yield* play
@@ -547,7 +547,7 @@ it.effect(
         const device = yield* TestDevice.TestDevice;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
 
         // Start opening Ferry while SelectGuestStory is paused, then cover /library with /build.
@@ -650,7 +650,7 @@ it.live(
         const device = yield* TestDevice.TestDevice;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play.expect(ferryRow).toExist();
         yield* play.fire(ferryRow, "press", { x: 0, y: 0 });
         yield* play

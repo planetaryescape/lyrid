@@ -46,7 +46,7 @@ import { NATIVE_IDENTITY_MODULE_NAME } from "../src/identity/NativeIdentityTrans
 import {
   desk,
   noServerAccountLayer,
-  openDownloads,
+  accountMenu,
   openServer,
 } from "./AccountApiFixture";
 import { emptyGuestHostLayer } from "./GuestHostFixture";
@@ -346,7 +346,7 @@ it.effect(
           .toExist();
         yield* play.fire(Locator.testId("back-to-runtime"), "activate", {});
         yield* play.expect(desk).toExist();
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(desk).toExist();
@@ -369,7 +369,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("check-server"), "activate", {});
         yield* play
           .expect(Locator.testId("server-status"))
@@ -377,7 +377,7 @@ it.effect(
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         yield* play.expect(desk).toExist();
         expect(yield* Ref.get(cancellations)).toBe(1);
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(/without a server/);
@@ -422,7 +422,7 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
@@ -468,13 +468,13 @@ it.effect(
 
         // Returning to sign-in reuses the same authenticated AuthSession without submitting credentials.
         const requestsBeforeReopen = platform.authRequests.length;
-        yield* play.fire(openDownloads, "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play
           .expect(Locator.testId("guest-library-empty-title"))
           .toHaveText("A place to read");
         yield* play.fire(Locator.testId("guest-library-back"), "activate", {});
         expect(yield* host.sessionFor(bindingId)).toBe(session);
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("active-server"))
           .toHaveText(`Current server: ${serverA.serverOrigin}`);
@@ -535,7 +535,7 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
@@ -553,7 +553,7 @@ it.effect(
 
         // Leave SignInScreen back to the desk, reopen ServerScreen, start an in-flight call on Server A, then switch to Server B.
         yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         stallServerARestore = true;
         const restoreFiber = yield* sessionA.restore.pipe(Effect.forkChild);
         const stalledId = yield* Deferred.await(stalledRequest);
@@ -703,7 +703,7 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
@@ -765,7 +765,7 @@ it.effect(
         ).toBe(false);
 
         // 3) Re-opening sign-in and completing with a recovery code still succeeds.
-        yield* play.fire(openServer, "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(
           Locator.testId("open-current-sign-in"),
           "activate",

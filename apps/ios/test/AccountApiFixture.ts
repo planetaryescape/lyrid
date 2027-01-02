@@ -4,14 +4,18 @@ import { AccountApi } from "../src/account/AccountApi";
 import { Downloads } from "../src/downloads/Downloads";
 import { DocumentUpload, UploadStage } from "../src/library/DocumentUpload";
 
-const button = (label: string) =>
+const labelled = (label: string) =>
   Locator.make(`button "${label}"`, (root) =>
-    Locator.elements(root).filter((node) => node.props?.label === label),
+    Locator.elements(root).filter(
+      (node) => node.props?.accessibilityLabel === label,
+    ),
   );
 
-export const openServer = button("Connect your account");
-export const openDownloads = button("On this device");
-export const desk = Locator.text("Your desk");
+export const openServer = labelled("Connect your account");
+export const accountMenu = Locator.make("account menu", (root) =>
+  Locator.elements(root).filter((node) => node.props?.testID === "bar-leading"),
+);
+export const desk = Locator.text("How much time do you have?");
 
 const unusedDownloadsLayer = Layer.succeed(Downloads, {
   shelf: Effect.die("Unexpected download list"),

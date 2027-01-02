@@ -1,0 +1,265 @@
+import type { Native } from "@effect/ui-native";
+import { Pressable } from "@effect/ui-native/kit";
+import {
+  filledButton,
+  quietButton,
+  sectionLabel,
+  text,
+  textButton,
+  title,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
+import { type Import, type Minutes, type Offer, spoken } from "./deskData";
+
+const choices: ReadonlyArray<Minutes> = [5, 10, 20, 30];
+
+export function timeChoices<M>(
+  h: Native.H<M>,
+  time: Minutes | null,
+  onChoose: (minutes: Minutes) => NoInfer<M>,
+) {
+  return h.view
+    .style({
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "space-between",
+    })
+    .children(
+      ...choices.map((choice) => {
+        const color =
+          time === null || time === choice ? theme.ink : theme.muted;
+        return Pressable(h, {
+          props: { pressedStyle: { opacity: 0.55 } },
+          onPress: onChoose(choice),
+        })
+          .key(`time-${choice}`)
+          .prop("testID", `time-${choice}`)
+          .prop("accessible", true)
+          .prop("role", "button")
+          .prop("accessibilityLabel", spoken(choice))
+          .prop("accessibilityState", { selected: time === choice })
+          .style({ minWidth: 44, minHeight: 52, justifyContent: "center" })
+          .children(
+            h.view
+              .style({
+                paddingBottom: 4,
+                borderBottomWidth: 1.5,
+                borderColor: time === choice ? theme.ink : "transparent",
+              })
+              .children(
+                h.text
+                  .style({ color, ...type.numeral })
+                  .children(
+                    choice === 30 ? "30+" : `${choice}`,
+                    h.text
+                      .style({ color, fontFamily: "system-ui", fontSize: 13 })
+                      .children(" min"),
+                  ),
+              ),
+          );
+      }),
+    );
+}
+
+export function offerCard<M>(
+  h: Native.H<M>,
+  offer: Offer,
+  options: {
+    readonly time: Minutes | null;
+    readonly topic: string;
+    readonly opening: boolean;
+    readonly saved: boolean;
+    readonly saving: boolean;
+    readonly hasPrevious: boolean;
+    readonly onRead: M;
+    readonly onAnother: M;
+    readonly onAnyLength: M;
+    readonly onSave: M;
+    readonly onPrevious: M;
+  },
+) {
+  const { time, topic } = options;
+  const longer = offer.role === "longer";
+  const heading =
+    offer.role === "resume"
+      ? "Continue"
+      : offer.role === "topic"
+        ? `About “${topic}”`
+        : `For ${time === null ? "now" : spoken(time)}`;
+  const share: `${number}%` = `${Math.round(offer.progress * 100)}%`;
+  const detail =
+    offer.minutes === null
+      ? `${offer.source} · ${share} read`
+      : `${offer.source} · ${offer.minutes} min${offer.progress > 0 ? " left" : ""}`;
+  return h.view.key(offer.id).children(
+    longer && time !== null
+      ? text(
+          h,
+          `Nothing fits in ${spoken(time)}.`,
+          { ...type.subheadline, marginBottom: 10 },
+          theme.soft,
+        )
+      : h.view.style({ marginBottom: 8 }).children(sectionLabel(h, heading)),
+    h.view
+      .style({ gap: 6 })
+      .children(
+        title(h, offer.title).prop("numberOfLines", 3),
+        text(h, detail, type.footnote, theme.muted).prop("numberOfLines", 1),
+      ),
+    offer.progress > 0 &&
+      h.view
+        .style({
+          height: 3,
+          borderRadius: 2,
+          marginTop: 12,
+          backgroundColor: theme.rule,
+        })
+        .children(
+          h.view.style({
+            height: 3,
+            borderRadius: 2,
+            width: share,
+            backgroundColor: theme.ink,
+          }),
+        ),
+    offer.reason !== "" &&
+      text(
+        h,
+        offer.reason,
+        { ...type.subheadline, marginTop: 10 },
+        theme.pencil,
+      ).prop("numberOfLines", 2),
+    h.view
+      .style({ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 })
+      .children(
+        filledButton(h, {
+          label: options.opening
+            ? "Opening…"
+            : offer.role === "resume"
+              ? "Continue"
+              : longer
+                ? "Read it anyway"
+                : "Read now",
+          onPress: options.onRead,
+          disabled: options.opening,
+        }),
+        quietButton(h, {
+          label: longer ? "Any length" : "Another",
+          onPress: longer ? options.onAnyLength : options.onAnother,
+        }),
+      ),
+    h.view.style({ flexDirection: "row", gap: 24, marginTop: 2 }).children(
+      offer.articleId !== null &&
+        textButton(h, {
+          label: options.saved ? "Remove from Saved" : "Save for later",
+          onPress: options.onSave,
+          disabled: options.saving,
+        }),
+      options.hasPrevious &&
+        textButton(h, { label: "Previous", onPress: options.onPrevious }),
+    ),
+  );
+}
+
+export function importCard<M>(
+  h: Native.H<M>,
+  item: Import,
+  options: {
+    readonly busy: boolean;
+    readonly saved: boolean;
+    readonly onRead: M;
+    readonly onSave: M;
+    readonly onDismiss: M;
+    readonly onChooseAnother: M;
+  },
+) {
+  const kind = item.format === "epub" ? "EPUB" : "PDF";
+  const name =
+    item.title?.trim() ||
+    (kind === "EPUB" ? "Your EPUB" : item.fileName.replace(/\.[^.]+$/, ""));
+  const facts: Array<string> = [];
+  if (kind === "PDF" && item.pages !== undefined)
+    facts.push(`${item.pages} pages`);
+  if (item.units !== undefined) {
+    const each =
+      item.minutes !== undefined && item.units > 0
+        ? ` of about ${Math.max(1, Math.round(item.minutes / item.units))} min`
+        : "";
+    facts.push(
+      `${item.units} ${kind === "EPUB" ? "reading sections" : "parts"}${each}`,
+    );
+  } else if (item.minutes !== undefined && item.minutes > 0) {
+    facts.push(`${Math.round(item.minutes)} min`);
+  }
+  const ready = item.status === "ready";
+  const failed = item.status === "failed";
+  return h.view.style({ gap: 10 }).children(
+    sectionLabel(
+      h,
+      ready
+        ? "Ready to read"
+        : failed
+          ? `Couldn’t read this ${kind}`
+          : `Reading in your ${kind}`,
+    ),
+    title(h, name).prop("numberOfLines", 3),
+    item.author?.trim()
+      ? text(h, item.author, type.subheadline, theme.soft)
+      : false,
+    ready &&
+      facts.length > 0 &&
+      text(h, facts.join(" · "), type.footnote, theme.muted),
+    ready &&
+      text(
+        h,
+        item.firstUnitTitle !== undefined && item.firstUnitMinutes !== undefined
+          ? `Starts with “${item.firstUnitTitle}”, ${Math.round(item.firstUnitMinutes)} min.`
+          : "Lyrid reads alongside you as you go.",
+        type.subheadline,
+        theme.pencil,
+      ),
+    failed &&
+      text(
+        h,
+        "Nothing was added to your library.",
+        type.subheadline,
+        theme.pencil,
+      ),
+    !ready &&
+      !failed &&
+      text(h, "Reading the text…", type.subheadline, theme.pencil),
+    ready &&
+      item.articleId !== undefined &&
+      h.view
+        .style({
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 10,
+          marginTop: 6,
+        })
+        .children(
+          filledButton(h, {
+            label: "Start reading",
+            onPress: options.onRead,
+            disabled: options.busy,
+          }),
+          quietButton(h, {
+            label: options.saved ? "Saved" : "Save for later",
+            onPress: options.onSave,
+            disabled: options.busy || options.saved,
+          }),
+        ),
+    failed &&
+      quietButton(h, {
+        label: "Choose another file",
+        onPress: options.onChooseAnother,
+      }),
+    (ready || failed) &&
+      textButton(h, {
+        label: "Dismiss",
+        onPress: options.onDismiss,
+        disabled: options.busy,
+      }),
+  );
+}
