@@ -364,6 +364,129 @@ function readwise(
   ];
 }
 
+function opmlProgress(h: H, model: SourcesModel) {
+  const entries = model.opmlEntries;
+  if (entries.length === 0) return [];
+  const outcomes = model.opmlOutcomes;
+  const complete = outcomes.length >= entries.length;
+  const created = outcomes.filter((item) => item.status === "created").length;
+  const duplicates = outcomes.filter(
+    (item) => item.status === "duplicate",
+  ).length;
+  return [
+    section(h, { id: "opml-progress", header: "OPML import" }, [
+      complete
+        ? cell(h).children(
+            text(
+              h,
+              `${created} added · ${duplicates} already subscribed · ${entries.length - created - duplicates} invalid`,
+              type.subheadline,
+            ),
+          )
+        : cell(h).children(
+            loading(h, `${outcomes.length} of ${entries.length} processed`),
+          ),
+      !complete &&
+        !model.busy &&
+        pressCell(h, {
+          id: "resume-import",
+          title: "Resume import",
+          onPress: Message.ImportOpml(),
+        }),
+      outcomes.length > 0 &&
+        pressCell(h, {
+          id: "import-details",
+          title: "Import details",
+          chevron: true,
+          onPress: Message.OpenOpmlDetails(),
+        }),
+    ]),
+  ];
+}
+
+function readingList(h: H, snapshot: NonNullable<SourcesModel["snapshot"]>) {
+  return section(
+    h,
+    {
+      id: "reading-list",
+      footer: `Choose a file or connect Instapaper in Safari. Check your account on ${snapshot.origin} before saving.`,
+    },
+    [
+      pressCell(h, {
+        id: "import-reading-list",
+        title: "Import a reading list…",
+        onPress: Message.OpenReadingList({
+          url: `${snapshot.origin}/feeds?section=reading-lists`,
+        }),
+      }),
+    ],
+  );
+}
+
+export function opmlImport(h: H, model: SourcesModel) {
+  return [
+    section(
+      h,
+      {
+        id: "opml",
+        header: "Import OPML",
+        footer:
+          "Paste the contents of an OPML or XML export from your feed reader. Up to 2,000 feeds. New posts join your library.",
+      },
+      [
+        inputCell(h, {
+          label: "OPML or XML",
+          placeholder: "Paste OPML or XML",
+          value: model.opmlText,
+          multiline: true,
+          editable: !model.busy,
+          onInput: (value) => Message.OpmlTextChanged({ value }),
+        }),
+        model.opmlProblem !== null &&
+          cell(h).children(problem(h, model.opmlProblem)),
+        pressCell(h, {
+          id: "import-opml-confirm",
+          title: model.busy ? "Importing..." : "Import OPML",
+          disabled: model.busy || model.opmlText.trim().length === 0,
+          onPress: Message.ImportOpml(),
+        }),
+      ],
+    ),
+  ];
+}
+
+export function opmlDetails(h: H, model: SourcesModel) {
+  if (model.opmlOutcomes.length === 0) {
+    return [
+      section(h, { id: "opml-details" }, [
+        infoCell(h, "No import details yet."),
+      ]),
+    ];
+  }
+  return [
+    section(
+      h,
+      { id: "opml-details" },
+      model.opmlOutcomes.map((result) =>
+        cell(h).children(
+          text(h, result.url, type.subheadline),
+          text(
+            h,
+            result.message ??
+              (result.status === "created"
+                ? "Subscribed"
+                : result.status === "duplicate"
+                  ? "Already subscribed"
+                  : "Invalid feed"),
+            type.footnote,
+            theme.muted,
+          ),
+        ),
+      ),
+    ),
+  ];
+}
+
 export function sourceList(h: H, model: SourcesModel) {
   const snapshot = model.snapshot;
   const status = [
@@ -414,10 +537,18 @@ export function sourceList(h: H, model: SourcesModel) {
           disabled: model.busy || model.feedUrl.trim().length === 0,
           onPress: Message.AddFeed(),
         }),
+        pressCell(h, {
+          id: "import-opml",
+          title: "Import OPML",
+          symbol: "doc.badge.plus",
+          disabled: model.busy,
+          onPress: Message.OpenOpmlImport(),
+        }),
         model.notice !== null &&
           cell(h).children(text(h, model.notice, type.subheadline)),
       ],
     ),
+    ...opmlProgress(h, model),
     section(h, { id: "subscriptions", header: "Subscriptions" }, [
       feeds.length === 0 && infoCell(h, "No subscriptions yet."),
       checking &&
@@ -444,6 +575,7 @@ export function sourceList(h: H, model: SourcesModel) {
       ...feeds.map((feed) => feedCell(h, model, snapshot, feed)),
     ]),
     ...readwise(h, model, snapshot),
+    readingList(h, snapshot),
     section(h, { id: "apps" }, [
       pressCell(h, {
         id: "apps",

@@ -2,6 +2,7 @@ import { Effect, Redacted, Schema } from "effect";
 import { Command } from "effect/ui";
 import { AccountApi, AccountApiError } from "../../account/AccountApi";
 import { Message } from "./settingsMessage";
+import { loadMeasuring, saveMeasuring } from "./readingTimePreference";
 import {
   BiblePreferences,
   BibleTranslation,
@@ -64,6 +65,7 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
         )
       : [];
     if ((yield* api.account) !== account) return yield* accountChanged;
+    const countReading = yield* loadMeasuring(account);
     return {
       account,
       origin,
@@ -75,6 +77,7 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
       voices,
       credentials,
       unavailableProviders: capabilities.unavailable ?? [],
+      countReading,
     };
   });
 
@@ -184,6 +187,23 @@ export class SaveSetting extends Command.Service<SaveSetting>()(
         }),
       );
     }),
+  );
+}
+
+export class SaveCountReading extends Command.Service<SaveCountReading>()(
+  "Settings.saveCountReading",
+  {
+    args: { account: Schema.String, enabled: Schema.Boolean },
+    success: Message.cases.CountReadingSaved,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ account, enabled }) =>
+      saveMeasuring(account, enabled).pipe(
+        Effect.as(Message.CountReadingSaved({ enabled })),
+      ),
+    ),
   );
 }
 

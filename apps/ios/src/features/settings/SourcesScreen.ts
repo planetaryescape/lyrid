@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Alert } from "@effect/ui-native/kit";
+import { Alert, Linking } from "@effect/ui-native/kit";
 import { Layer, Redacted, Result, Schema } from "effect";
 import { Command, Component, Router } from "effect/ui";
 import { watchActiveAccount } from "../../app/AccountSessionHost";
@@ -18,6 +18,7 @@ import {
   CheckFeeds,
   ConnectReadwise,
   DisconnectReadwise,
+  ImportOpml,
   KeepSuggestion,
   LoadRemovalPreview,
   LoadSources,
@@ -33,7 +34,14 @@ import {
   parseFeedEntry,
   SourcesModel,
 } from "./sourcesModel";
-import { removal, signedOutSources, sourceList } from "./sourcesViews";
+import { parseOpml } from "./sourcesOpml";
+import {
+  opmlDetails,
+  opmlImport,
+  removal,
+  signedOutSources,
+  sourceList,
+} from "./sourcesViews";
 
 function ask(options: {
   readonly title: string;
@@ -90,9 +98,18 @@ const SourcesView = Native.component({
               removeProblem: null,
             });
       }
-      return $.model.apps
-        ? $.evolve({ apps: false, createdToken: null, tokenProblem: null })
-        : $.run(Router.Back.make().pipe(Command.asNoop));
+      if ($.model.apps) {
+        return $.evolve({
+          apps: false,
+          createdToken: null,
+          tokenProblem: null,
+        });
+      }
+      if ($.model.opmlOpen) {
+        return $.evolve({ opmlOpen: false, opmlProblem: null });
+      }
+      if ($.model.opmlDetails) return $.evolve({ opmlDetails: false });
+      return $.run(Router.Back.make().pipe(Command.asNoop));
     },
     OpenServer: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
@@ -359,6 +376,64 @@ const SourcesView = Native.component({
       $.evolve({ apps: true, tokensFailure: null }).run(
         LoadTokens.make({ account: $.model.account }),
       ),
+    OpenOpmlImport: ($) =>
+      $.evolve({ opmlOpen: true, opmlDetails: false, opmlProblem: null }),
+    OpmlTextChanged: ($, { value }) =>
+      $.evolve({ opmlText: value, opmlProblem: null }),
+    OpenOpmlDetails: ($) => $.evolve({ opmlDetails: true }),
+    OpenReadingList: ($, { url }) =>
+      $.run(Linking.Open.make({ url }).pipe(Command.asNoop)),
+    ImportOpml: ($) => {
+      if ($.model.busy) return $;
+      const resuming =
+        !$.model.opmlOpen &&
+        $.model.opmlEntries.length > 0 &&
+        $.model.opmlOutcomes.length < $.model.opmlEntries.length;
+      if (resuming) {
+        return $.evolve({
+          busy: true,
+          actionProblem: null,
+          notice: null,
+        }).run(
+          ImportOpml.make({
+            entries: $.model.opmlEntries,
+            start: $.model.opmlOutcomes.length,
+          }),
+        );
+      }
+      const parsed = parseOpml($.model.opmlText);
+      if (!parsed.ok) {
+        return $.evolve({
+          opmlProblem: parsed.message,
+          actionProblem: null,
+        });
+      }
+      return $.evolve({
+        busy: true,
+        actionProblem: null,
+        notice: null,
+        opmlOpen: false,
+        opmlProblem: null,
+        opmlText: "",
+        opmlEntries: parsed.entries,
+        opmlOutcomes: [],
+      }).run(ImportOpml.make({ entries: parsed.entries, start: 0 }));
+    },
+    OpmlResult: ($, result) => {
+      if (result.account !== null && result.account !== $.model.account) {
+        return $;
+      }
+      const snapshot =
+        result.snapshot !== null && result.snapshot.account === $.model.account
+          ? result.snapshot
+          : $.model.snapshot;
+      return $.evolve({
+        busy: false,
+        opmlOutcomes: [...$.model.opmlOutcomes, ...result.outcomes],
+        snapshot,
+        actionProblem: result.message,
+      });
+    },
     RetryTokens: ($) =>
       $.evolve({ tokensFailure: null, tokens: null }).run(
         LoadTokens.make({ account: $.model.account }),
@@ -438,7 +513,10 @@ const SourcesView = Native.component({
     const shownPage = () => {
       if (model.status !== "signed_in") return "closed";
       if (removingFeed !== undefined) return "removal";
-      return model.apps ? "apps" : "list";
+      if (model.apps) return "apps";
+      if (model.opmlOpen) return "opml";
+      if (model.opmlDetails) return "details";
+      return "list";
     };
     const page = shownPage();
     const pageContent = () => {
@@ -446,7 +524,10 @@ const SourcesView = Native.component({
       if (removingFeed !== undefined) {
         return removal(h, model, removingFeed.title);
       }
-      return page === "apps" ? connectedApps(h, model) : sourceList(h, model);
+      if (page === "apps") return connectedApps(h, model);
+      if (page === "opml") return opmlImport(h, model);
+      if (page === "details") return opmlDetails(h, model);
+      return sourceList(h, model);
     };
     const pageLeading = () => {
       if (page === "removal") {
@@ -461,13 +542,19 @@ const SourcesView = Native.component({
           ],
         };
       }
-      return h.props.canGoBack || page === "apps"
+      return h.props.canGoBack ||
+        page === "apps" ||
+        page === "opml" ||
+        page === "details"
         ? { back: Message.Back() }
         : {};
     };
     const pageTitle = () => {
       if (page === "removal") return "Unsubscribe";
-      return page === "apps" ? "Sending from other apps" : "Sources";
+      if (page === "apps") return "Sending from other apps";
+      if (page === "opml") return "Import OPML";
+      if (page === "details") return "Import details";
+      return "Sources";
     };
     return edgeScreen(h).children(
       topBar(h, {
@@ -501,6 +588,7 @@ export const SourcesScreen = Component.provide(
     Start.layer,
     LoadSources.layer,
     AddFeed.layer,
+    ImportOpml.layer,
     CheckFeeds.layer,
     ToggleFeed.layer,
     KeepSuggestion.layer,

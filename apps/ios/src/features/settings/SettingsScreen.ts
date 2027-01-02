@@ -19,6 +19,7 @@ import {
   ConnectProvider,
   LoadSettings,
   RemoveProvider,
+  SaveCountReading,
   SaveSetting,
   SignOut,
   Start,
@@ -254,7 +255,12 @@ const SettingsView = Native.component({
     Recheck: ($) => $.evolve({ signingOut: false }).run(Start.make({})),
     Loaded: ($, { snapshot }) =>
       snapshot.account === $.model.account
-        ? $.evolve({ loading: false, problem: null, snapshot })
+        ? $.evolve({
+            loading: false,
+            problem: null,
+            snapshot,
+            countReading: snapshot.countReading,
+          })
         : $.evolve({ status: null, snapshot: null }).run(Start.make({})),
     LoadFailed: ($, { message }) =>
       $.evolve({
@@ -547,7 +553,14 @@ const SettingsView = Native.component({
       snapshot.account === $.model.account
         ? $.evolve({ providerBusy: null, providerProblem: null, snapshot })
         : $,
-    ToggleCountReading: ($, { enabled }) => $.evolve({ countReading: enabled }),
+    ToggleCountReading: ($, { enabled }) => {
+      const account = $.model.account;
+      const next = $.evolve({ countReading: enabled });
+      return account === null
+        ? next
+        : next.run(SaveCountReading.make({ account, enabled }));
+    },
+    CountReadingSaved: ($) => $,
     DeleteDraftChanged: ($, { value }) => $.evolve({ deleteDraft: value }),
     Delete: ($) =>
       $.model.deleting || $.model.deleteDraft !== deletionWord
@@ -622,6 +635,7 @@ export const SettingsScreen = Component.provide(
     LoadSettings.layer,
     SignOut.layer,
     SaveSetting.layer,
+    SaveCountReading.layer,
     ConnectProvider.layer,
     RemoveProvider.layer,
     DeleteAccount.layer,

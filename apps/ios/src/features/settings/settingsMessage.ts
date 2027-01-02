@@ -57,6 +57,7 @@ export const Message = UiSchema.TaggedEnum({
   RemoveProviderAnswered: { provider: ProviderId, ...answer },
   ProviderRemoved: { provider: ProviderId, snapshot: SettingsSnapshot },
   ToggleCountReading: { enabled: Schema.Boolean },
+  CountReadingSaved: { enabled: Schema.Boolean },
   DeleteDraftChanged: { value: Schema.String },
   Delete: {},
   Deleted: { removed: Schema.Boolean },

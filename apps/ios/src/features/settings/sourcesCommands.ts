@@ -4,6 +4,7 @@ import { AccountApi, AccountApiError } from "../../account/AccountApi";
 import {
   AddOutcome,
   FeedCheck,
+  FeedEntry,
   FeedPreview,
   FeedSubscription,
   FeedSuggestion,
@@ -12,6 +13,7 @@ import {
   ReadwiseStatus,
   RemovalChoice,
 } from "./sourcesModel";
+import { nextOpmlBatch } from "./sourcesOpml";
 
 const accountChanged = new AccountApiError({
   reason: "failed",
@@ -21,8 +23,9 @@ const accountChanged = new AccountApiError({
 const fetchSources = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
     const account = yield* api.account;
-    const [feeds, check, suggestions, readwise] = yield* Effect.all(
+    const [origin, feeds, check, suggestions, readwise] = yield* Effect.all(
       [
+        api.origin,
         api.query("feeds:list", {}, Schema.Array(FeedSubscription)),
         api.query("feedPolling:status", {}, Schema.NullOr(FeedCheck)),
         api.query("feedSuggestions:list", {}, Schema.Array(FeedSuggestion)),
@@ -33,6 +36,7 @@ const fetchSources = (api: typeof AccountApi.Service) =>
     if ((yield* api.account) !== account) return yield* accountChanged;
     return {
       account,
+      origin,
       feeds,
       check,
       suggestions,
@@ -125,6 +129,78 @@ export class AddFeed extends Command.Service<AddFeed>()("Sources.addFeed", {
               Effect.succeed(Message.ActionFailed({ message })),
             ),
           ),
+    ),
+  );
+}
+
+export class ImportOpml extends Command.Service<ImportOpml>()(
+  "Sources.importOpml",
+  {
+    args: { entries: Schema.Array(FeedEntry), start: Schema.Finite },
+    success: Message.cases.OpmlResult,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ entries, start }) =>
+          Effect.gen(function* () {
+            const outcomes: Array<AddOutcome> = [];
+            let message: string | null = null;
+            while (start + outcomes.length < entries.length) {
+              const step = nextOpmlBatch(entries, start + outcomes.length);
+              if (step.kind === "done") break;
+              if (step.kind === "oversized") {
+                outcomes.push({
+                  status: "invalid",
+                  url: step.entry.url,
+                  message: "Feed details exceed 32 KiB.",
+                });
+                continue;
+              }
+              const results = yield* api
+                .mutation(
+                  "feeds:addBatch",
+                  { entries: [...step.entries] },
+                  Schema.Array(AddOutcome),
+                )
+                .pipe(
+                  Effect.match({
+                    onSuccess: (value) => value,
+                    onFailure: () => null,
+                  }),
+                );
+              if (results === null) {
+                message =
+                  "Import stopped. Resume to continue from the last confirmed batch.";
+                break;
+              }
+              if (
+                results.length !== step.entries.length ||
+                results.some(
+                  (result, index) => result.url !== step.entries[index]?.url,
+                )
+              ) {
+                message = "Lyrid did not confirm every feed in this batch.";
+                break;
+              }
+              outcomes.push(...results);
+            }
+            const snapshot = yield* fetchSources(api).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            const account = yield* api.account.pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            return Message.OpmlResult({
+              account,
+              outcomes,
+              message,
+              snapshot,
+            });
+          }),
     ),
   );
 }

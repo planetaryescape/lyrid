@@ -331,7 +331,6 @@ function reading(h: H, model: SettingsModel) {
           switchCell(h, {
             label: "Count reading time and pages",
             checked: model.countReading,
-            disabled: true,
             onToggle: (enabled) => Message.ToggleCountReading({ enabled }),
           }),
         ],

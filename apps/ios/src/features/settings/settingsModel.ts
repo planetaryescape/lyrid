@@ -89,6 +89,7 @@ export const SettingsSnapshot = Schema.Struct({
   voices: VoiceCatalogue,
   credentials: Schema.Array(SavedCredential),
   unavailableProviders: Schema.Array(ProviderId),
+  countReading: Schema.Boolean,
 });
 
 export const RetryableSetting = UiSchema.TaggedEnum({
