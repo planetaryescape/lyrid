@@ -5,7 +5,6 @@ import { textSettings } from "../../reader/appearance/ReadingAppearancePanel";
 import { aboutLyrid, licences } from "./aboutViews";
 import { deletionWord } from "./accountDeletion";
 import { chatGptPlanSection } from "./chatGptPlan";
-import { DiagnosticsPanel } from "../diagnostics/DiagnosticsPanel";
 import { LocalAnswersPanel } from "./LocalAnswersPanel";
 import { OfflinePanel } from "./OfflinePanel";
 import { OwnerSetupPanel } from "./OwnerSetupPanel";
@@ -58,7 +57,6 @@ export const pageTitles: Readonly<Record<Page, string>> = {
   delete: "Delete my account",
   lyrid: "About Lyrid",
   licences: "Open source licenses",
-  diagnostics: "Diagnostics",
 };
 
 function readerLine(model: SettingsModel): string | undefined {
@@ -753,12 +751,6 @@ function about(h: H, model: SettingsModel) {
         onPress: Message.OpenPage({ page: "licences" }),
       }),
       pressCell(h, {
-        id: "diagnostics",
-        title: "Diagnostics",
-        chevron: true,
-        onPress: Message.OpenPage({ page: "diagnostics" }),
-      }),
-      pressCell(h, {
         id: "build",
         title: "Build",
         chevron: true,
@@ -794,7 +786,4 @@ export const pages = {
   delete: deletion,
   lyrid: (h: H, model: SettingsModel) => aboutLyrid(h, model.today),
   licences,
-  diagnostics: (h: H) => [
-    DiagnosticsPanel(h, { key: "diagnostics", props: {} }),
-  ],
 };

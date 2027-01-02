@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { AppState, Dimensions, Modal, Stack } from "@effect/ui-native/kit";
+import { Dimensions, Modal, Stack } from "@effect/ui-native/kit";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
@@ -40,11 +40,6 @@ import { DeepStudyHelpScreen } from "../features/help/DeepStudyHelpScreen";
 import { ReadingRoomScreen } from "../features/room/ReadingRoomScreen";
 import { DictionaryScreen } from "../features/room/DictionaryScreen";
 import { ReadingDisplayScreen } from "../features/display/ReadingDisplayScreen";
-import {
-  StartDiagnostics,
-  recordMemoryWarning,
-  recordScenePhase,
-} from "../features/diagnostics/ReaderDiagnostics";
 import { SourcesScreen } from "../features/settings/SourcesScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { AppRoute } from "./Routes";
@@ -87,10 +82,6 @@ export const Message = UiSchema.TaggedEnum({
   ResetDone: {},
   SheetClosed: {},
   Entry: { entry: Entry },
-  ScenePhaseChanged: {
-    phase: Schema.Literals(["active", "background", "inactive", "unknown"]),
-  },
-  MemoryWarning: {},
 });
 
 const barless: ReadonlyArray<string> = [
@@ -178,9 +169,7 @@ const RootView = Native.component({
       account: null,
       accountKnown: false,
       resetting: false,
-    })
-      .run(LoadTheme.make().pipe(Command.asNoop))
-      .run(StartDiagnostics.make().pipe(Command.asNoop));
+    }).run(LoadTheme.make().pipe(Command.asNoop));
   },
   update: {
     Navigated: ($, { navigation }) => {
@@ -223,14 +212,6 @@ const RootView = Native.component({
     ResetDone: ($) => $.evolve({ resetting: false }),
     Entry: ($, { entry }) =>
       $.run(ApplyEntry.make({ entry }).pipe(Command.asNoop)),
-    ScenePhaseChanged: ($, { phase }) => {
-      recordScenePhase(phase);
-      return $;
-    },
-    MemoryWarning: ($) => {
-      recordMemoryWarning();
-      return $;
-    },
     Themed: ($, { theme: next }) =>
       next === $.model.theme
         ? $
@@ -261,8 +242,6 @@ const RootView = Native.component({
       Message.AccountChanged({ account: change.account, bound: change.bound }),
     ),
     entrySubscription((entry) => Message.Entry({ entry })),
-    AppState.onChange((phase) => Message.ScenePhaseChanged({ phase })),
-    AppState.onMemoryWarning(() => Message.MemoryWarning()),
   ],
   view: (
     h,

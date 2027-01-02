@@ -66,7 +66,6 @@ const headedPages: ReadonlyArray<Page> = [
   "reading",
   "voices",
   "device",
-  "diagnostics",
 ];
 
 const parents: Readonly<Record<Page, Page>> = {
@@ -85,7 +84,6 @@ const parents: Readonly<Record<Page, Page>> = {
   delete: "account",
   lyrid: "about",
   licences: "about",
-  diagnostics: "about",
 };
 
 function ask(options: {

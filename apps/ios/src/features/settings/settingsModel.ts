@@ -200,7 +200,6 @@ export const Page = Schema.Literals([
   "delete",
   "lyrid",
   "licences",
-  "diagnostics",
 ]);
 export type Page = typeof Page.Type;
 
