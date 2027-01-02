@@ -24,7 +24,8 @@ public final class LyridNarrator: NSObject, RCTBridgeModule {
           id: request["articleId"] as? String ?? "",
           title: request["title"] as? String ?? "",
           source: request["source"] as? String ?? "",
-          paragraphs: request["paragraphs"] as? [String] ?? [])
+          paragraphs: request["paragraphs"] as? [String] ?? [],
+          account: request["account"] as? [String: Any])
       case "play": narrator.play()
       case "clear": narrator.clear()
       case "pause": narrator.pausePlayback()
