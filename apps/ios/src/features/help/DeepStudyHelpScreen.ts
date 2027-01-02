@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
 import { Linking } from "@effect/ui-native/kit";
 import { Schema } from "effect";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Router, UiSchema } from "effect/ui";
 import {
   screen,
   screenScroll,
@@ -10,7 +10,6 @@ import {
   title,
   topBar,
 } from "../../ui/pieces";
-import { theme } from "../../ui/theme";
 import { serif } from "../../ui/type";
 
 const Message = UiSchema.TaggedEnum({

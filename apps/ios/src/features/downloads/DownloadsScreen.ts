@@ -116,9 +116,7 @@ const View = Native.component({
     SyncNow: ($) =>
       $.model.busy
         ? $
-        : $.evolve({ busy: true }).run(
-            Run.make({ change: { _tag: "Sync" } }),
-          ),
+        : $.evolve({ busy: true }).run(Run.make({ change: { _tag: "Sync" } })),
     Remove: ($, { articleId }) =>
       $.model.busy
         ? $
@@ -167,7 +165,10 @@ const View = Native.component({
             }
           : {}),
         ...(status !== null && status.enabled
-          ? { onPress: (id: string) => (id === "sync" ? Message.SyncNow() : undefined) }
+          ? {
+              onPress: (id: string) =>
+                id === "sync" ? Message.SyncNow() : undefined,
+            }
           : {}),
       }),
       screenScroll(h, { gap: 12 })

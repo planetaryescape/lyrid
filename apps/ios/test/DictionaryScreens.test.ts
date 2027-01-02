@@ -38,7 +38,7 @@ const deviceLayer = (module: unknown) => {
       on: device.on,
       blur: device.blur,
       color: device.color,
-      module: (name) =>
+      module: (name): unknown =>
         name === NATIVE_ENGLISH_DICTIONARY_MODULE_NAME
           ? module
           : device.module(name),
@@ -112,7 +112,7 @@ const bassModule = (requests: unknown[]) => ({
 
 it.effect("defines a word from the bundled dictionary for a guest", () => {
   const requests: unknown[] = [];
-  const module = bassModule(requests);
+  const dictionaryModule = bassModule(requests);
   const account = api(null, () => Effect.die("Unexpected server action"));
   return Effect.gen(function* () {
     const play = yield* Play.make(ArticleDefine, articleProps);
@@ -125,11 +125,11 @@ it.effect("defines a word from the bundled dictionary for a guest", () => {
       { word: "bass", sentence: "He caught a bass.", offset: 12 },
     ]);
     expect(play.root.model()?.unavailable).toBe(false);
-  }).pipe(Effect.provide(platform(module, account)), Effect.scoped);
+  }).pipe(Effect.provide(platform(dictionaryModule, account)), Effect.scoped);
 });
 
 it.effect("shows no English entry for a missing guest word", () => {
-  const module = {
+  const dictionaryModule = {
     async meanings() {
       return { kind: "meanings", meanings: [] };
     },
@@ -142,11 +142,11 @@ it.effect("shows no English entry for a missing guest word", () => {
     yield* play
       .expect(Locator.text("No English entry for this selection."))
       .toExist();
-  }).pipe(Effect.provide(platform(module, account)), Effect.scoped);
+  }).pipe(Effect.provide(platform(dictionaryModule, account)), Effect.scoped);
 });
 
 it.effect("falls back to the server dictionary for a signed-in reader", () => {
-  const module = {
+  const dictionaryModule = {
     async meanings() {
       return { kind: "error", reason: "unavailable" };
     },
@@ -179,12 +179,12 @@ it.effect("falls back to the server dictionary for a signed-in reader", () => {
     expect(calls).toEqual([
       { path: "actions/bible:defineEnglishWord", word: "bass" },
     ]);
-  }).pipe(Effect.provide(platform(module, account)), Effect.scoped);
+  }).pipe(Effect.provide(platform(dictionaryModule, account)), Effect.scoped);
 });
 
 it.effect("looks up a word from the device dictionary for a guest", () => {
   const requests: unknown[] = [];
-  const module = {
+  const dictionaryModule = {
     async meanings(request: unknown) {
       requests.push(request);
       return {
@@ -219,5 +219,5 @@ it.effect("looks up a word from the device dictionary for a guest", () => {
     yield* play.expect(Locator.text("A financial institution.")).toExist();
     yield* play.expect(Locator.text(ENGLISH_DICTIONARY_SOURCE)).toExist();
     expect(requests).toEqual([{ word: "bank", sentence: "bank", offset: 0 }]);
-  }).pipe(Effect.provide(platform(module, account)), Effect.scoped);
+  }).pipe(Effect.provide(platform(dictionaryModule, account)), Effect.scoped);
 });

@@ -37,7 +37,9 @@ export class ConnectChatGpt extends Command.Service<ConnectChatGpt>()(
             .pipe(
               Effect.map(({ url }) => Message.ChatGptStarted({ url })),
               Effect.catch((error) =>
-                Effect.succeed(failure(error, "Couldn’t start ChatGPT sign-in. Try again.")),
+                Effect.succeed(
+                  failure(error, "Couldn’t start ChatGPT sign-in. Try again."),
+                ),
               ),
             ),
     ),
@@ -56,20 +58,22 @@ export class DisconnectChatGpt extends Command.Service<DisconnectChatGpt>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => () =>
-      Effect.gen(function* () {
-        const { revoked } = yield* api.action(
-          "chatgpt:disconnect",
-          {},
-          Disconnected,
-        );
-        const snapshot = yield* fetchSnapshot(api);
-        return Message.ChatGptDisconnected({ snapshot, revoked });
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(failure(error, "Couldn’t disconnect ChatGPT.")),
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        Effect.gen(function* () {
+          const { revoked } = yield* api.action(
+            "chatgpt:disconnect",
+            {},
+            Disconnected,
+          );
+          const snapshot = yield* fetchSnapshot(api);
+          return Message.ChatGptDisconnected({ snapshot, revoked });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(failure(error, "Couldn’t disconnect ChatGPT.")),
+          ),
         ),
-      ),
     ),
   );
 }

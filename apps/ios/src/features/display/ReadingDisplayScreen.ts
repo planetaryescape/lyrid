@@ -1,6 +1,6 @@
 import { Native } from "@effect/ui-native";
 import { Progress, Switch } from "@effect/ui-native/kit";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
@@ -240,27 +240,31 @@ const ReadingDisplayView = Native.component({
   view: (h, model) => {
     const board = displayBoardState(model.pages, model.time);
     const today = model.pages?.today ?? null;
-    const headerRight =
-      model.status === "signed_out"
-        ? textButton(h, {
-            label: "Sign in",
-            onPress: Message.OpenSignIn(),
-          })
-        : model.status === "no_server"
-          ? textButton(h, {
-              label: "Connect your account",
-              onPress: Message.OpenServer(),
-            })
-          : model.status === "offline" || model.failed
-            ? text(
-                h,
-                model.pages === null
-                  ? "Reconnecting…"
-                  : "Reconnecting · saved totals",
-                type.subheadline,
-                theme.muted,
-              )
-            : false;
+    const headerRight = () => {
+      if (model.status === "signed_out") {
+        return textButton(h, {
+          label: "Sign in",
+          onPress: Message.OpenSignIn(),
+        });
+      }
+      if (model.status === "no_server") {
+        return textButton(h, {
+          label: "Connect your account",
+          onPress: Message.OpenServer(),
+        });
+      }
+      if (model.status === "offline" || model.failed) {
+        return text(
+          h,
+          model.pages === null
+            ? "Reconnecting…"
+            : "Reconnecting · saved totals",
+          type.subheadline,
+          theme.muted,
+        );
+      }
+      return false;
+    };
     return edgeScreen(h).children(
       topBar(h, {
         title: "Today’s reading",
@@ -293,7 +297,7 @@ const ReadingDisplayView = Native.component({
                   })
                   .children(
                     text(h, board.today, type.subheadline, theme.muted),
-                    headerRight,
+                    headerRight(),
                   ),
                 h.view
                   .style({

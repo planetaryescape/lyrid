@@ -23,11 +23,18 @@ export type OpmlBatch =
   | { readonly kind: "oversized"; readonly entry: FeedEntry }
   | { readonly kind: "batch"; readonly entries: ReadonlyArray<FeedEntry> };
 
+function utf8Size(point: number) {
+  if (point <= 0x7f) return 1;
+  if (point <= 0x7ff) return 2;
+  if (point <= 0xffff) return 3;
+  return 4;
+}
+
 function utf8Length(value: string) {
   let bytes = 0;
   for (const char of value) {
     const point = char.codePointAt(0) ?? 0;
-    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+    bytes += utf8Size(point);
   }
   return bytes;
 }

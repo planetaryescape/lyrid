@@ -51,6 +51,14 @@ type QueryArgs = Readonly<Record<string, unknown>>;
 const argNumber = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
+const argText = (value: unknown) => {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+};
+
 function makeDevice(options: { readonly automatic?: boolean } = {}) {
   const rows = new Map<string, PersistedStoryRow>();
   let revision = 0;
@@ -159,7 +167,10 @@ function makeDevice(options: { readonly automatic?: boolean } = {}) {
         raw !== null &&
         "numItems" in raw &&
         argNumber(raw.numItems) !== null
-          ? Math.min(device.pageSize, argNumber(raw.numItems) ?? device.pageSize)
+          ? Math.min(
+              device.pageSize,
+              argNumber(raw.numItems) ?? device.pageSize,
+            )
           : device.pageSize;
       const start = cursor === null ? 0 : Number(cursor);
       const end = Math.min(device.manifest.length, start + requested);
@@ -339,7 +350,6 @@ const titles = Effect.gen(function* () {
     ? shelf.items.map((item) => item.title)
     : shelf._tag;
 });
-
 
 const articleEntry = (
   id: string,
@@ -610,10 +620,7 @@ describe("Downloads", () => {
         const downloads = yield* Downloads;
         const status = yield* waitForStatus(
           downloads,
-          (value) =>
-            !value.syncing &&
-            value.kept === 3 &&
-            value.total === 3,
+          (value) => !value.syncing && value.kept === 3 && value.total === 3,
         );
         expect(status.enabled).toBe(true);
         expect(status.books).toBe(1);
@@ -627,15 +634,17 @@ describe("Downloads", () => {
         ).toBe(2);
         const listing = yield* downloads.listing;
         if (listing._tag !== "Ready") return;
-        expect(
-          new Set(listing.items.map((item) => item.title)),
-        ).toEqual(new Set(["Title a1", "Title a2", "Title b"]));
+        expect(new Set(listing.items.map((item) => item.title))).toEqual(
+          new Set(["Title a1", "Title a2", "Title b"]),
+        );
         const book = listing.items.find((item) => item.articleId === "b");
         expect(book?.parts.map((part) => part.unitIndex)).toEqual([0, 1]);
 
         device.calls.length = 0;
         device.pieces.set("a1", { lines: ["New", "start", "here"] });
-        device.pieces.set("b", { units: { "0": ["B0"], "1": ["B1", "extra"] } });
+        device.pieces.set("b", {
+          units: { "0": ["B0"], "1": ["B1", "extra"] },
+        });
         device.manifest = [
           articleEntry("a1", "av2", {
             resume: { percent: 50, paragraphIndex: 1 },
@@ -648,7 +657,7 @@ describe("Downloads", () => {
           .filter((call) => call.path === "readerBootstrap:get")
           .map(
             (call) =>
-              `${String(call.args.articleId)}:${call.args.unitIndex === undefined ? "" : String(call.args.unitIndex)}`,
+              `${argText(call.args.articleId)}:${argText(call.args.unitIndex)}`,
           );
         expect(fetched.sort()).toEqual(["a1:", "b:1"]);
         const a1 = yield* downloads.read("a1", null);
@@ -677,10 +686,7 @@ describe("Downloads", () => {
       device.pieces.set("own", { lines: ["Mine"] });
       device.pieces.set("a1", { lines: ["Auto one"] });
       device.pieces.set("a2", { lines: ["Auto two"] });
-      device.manifest = [
-        articleEntry("a1", "av1"),
-        articleEntry("a2", "av1"),
-      ];
+      device.manifest = [articleEntry("a1", "av1"), articleEntry("a2", "av1")];
       return Effect.gen(function* () {
         const downloads = yield* Downloads;
         yield* downloads.keep("own");
@@ -715,92 +721,85 @@ describe("Downloads", () => {
     },
   );
 
-  it.effect(
-    "reports status and retries after a connection failure",
-    () => {
-      const { device, layer } = makeDevice({ automatic: true });
-      device.pieces.set("a1", { lines: ["One"] });
-      device.manifest = [articleEntry("a1", "av1")];
-      let failures = 1;
-      device.failQuery = (path) =>
-        path === "offlineSync:manifest" && failures-- > 0
-          ? new AccountApiError({ reason: "offline", message: "No network." })
-          : null;
-      return Effect.gen(function* () {
-        const downloads = yield* Downloads;
-        const failing = yield* waitForStatus(
-          downloads,
-          (value) => !value.syncing && value.problem !== null,
-        );
-        expect(failing.problem).toBe(
-          "Your library didn’t finish downloading. Lyrid tries again soon.",
-        );
-        expect(failing.online).toBe(false);
-        expect(failing.activity).toBe("Waiting for a connection.");
-        expect(failing.kept).toBe(0);
-        const before = device.calls.filter(
-          (call) => call.path === "offlineSync:manifest",
-        ).length;
-        yield* TestClock.adjust("30 seconds");
-        const settled = yield* waitForStatus(
-          downloads,
-          (value) =>
-            !value.syncing &&
-            device.calls.filter(
-              (call) => call.path === "offlineSync:manifest",
-            ).length > before,
-        );
-        expect(settled.problem).toBeNull();
-        expect(settled.kept).toBe(1);
-        expect(settled.summary).toBe("1 unread item is on this device.");
-        expect(settled.syncedAt).not.toBeNull();
-      }).pipe(Effect.provide(layer));
-    },
-  );
+  it.effect("reports status and retries after a connection failure", () => {
+    const { device, layer } = makeDevice({ automatic: true });
+    device.pieces.set("a1", { lines: ["One"] });
+    device.manifest = [articleEntry("a1", "av1")];
+    let failures = 1;
+    device.failQuery = (path) =>
+      path === "offlineSync:manifest" && failures-- > 0
+        ? new AccountApiError({ reason: "offline", message: "No network." })
+        : null;
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      const failing = yield* waitForStatus(
+        downloads,
+        (value) => !value.syncing && value.problem !== null,
+      );
+      expect(failing.problem).toBe(
+        "Your library didn’t finish downloading. Lyrid tries again soon.",
+      );
+      expect(failing.online).toBe(false);
+      expect(failing.activity).toBe("Waiting for a connection.");
+      expect(failing.kept).toBe(0);
+      const before = device.calls.filter(
+        (call) => call.path === "offlineSync:manifest",
+      ).length;
+      yield* TestClock.adjust("30 seconds");
+      const settled = yield* waitForStatus(
+        downloads,
+        (value) =>
+          !value.syncing &&
+          device.calls.filter((call) => call.path === "offlineSync:manifest")
+            .length > before,
+      );
+      expect(settled.problem).toBeNull();
+      expect(settled.kept).toBe(1);
+      expect(settled.summary).toBe("1 unread item is on this device.");
+      expect(settled.syncedAt).not.toBeNull();
+    }).pipe(Effect.provide(layer));
+  });
 
-  it.effect(
-    "keeps automatic records and copies isolated per account",
-    () => {
-      const { device, layer } = makeDevice({ automatic: true });
-      device.pieces.set("a1", { lines: ["Reader A"] });
-      device.manifest = [articleEntry("a1", "av1")];
-      return Effect.gen(function* () {
-        const downloads = yield* Downloads;
-        yield* waitForStatus(
-          downloads,
-          (value) => !value.syncing && value.kept === 1,
-        );
-        const aKey = Option.getOrThrow(yield* downloads.owner);
-        device.reader = "reader-b";
-        device.pieces.set("a1", { lines: ["Reader B"] });
-        expect(yield* downloadedIds(downloads)).toEqual([]);
-        expect((yield* downloads.status).kept).toBe(0);
+  it.effect("keeps automatic records and copies isolated per account", () => {
+    const { device, layer } = makeDevice({ automatic: true });
+    device.pieces.set("a1", { lines: ["Reader A"] });
+    device.manifest = [articleEntry("a1", "av1")];
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      yield* waitForStatus(
+        downloads,
+        (value) => !value.syncing && value.kept === 1,
+      );
+      const aKey = Option.getOrThrow(yield* downloads.owner);
+      device.reader = "reader-b";
+      device.pieces.set("a1", { lines: ["Reader B"] });
+      expect(yield* downloadedIds(downloads)).toEqual([]);
+      expect((yield* downloads.status).kept).toBe(0);
 
-        yield* downloads.sync(true);
-        const bKey = Option.getOrThrow(yield* downloads.owner);
-        expect(bKey).not.toBe(aKey);
-        const bCopy = yield* downloads.read("a1", null);
-        expect(bCopy._tag === "Copy" && bCopy.copy.paragraphs).toEqual([
-          "Reader B",
-        ]);
-        expect(device.stored[`offlineLibrary-${aKey}`]).toEqual(
-          expect.any(String),
-        );
-        expect(device.stored[`offlineLibrary-${bKey}`]).toEqual(
-          expect.any(String),
-        );
+      yield* downloads.sync(true);
+      const bKey = Option.getOrThrow(yield* downloads.owner);
+      expect(bKey).not.toBe(aKey);
+      const bCopy = yield* downloads.read("a1", null);
+      expect(bCopy._tag === "Copy" && bCopy.copy.paragraphs).toEqual([
+        "Reader B",
+      ]);
+      expect(device.stored[`offlineLibrary-${aKey}`]).toEqual(
+        expect.any(String),
+      );
+      expect(device.stored[`offlineLibrary-${bKey}`]).toEqual(
+        expect.any(String),
+      );
 
-        device.reader = "reader-a";
-        const aCopy = yield* downloads.read("a1", null);
-        expect(aCopy._tag === "Copy" && aCopy.copy.paragraphs).toEqual([
-          "Reader A",
-        ]);
-        expect((yield* downloads.status).summary).toBe(
-          "1 unread item is on this device.",
-        );
-      }).pipe(Effect.provide(layer));
-    },
-  );
+      device.reader = "reader-a";
+      const aCopy = yield* downloads.read("a1", null);
+      expect(aCopy._tag === "Copy" && aCopy.copy.paragraphs).toEqual([
+        "Reader A",
+      ]);
+      expect((yield* downloads.status).summary).toBe(
+        "1 unread item is on this device.",
+      );
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("clear removes downloaded text but keeps unsent words", () => {
     const { device, layer } = makeDevice({ automatic: true });

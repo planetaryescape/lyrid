@@ -13,7 +13,8 @@ import { OfflinePanel } from "../src/features/settings/OfflinePanel";
 
 const switchLocator = Locator.make("keep unread switch", (root) =>
   Locator.elements(root).filter(
-    (node) => node.props?.accessibilityLabel === "Keep unread items on this device",
+    (node) =>
+      node.props?.accessibilityLabel === "Keep unread items on this device",
   ),
 );
 
@@ -53,34 +54,34 @@ it.effect("toggles automatic retention, syncs and clears from settings", () => {
     turn: (on: boolean) =>
       Effect.sync(() => {
         calls.push(`turn:${on}`);
-        status = {
-          ...status,
+        status = Object.assign({}, status, {
           enabled: on,
           summary: on
             ? "2 unread items are on this device."
             : "Downloads are off. New articles and books aren’t kept here.",
-        };
+        });
       }),
     clear: Effect.sync(() => {
       calls.push("clear");
       shelf = readyShelf(0);
-      status = {
-        ...status,
+      status = Object.assign({}, status, {
         kept: 0,
         total: 0,
         syncedAt: null,
         waiting: 0,
         summary: "Nothing is downloaded yet.",
-      };
+      });
     }),
   });
 
   return Effect.gen(function* () {
     const play = yield* Play.make(OfflinePanel, { signedIn: true });
-    yield* play.expect(Locator.text("2 unread items are on this device.")).toExist();
-    yield* play.expect(
-      Locator.text("2 items have changes waiting to sync."),
-    ).toExist();
+    yield* play
+      .expect(Locator.text("2 unread items are on this device."))
+      .toExist();
+    yield* play
+      .expect(Locator.text("2 items have changes waiting to sync."))
+      .toExist();
     yield* play.expect(Locator.text(/Last synced/)).toExist();
     expect(play.root.get(switchLocator).props?.disabled).toBe(false);
     expect(play.root.get(switchLocator).props?.value).toBe(true);
@@ -94,9 +95,13 @@ it.effect("toggles automatic retention, syncs and clears from settings", () => {
     yield* TestHost.settle;
     expect(calls).toContain("turn:false");
     expect(play.root.get(switchLocator).props?.value).toBe(false);
-    yield* play.expect(
-      Locator.text("Downloads are off. New articles and books aren’t kept here."),
-    ).toExist();
+    yield* play
+      .expect(
+        Locator.text(
+          "Downloads are off. New articles and books aren’t kept here.",
+        ),
+      )
+      .toExist();
 
     yield* play.fire(switchLocator, "change", { checked: true });
     yield* TestHost.settle;

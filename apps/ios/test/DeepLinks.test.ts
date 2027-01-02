@@ -94,7 +94,7 @@ describe("DeepLinks", () => {
         on: base.on,
         blur: base.blur,
         color: base.color,
-        module: (name) =>
+        module: (name): unknown =>
           name === "LyridEntrypoints"
             ? {
                 initial: async () => {

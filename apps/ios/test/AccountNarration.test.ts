@@ -122,44 +122,46 @@ const catalogue = (available = true) => ({
   ],
 });
 
-it.effect("prepares an account voice and its private playback configuration", () =>
-  Effect.gen(function* () {
-    const discovered = yield* server;
-    const host = yield* layers(discovered, "jwt-fresh");
-    const result = yield* prepareAccountNarration(
-      api(
-        () => "1:reader",
-        () => catalogue(),
-      ),
-    ).pipe(
-      Effect.provide(host),
-      Effect.provideService(Native.Device, {
-        os: "ios",
-        module: () => undefined,
-        on: () => () => {},
-        blur() {},
-        color: (value) => value,
-      }),
-    );
-    expect(result).toEqual({
-      account: "1:reader",
-      owner: "1:reader",
-      convexUrl: "https://synthetic.convex.cloud",
-      token: "jwt-fresh",
-      voiceId: "heart",
-      entry: {
-        id: ACCOUNT_VOICE_ID,
-        name: "Kokoro Heart",
-        detail: "OpenRouter · Account voice",
-      },
-    });
-    expect(result && accountNarrationRequest(result)).toEqual({
-      owner: "1:reader",
-      convexUrl: "https://synthetic.convex.cloud",
-      token: "jwt-fresh",
-      voiceId: "heart",
-    });
-  }),
+it.effect(
+  "prepares an account voice and its private playback configuration",
+  () =>
+    Effect.gen(function* () {
+      const discovered = yield* server;
+      const host = yield* layers(discovered, "jwt-fresh");
+      const result = yield* prepareAccountNarration(
+        api(
+          () => "1:reader",
+          () => catalogue(),
+        ),
+      ).pipe(
+        Effect.provide(host),
+        Effect.provideService(Native.Device, {
+          os: "ios",
+          module: () => undefined,
+          on: () => () => {},
+          blur() {},
+          color: (value) => value,
+        }),
+      );
+      expect(result).toEqual({
+        account: "1:reader",
+        owner: "1:reader",
+        convexUrl: "https://synthetic.convex.cloud",
+        token: "jwt-fresh",
+        voiceId: "heart",
+        entry: {
+          id: ACCOUNT_VOICE_ID,
+          name: "Kokoro Heart",
+          detail: "OpenRouter · Account voice",
+        },
+      });
+      expect(result && accountNarrationRequest(result)).toEqual({
+        owner: "1:reader",
+        convexUrl: "https://synthetic.convex.cloud",
+        token: "jwt-fresh",
+        voiceId: "heart",
+      });
+    }),
 );
 
 it.effect("does not offer an unavailable or signed-out account voice", () =>
@@ -177,9 +179,24 @@ it.effect("does not offer an unavailable or signed-out account voice", () =>
           color: (value) => value,
         }),
       );
-    expect(yield* read(() => null, () => catalogue())).toBeNull();
-    expect(yield* read(() => "1:reader", () => catalogue(false))).toBeNull();
-    expect(yield* read(() => "1:reader", () => undefined)).toBeNull();
+    expect(
+      yield* read(
+        () => null,
+        () => catalogue(),
+      ),
+    ).toBeNull();
+    expect(
+      yield* read(
+        () => "1:reader",
+        () => catalogue(false),
+      ),
+    ).toBeNull();
+    expect(
+      yield* read(
+        () => "1:reader",
+        () => undefined,
+      ),
+    ).toBeNull();
   }),
 );
 

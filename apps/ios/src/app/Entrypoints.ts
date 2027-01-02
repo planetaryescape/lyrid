@@ -1,6 +1,6 @@
 import { Native, NativeRouter } from "@effect/ui-native";
 import { Linking } from "@effect/ui-native/kit";
-import { Effect, Layer, Option, Queue, Schema, Stream } from "effect";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Router, Subscription } from "effect/ui";
 import { AccountApi } from "../account/AccountApi";
 import { findOffers, type Offer } from "../features/desk/deskData";
@@ -105,15 +105,15 @@ const nativeEntries = Stream.callback<NativeEntry>((queue) =>
       Effect.sync(() => {
         if (device.os !== "ios") return () => {};
         const raw: unknown = device.module(ENTRY_MODULE);
-        const module = isEntryModule(raw) ? raw : undefined;
-        module?.addListener?.(ENTRY_EVENT);
+        const entryModule = isEntryModule(raw) ? raw : undefined;
+        entryModule?.addListener?.(ENTRY_EVENT);
         const off = device.on(ENTRY_EVENT, (payload: unknown) => {
           const decoded = decodeNativeEntry(payload);
           if (Option.isSome(decoded)) Queue.offerUnsafe(queue, decoded.value);
         });
         return () => {
           off();
-          module?.removeListeners?.(1);
+          entryModule?.removeListeners?.(1);
         };
       }),
       (cleanup) => Effect.sync(cleanup),
@@ -237,7 +237,26 @@ export class ApplyEntry extends Command.Service<ApplyEntry>()(
             case "ArticleShare":
             case "ArticleListen":
               return route.params.articleId;
-            default:
+            case "Runtime":
+            case "Build":
+            case "Server":
+            case "SignIn":
+            case "GuestLibrary":
+            case "GuestReader":
+            case "Shelves":
+            case "Downloads":
+            case "AddLink":
+            case "Ask":
+            case "Notes":
+            case "Note":
+            case "Ideas":
+            case "Bible":
+            case "StudyHelp":
+            case "ReadingRoom":
+            case "Dictionary":
+            case "Display":
+            case "Sources":
+            case "Settings":
               return null;
           }
         }),

@@ -65,6 +65,21 @@ class LoadLocalModels extends Command.Service<LoadLocalModels>()(
   );
 }
 
+const actionChange = (action: Action) => {
+  switch (action) {
+    case "restart":
+      return startLocalModelDownload(true);
+    case "download":
+      return startLocalModelDownload(false);
+    case "cancel":
+      return cancelLocalModelDownload;
+    case "test":
+      return testLocalModelDownload;
+    case "remove":
+      return removeLocalModelDownload;
+  }
+};
+
 class ChangeLocalModels extends Command.Service<ChangeLocalModels>()(
   "LocalModels.change",
   {
@@ -75,16 +90,7 @@ class ChangeLocalModels extends Command.Service<ChangeLocalModels>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.succeed(({ action }: { readonly action: Action }) => {
-      const change =
-        action === "restart"
-          ? startLocalModelDownload(true)
-          : action === "download"
-            ? startLocalModelDownload(false)
-            : action === "cancel"
-              ? cancelLocalModelDownload
-              : action === "test"
-                ? testLocalModelDownload
-                : removeLocalModelDownload;
+      const change = actionChange(action);
       return Effect.map(change, (status) => Message.Loaded({ status }));
     }),
   );
@@ -219,20 +225,16 @@ const LocalAnswersView = Native.component({
         ],
       );
     }
+    const builtInLabel = () => {
+      if (model.checkingBuiltIn) return "Trying an offline question…";
+      if (model.builtInAnswer === true) return "Ready for offline reading";
+      if (model.builtInAnswer === false) return "Couldn’t answer";
+      return "Available";
+    };
     const rows = [];
     if (status.appleAvailable) {
       rows.push(
-        infoCell(
-          h,
-          "Built-in answers",
-          model.checkingBuiltIn
-            ? "Trying an offline question…"
-            : model.builtInAnswer === true
-              ? "Ready for offline reading"
-              : model.builtInAnswer === false
-                ? "Couldn’t answer"
-                : "Available",
-        ),
+        infoCell(h, "Built-in answers", builtInLabel()),
         pressCell(h, {
           id: "check-built-in",
           title: model.checkingBuiltIn

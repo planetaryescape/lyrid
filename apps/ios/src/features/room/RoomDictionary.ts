@@ -16,7 +16,6 @@ import {
   symbol,
   text,
   textButton,
-  title,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";

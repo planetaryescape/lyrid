@@ -13,7 +13,7 @@ function device(module: (base: Native.Device, name: string) => unknown) {
       on: base.on,
       blur: base.blur,
       color: base.color,
-      module: (name) =>
+      module: (name): unknown =>
         name === "LyridSpotlight" ? module(base, name) : base.module(name),
     })),
   ).pipe(Layer.provideMerge(baseDevice));

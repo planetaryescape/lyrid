@@ -105,7 +105,8 @@ export const PostStreamEvent = Schema.Union([
   }),
 ]);
 export type PostStreamEvent = typeof PostStreamEvent.Type;
-export const decodePostStreamEvent = Schema.decodeUnknownOption(PostStreamEvent);
+export const decodePostStreamEvent =
+  Schema.decodeUnknownOption(PostStreamEvent);
 
 export type SiteStreamUpdate =
   | {
@@ -212,7 +213,11 @@ export const postSiteEndpoint = (
   });
 
 type AttemptOutcome =
-  | { readonly _tag: "Done"; readonly text: string; readonly model: string | null }
+  | {
+      readonly _tag: "Done";
+      readonly text: string;
+      readonly model: string | null;
+    }
   | { readonly _tag: "Retry" };
 
 let nextStreamRequest = 0;
@@ -417,56 +422,59 @@ export const streamSiteEndpoint = (
   path: string,
   payload: unknown,
 ): Stream.Stream<SiteStreamUpdate, AccountApiError, AccountSessionHost> =>
-  Stream.callback<SiteStreamUpdate, AccountApiError, AccountSessionHost>((queue) =>
-    Effect.gen(function* () {
-      if (yield* loadDeviceOnly) return yield* deviceOnlyBlocked;
-      const host = yield* AccountSessionHost;
-      const device = yield* Native.Device;
-      const rawModule: unknown =
-        device.os === "ios" ? device.module(POST_STREAM_MODULE_NAME) : undefined;
+  Stream.callback<SiteStreamUpdate, AccountApiError, AccountSessionHost>(
+    (queue) =>
+      Effect.gen(function* () {
+        if (yield* loadDeviceOnly) return yield* deviceOnlyBlocked;
+        const host = yield* AccountSessionHost;
+        const device = yield* Native.Device;
+        const rawModule: unknown =
+          device.os === "ios"
+            ? device.module(POST_STREAM_MODULE_NAME)
+            : undefined;
 
-      if (!isPostStreamModule(rawModule)) {
-        yield* postSiteEndpoint(path, payload).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.flatMap((reply) =>
-            Effect.sync(() => {
-              Queue.offerUnsafe(queue, {
-                _tag: "Answer",
-                text: reply.text,
-                model: reply.model,
-              });
-              Queue.endUnsafe(queue);
-            }),
-          ),
+        if (!isPostStreamModule(rawModule)) {
+          yield* postSiteEndpoint(path, payload).pipe(
+            Effect.provideService(AccountSessionHost, host),
+            Effect.flatMap((reply) =>
+              Effect.sync(() => {
+                Queue.offerUnsafe(queue, {
+                  _tag: "Answer",
+                  text: reply.text,
+                  model: reply.model,
+                });
+                Queue.endUnsafe(queue);
+              }),
+            ),
+            Effect.catch((error: AccountApiError) =>
+              Effect.sync(() => {
+                Queue.failCauseUnsafe(queue, Cause.fail(error));
+              }),
+            ),
+          );
+          return;
+        }
+
+        const binding = yield* host.currentBinding;
+        if (Option.isNone(binding)) return yield* signedOut;
+        const session = yield* host
+          .sessionFor(binding.value.id)
+          .pipe(Effect.mapError(() => signedOut));
+        yield* runStreamAttempts(
+          device,
+          rawModule,
+          session,
+          path,
+          payload,
+          queue,
+        ).pipe(
           Effect.catch((error: AccountApiError) =>
             Effect.sync(() => {
               Queue.failCauseUnsafe(queue, Cause.fail(error));
             }),
           ),
         );
-        return;
-      }
-
-      const binding = yield* host.currentBinding;
-      if (Option.isNone(binding)) return yield* signedOut;
-      const session = yield* host
-        .sessionFor(binding.value.id)
-        .pipe(Effect.mapError(() => signedOut));
-      yield* runStreamAttempts(
-        device,
-        rawModule,
-        session,
-        path,
-        payload,
-        queue,
-      ).pipe(
-        Effect.catch((error: AccountApiError) =>
-          Effect.sync(() => {
-            Queue.failCauseUnsafe(queue, Cause.fail(error));
-          }),
-        ),
-      );
-    }),
+      }),
   );
 
 export function extractCitedArticleIds(answer: string): ReadonlyArray<string> {

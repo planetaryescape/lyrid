@@ -2,7 +2,6 @@ import { Native } from "@effect/ui-native";
 import { Share } from "@effect/ui-native/kit";
 import { Effect, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
-import { isFunction } from "../../isFunction";
 import { text } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";

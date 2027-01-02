@@ -12,6 +12,10 @@ import { Downloads, type DownloadShelf } from "../src/downloads/Downloads";
 import { LocalAccountKey } from "../src/library/AccountKey";
 import { DocumentUpload } from "../src/library/DocumentUpload";
 
+const decodeStoredReport = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ launchID: Schema.String })),
+);
+
 const clipboardTexts: Array<string> = [];
 
 const clipboard = {
@@ -44,7 +48,7 @@ it.effect("copies, shares and clears the diagnostics report", () => {
     yield* play.fire(Locator.testId("row-copy-diagnostics"), "press");
     yield* TestHost.settle;
     expect(clipboardTexts).toHaveLength(1);
-    const copied = JSON.parse(clipboardTexts[0] ?? "{}");
+    const copied = decodeStoredReport(clipboardTexts[0] ?? "{}");
     expect(typeof copied.launchID).toBe("string");
     yield* play.expect(Locator.text("Copied JSON report")).toExist();
 
@@ -53,7 +57,9 @@ it.effect("copies, shares and clears the diagnostics report", () => {
     const shared = device.log().find((entry) => entry._tag === "Share");
     expect(shared?._tag).toBe("Share");
     if (shared?._tag === "Share") {
-      expect(JSON.parse(shared.message ?? "{}").launchID).toBe(copied.launchID);
+      expect(decodeStoredReport(shared.message ?? "{}").launchID).toBe(
+        copied.launchID,
+      );
     }
     device.answerShare();
     yield* TestHost.settle;

@@ -1,5 +1,6 @@
 import { Native } from "@effect/ui-native";
 import {
+  CommitTsPlaceholder,
   convexToJson,
   jsonToConvex,
   type JSONValue,
@@ -46,18 +47,16 @@ const decodeSettings = Schema.decodeUnknownOption(
   }),
 );
 
-const decodeDeleted = Schema.decodeUnknownOption(
-  Schema.Array(Schema.String),
-);
+const decodeDeleted = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 export const accountWriteSettings = Effect.gen(function* () {
   const device = yield* Native.Device;
   const found: unknown = device.module("SettingsManager");
   if (!isSettingsModule(found)) return undefined;
-  const module = found;
+  const settingsModule = found;
   const read = () => {
     try {
-      const decoded = decodeSettings(module.getConstants());
+      const decoded = decodeSettings(settingsModule.getConstants());
       return Option.isSome(decoded) ? decoded.value.settings : {};
     } catch {
       return {};
@@ -67,7 +66,7 @@ export const accountWriteSettings = Effect.gen(function* () {
     read,
     write: (key, value) => {
       try {
-        module.setValues({ [key]: value });
+        settingsModule.setValues({ [key]: value });
       } catch {}
     },
     deleted: () => {
@@ -87,9 +86,7 @@ const isJsonValue = (value: unknown): value is JSONValue => {
     return true;
   }
   if (Array.isArray(value)) return value.every(isJsonValue);
-  return (
-    typeof value === "object" && Object.values(value).every(isJsonValue)
-  );
+  return typeof value === "object" && Object.values(value).every(isJsonValue);
 };
 
 const JsonValue = Schema.declare(isJsonValue);
@@ -217,16 +214,21 @@ function encodeArgs(args: LifecycleArgs): JSONValue {
   return convexToJson(clean);
 }
 
+function isValueRecord(
+  value: Value,
+): value is { readonly [key: string]: Value | undefined } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof ArrayBuffer) &&
+    !(value instanceof CommitTsPlaceholder)
+  );
+}
+
 function decodeArgs(json: JSONValue): LifecycleArgs | undefined {
   const value = jsonToConvex(json);
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value) ||
-    value instanceof ArrayBuffer
-  ) {
-    return undefined;
-  }
+  if (!isValueRecord(value)) return undefined;
   const args: Record<string, Value | undefined> = {};
   for (const [key, item] of Object.entries(value)) {
     args[key] = item;
@@ -288,11 +290,7 @@ export function restoreAccountWrites(
     }
     const markIds = new Map(Object.entries(record.markIds));
     const noteIds = new Map(Object.entries(record.noteIds));
-    if (
-      operations.length === 0 &&
-      markIds.size === 0 &&
-      noteIds.size === 0
-    ) {
+    if (operations.length === 0 && markIds.size === 0 && noteIds.size === 0) {
       settings.write(key, null);
       continue;
     }

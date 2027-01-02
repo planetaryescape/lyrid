@@ -225,9 +225,7 @@ const decodeSettings = Schema.decodeUnknownOption(
     settings: Schema.Record(Schema.String, Schema.Unknown),
   }),
 );
-const decodeDeleted = Schema.decodeUnknownOption(
-  Schema.Array(LocalAccountKey),
-);
+const decodeDeleted = Schema.decodeUnknownOption(Schema.Array(LocalAccountKey));
 
 const newStoryId = () => StoryId.make(uuid().toUpperCase());
 
@@ -387,12 +385,13 @@ export const DownloadsLive = Layer.effect(
     const copies = (key: LocalAccountKey) =>
       inAccount(key, library.accountCopies(key));
 
-    const mapApiError = (error: unknown) =>
-      error instanceof AccountApiError
-        ? new DownloadError({ message: error.message })
-        : error instanceof DownloadError
-          ? error
-          : new DownloadError({ message: passFailed });
+    const mapApiError = (error: unknown) => {
+      if (error instanceof AccountApiError) {
+        return new DownloadError({ message: error.message });
+      }
+      if (error instanceof DownloadError) return error;
+      return new DownloadError({ message: passFailed });
+    };
 
     const copyFrom = (
       articleId: string,
@@ -418,7 +417,9 @@ export const DownloadsLive = Layer.effect(
         ...(article.author ? { author: article.author } : {}),
         ...(unitTitle ? { unitTitle } : {}),
         paragraphs: text.map((block) => block.text),
-        looks: Object.fromEntries(text.map((block, at) => [String(at), block.look])),
+        looks: Object.fromEntries(
+          text.map((block, at) => [String(at), block.look]),
+        ),
       };
     };
 
@@ -564,8 +565,7 @@ export const DownloadsLive = Layer.effect(
           const released = new Set<string>();
           for (const [articleId, group] of groups) {
             const keep = group.filter(
-              (copy) =>
-                copy.title === "" || !chosen(copy) || !canRelease(copy),
+              (copy) => copy.title === "" || !chosen(copy) || !canRelease(copy),
             );
             if (keep.length === group.length) continue;
             for (const copy of group) {
@@ -613,7 +613,7 @@ export const DownloadsLive = Layer.effect(
             return [null, state] as const;
           }
           const pass = state.pass + 1;
-          const record = { ...state.record, unfinished: true };
+          const record = Object.assign({}, state.record, { unfinished: true });
           persistRecord(owner, record);
           return [
             pass,
@@ -658,9 +658,7 @@ export const DownloadsLive = Layer.effect(
             return yield* new StoppedFailure();
           }
         });
-        const updateOwned = (
-          change: (state: OwnerState) => OwnerState,
-        ) =>
+        const updateOwned = (change: (state: OwnerState) => OwnerState) =>
           Ref.modify(stateRef, (state) => {
             if (state.owner !== owner || state.pass !== passId) {
               return [false, state] as const;
@@ -669,24 +667,25 @@ export const DownloadsLive = Layer.effect(
             if (next.record !== state.record) persistRecord(owner, next.record);
             return [true, next] as const;
           });
-        const updateRecord = (change: (record: DownloadRecord) => DownloadRecord) =>
+        const updateRecord = (
+          change: (record: DownloadRecord) => DownloadRecord,
+        ) =>
           updateOwned((state) => {
             const record = change(state.record);
             return record === state.record ? state : { ...state, record };
           });
-        const setStamp = (
-          key: string,
-          stamp: DownloadStamp,
-        ) =>
-          updateRecord((record) => ({
-            ...record,
-            stamps: { ...record.stamps, [key]: stamp },
-          }));
+        const setStamp = (key: string, stamp: DownloadStamp) =>
+          updateRecord((record) =>
+            Object.assign({}, record, {
+              stamps: { ...record.stamps, [key]: stamp },
+            }),
+          );
         const markUnreadable = (key: string, version: string) =>
-          updateRecord((record) => ({
-            ...record,
-            unreadable: { ...record.unreadable, [key]: version },
-          }));
+          updateRecord((record) =>
+            Object.assign({}, record, {
+              unreadable: { ...record.unreadable, [key]: version },
+            }),
+          );
 
         const readStamp = (key: string) =>
           Effect.map(passState(), (state) => state.record.stamps[key]);
@@ -828,13 +827,17 @@ export const DownloadsLive = Layer.effect(
             }
             yield* ensureSameAccount;
             const now = yield* Clock.currentTimeMillis;
-            yield* updateRecord((record) => ({
-              ...record,
-              held: {
-                ...record.held,
-                [entry._id]: { version: entry.contentVersion, syncedAt: now },
-              },
-            }));
+            yield* updateRecord((record) =>
+              Object.assign({}, record, {
+                held: {
+                  ...record.held,
+                  [entry._id]: {
+                    version: entry.contentVersion,
+                    syncedAt: now,
+                  },
+                },
+              }),
+            );
           });
 
         const processEntry = (entry: DownloadEntry) =>
@@ -843,11 +846,12 @@ export const DownloadsLive = Layer.effect(
             if (entry.isBook) yield* keepBookAuto(entry);
             else yield* keepArticleAuto(entry);
             yield* ensureCurrent;
-            const changed = yield* updateRecord((record) => ({
-              ...record,
-              kept: record.kept + 1,
-              books: record.books + (entry.isBook ? 1 : 0),
-            }));
+            const changed = yield* updateRecord((record) =>
+              Object.assign({}, record, {
+                kept: record.kept + 1,
+                books: record.books + (entry.isBook ? 1 : 0),
+              }),
+            );
             if (changed) yield* Ref.set(streakRef, 0);
           });
 
@@ -908,14 +912,13 @@ export const DownloadsLive = Layer.effect(
               const { articleId } = splitRemoteId(key);
               return places.has(articleId) && !articlesAfter.has(articleId);
             });
-            const base: DownloadRecord = {
-              ...current.record,
+            const base: DownloadRecord = Object.assign({}, current.record, {
               stamps,
               held,
               unreadable,
               declined,
               failed: 0,
-            };
+            });
             const wanted = manifest.filter(
               (entry) => !declined.includes(entry._id),
             );
@@ -923,14 +926,13 @@ export const DownloadsLive = Layer.effect(
               (entry) => !complete(entry, base, existingAfter, now),
             );
             const waiting = new Set(missing.map((entry) => entry._id));
-            const record: DownloadRecord = {
-              ...base,
+            const record: DownloadRecord = Object.assign({}, base, {
               total: wanted.length,
               kept: wanted.length - missing.length,
               books: wanted.filter(
                 (entry) => entry.isBook && !waiting.has(entry._id),
               ).length,
-            };
+            });
             persistRecord(owner, record);
             return [missing, { ...current, record }] as const;
           });
@@ -957,10 +959,11 @@ export const DownloadsLive = Layer.effect(
                   Effect.gen(function* () {
                     if (isStopped(error)) return;
                     if (isGone(error)) {
-                      yield* updateRecord((record) => ({
-                        ...record,
-                        total: Math.max(0, record.total - 1),
-                      }));
+                      yield* updateRecord((record) =>
+                        Object.assign({}, record, {
+                          total: Math.max(0, record.total - 1),
+                        }),
+                      );
                       return;
                     }
                     const streak = yield* Ref.updateAndGet(
@@ -971,10 +974,11 @@ export const DownloadsLive = Layer.effect(
                       yield* Ref.update(haltRef, (current) => current ?? error);
                       return;
                     }
-                    yield* updateRecord((record) => ({
-                      ...record,
-                      failed: record.failed + 1,
-                    }));
+                    yield* updateRecord((record) =>
+                      Object.assign({}, record, {
+                        failed: record.failed + 1,
+                      }),
+                    );
                   }),
                 ),
               );
@@ -995,11 +999,10 @@ export const DownloadsLive = Layer.effect(
               return [undefined, state] as const;
             }
             const failed = state.record.failed;
-            const record = {
-              ...state.record,
+            const record = Object.assign({}, state.record, {
               syncedAt: finished,
               unfinished: false,
-            };
+            });
             let next: OwnerState = { ...state, record, online: true };
             if (failed > 0) {
               const strikes = state.strikes + 1;
@@ -1154,7 +1157,10 @@ export const DownloadsLive = Layer.effect(
               Effect.catch(() =>
                 Ref.modify(stateRef, (state) =>
                   state.owner === key
-                    ? ([new Set<string>(), { ...state, problem: releaseFailed }] as const)
+                    ? ([
+                        new Set<string>(),
+                        { ...state, problem: releaseFailed },
+                      ] as const)
                     : ([new Set<string>(), state] as const),
                 ),
               ),
@@ -1167,7 +1173,7 @@ export const DownloadsLive = Layer.effect(
           );
           yield* Ref.modify(stateRef, (state) => {
             if (state.owner === null) return [undefined, state] as const;
-            const record = { ...state.record, stamps };
+            const record = Object.assign({}, state.record, { stamps });
             persistRecord(state.owner, record);
             return [undefined, { ...state, record }] as const;
           });
@@ -1177,7 +1183,7 @@ export const DownloadsLive = Layer.effect(
         writeSetting(SWITCH, null);
         yield* Ref.modify(stateRef, (state) => {
           if (state.owner === null) return [undefined, state] as const;
-          const record = { ...state.record, declined: [] };
+          const record = Object.assign({}, state.record, { declined: [] });
           persistRecord(state.owner, record);
           return [undefined, { ...state, record }] as const;
         });
@@ -1227,13 +1233,11 @@ export const DownloadsLive = Layer.effect(
         ),
       );
       const stamps = Object.fromEntries(
-        Object.entries(prior.record.stamps).filter(
-          ([id]) => !released.has(id),
-        ),
+        Object.entries(prior.record.stamps).filter(([id]) => !released.has(id)),
       );
       yield* Ref.modify(stateRef, (state) => {
         if (state.owner !== key) return [undefined, state] as const;
-        const record = { ...state.record, stamps };
+        const record = Object.assign({}, state.record, { stamps });
         persistRecord(key, record);
         return [undefined, { ...state, record }] as const;
       });
@@ -1434,7 +1438,10 @@ export const DownloadsLive = Layer.effect(
           ) {
             return [undefined, state] as const;
           }
-          const record = { ...state.record, declined, unreadable };
+          const record = Object.assign({}, state.record, {
+            declined,
+            unreadable,
+          });
           persistRecord(key, record);
           return [undefined, { ...state, record }] as const;
         });
@@ -1462,10 +1469,7 @@ export const DownloadsLive = Layer.effect(
             }
           }
         }
-        yield* inAccount(
-          key,
-          library.keepAccountCopies(key, articleId, []),
-        );
+        yield* inAccount(key, library.keepAccountCopies(key, articleId, []));
         yield* Ref.modify(stateRef, (state) => {
           if (state.owner !== key) return [undefined, state] as const;
           const stamps = Object.fromEntries(
@@ -1486,13 +1490,12 @@ export const DownloadsLive = Layer.effect(
           const declined = state.record.declined.includes(articleId)
             ? state.record.declined
             : [...state.record.declined, articleId];
-          const record = {
-            ...state.record,
+          const record = Object.assign({}, state.record, {
             stamps,
             held,
             unreadable,
             declined,
-          };
+          });
           persistRecord(key, record);
           return [
             undefined,

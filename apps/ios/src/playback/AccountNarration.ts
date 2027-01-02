@@ -33,9 +33,7 @@ export interface AccountNarrationSetup {
 
 export const prepareAccountNarration = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
-    const account = yield* api.account.pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const account = yield* api.account.pipe(Effect.orElseSucceed(() => null));
     if (account === null) return null;
     const host = yield* Effect.serviceOption(AccountSessionHost);
     if (Option.isNone(host)) return null;
@@ -47,9 +45,7 @@ export const prepareAccountNarration = (api: typeof AccountApi.Service) =>
       .sessionFor(binding.value.id)
       .pipe(Effect.option);
     if (Option.isNone(session)) return null;
-    const credential = yield* session.value
-      .acquireToken()
-      .pipe(Effect.option);
+    const credential = yield* session.value.acquireToken().pipe(Effect.option);
     if (Option.isNone(credential)) return null;
     const state = yield* session.value.currentState.pipe(Effect.option);
     if (Option.isNone(state)) return null;

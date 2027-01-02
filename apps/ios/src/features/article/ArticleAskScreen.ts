@@ -226,7 +226,9 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
         ({ articleId, thread }) =>
           Effect.gen(function* () {
             const deviceOnly = yield* loadDeviceOnly;
-            const localAvailable = deviceOnly ? yield* localModelsAvailable : false;
+            const localAvailable = deviceOnly
+              ? yield* localModelsAvailable
+              : false;
             const article = yield* api.query(
               "articles:getById",
               { articleId },
@@ -553,8 +555,7 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
                   const prior = nextHistory
                     .slice(-12)
                     .map(
-                      (turn) =>
-                        `${turn.role}: ${clipText(turn.content, 1200)}`,
+                      (turn) => `${turn.role}: ${clipText(turn.content, 1200)}`,
                     )
                     .join("\n");
                   const passage =
@@ -1243,82 +1244,82 @@ const ArticleAskView = Native.component({
                 !model.localAvailable &&
                 problem(h, deviceOnlyMessage),
               local &&
-              h.view
-                .style({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                })
-                .children(
-                  h.input
-                    .prop("testID", "article-ask-input")
-                    .prop("accessibilityLabel", `Ask about this ${noun}`)
-                    .prop("placeholder", `Ask about the whole ${noun}`)
-                    .prop("placeholderTextColor", theme.muted)
-                    .prop("value", model.draft)
-                    .prop("multiline", true)
-                    .prop("editable", !model.asking)
-                    .prop("returnKeyType", "send")
-                    .style({
-                      flex: 1,
-                      minHeight: 40,
-                      maxHeight: 120,
-                      paddingVertical: 6,
-                      color: theme.ink,
-                      fontSize: 17,
-                    })
-                    .on("input", ({ value }) =>
-                      Message.DraftChanged({ text: value }),
-                    )
-                    .on("submit", () => Message.SubmitAsk()),
-                  h.view
-                    .style({
-                      width: 56,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    })
-                    .children(
-                      model.asking
-                        ? Pressable(h, {
-                            props: { pressedStyle: { opacity: 0.55 } },
-                            onPress: Message.StopAsk(),
-                          })
-                            .prop("accessible", true)
-                            .prop("role", "button")
-                            .prop("accessibilityLabel", "Stop")
-                            .style({
-                              minHeight: 44,
-                              paddingHorizontal: 8,
-                              justifyContent: "center",
+                h.view
+                  .style({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                  })
+                  .children(
+                    h.input
+                      .prop("testID", "article-ask-input")
+                      .prop("accessibilityLabel", `Ask about this ${noun}`)
+                      .prop("placeholder", `Ask about the whole ${noun}`)
+                      .prop("placeholderTextColor", theme.muted)
+                      .prop("value", model.draft)
+                      .prop("multiline", true)
+                      .prop("editable", !model.asking)
+                      .prop("returnKeyType", "send")
+                      .style({
+                        flex: 1,
+                        minHeight: 40,
+                        maxHeight: 120,
+                        paddingVertical: 6,
+                        color: theme.ink,
+                        fontSize: 17,
+                      })
+                      .on("input", ({ value }) =>
+                        Message.DraftChanged({ text: value }),
+                      )
+                      .on("submit", () => Message.SubmitAsk()),
+                    h.view
+                      .style({
+                        width: 56,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      })
+                      .children(
+                        model.asking
+                          ? Pressable(h, {
+                              props: { pressedStyle: { opacity: 0.55 } },
+                              onPress: Message.StopAsk(),
                             })
-                            .children(
-                              text(h, "Stop", type.subheadline, theme.ink),
-                            )
-                        : Pressable(h, {
-                            props: {
-                              disabled: !canAsk,
-                              pressedStyle: { opacity: 0.55 },
-                            },
-                            onPress: Message.SubmitAsk(),
-                          })
-                            .prop("accessible", true)
-                            .prop("role", "button")
-                            .prop("accessibilityLabel", "Ask")
-                            .style({
-                              minHeight: 44,
-                              paddingHorizontal: 8,
-                              justifyContent: "center",
+                              .prop("accessible", true)
+                              .prop("role", "button")
+                              .prop("accessibilityLabel", "Stop")
+                              .style({
+                                minHeight: 44,
+                                paddingHorizontal: 8,
+                                justifyContent: "center",
+                              })
+                              .children(
+                                text(h, "Stop", type.subheadline, theme.ink),
+                              )
+                          : Pressable(h, {
+                              props: {
+                                disabled: !canAsk,
+                                pressedStyle: { opacity: 0.55 },
+                              },
+                              onPress: Message.SubmitAsk(),
                             })
-                            .children(
-                              text(
-                                h,
-                                "Ask",
-                                type.button,
-                                canAsk ? theme.ink : theme.muted,
+                              .prop("accessible", true)
+                              .prop("role", "button")
+                              .prop("accessibilityLabel", "Ask")
+                              .style({
+                                minHeight: 44,
+                                paddingHorizontal: 8,
+                                justifyContent: "center",
+                              })
+                              .children(
+                                text(
+                                  h,
+                                  "Ask",
+                                  type.button,
+                                  canAsk ? theme.ink : theme.muted,
+                                ),
                               ),
-                            ),
-                    ),
-                ),
+                      ),
+                  ),
               model.askProblem !== null &&
                 problem(
                   h,
@@ -1329,19 +1330,17 @@ const ArticleAskView = Native.component({
                 ),
             ),
             model.waitingQuestion !== null &&
-              h.view
-                .style(cardStyle())
-                .children(
-                  title(h, model.waitingQuestion, type.rowTitle),
-                  model.streamingAnswer !== null &&
+              h.view.style(cardStyle()).children(
+                title(h, model.waitingQuestion, type.rowTitle),
+                model.streamingAnswer !== null &&
                   model.streamingAnswer.trim().length > 0
-                    ? answerView(h, {
-                        id: "article-ask-streaming",
-                        text: model.streamingAnswer,
-                        lead: false,
-                      })
-                    : loading(h, `Reading this ${noun}…`),
-                ),
+                  ? answerView(h, {
+                      id: "article-ask-streaming",
+                      text: model.streamingAnswer,
+                      lead: false,
+                    })
+                  : loading(h, `Reading this ${noun}…`),
+              ),
             !model.isBook &&
               h.view.style({ gap: 8 }).children(
                 title(h, "Summary", {
@@ -1524,95 +1523,103 @@ const ArticleAskView = Native.component({
                           ),
                       hairline(h),
                       local &&
-                      h.view
-                        .style({
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 10,
-                        })
-                        .children(
-                          h.input
-                            .prop("testID", `followup-${thread._id}`)
-                            .prop("accessibilityLabel", "Ask a follow-up")
-                            .prop("placeholder", "Ask a follow-up")
-                            .prop("placeholderTextColor", theme.muted)
-                            .prop("value", model.followUpDraft)
-                            .prop("multiline", true)
-                            .prop("editable", !busy)
-                            .prop("returnKeyType", "send")
-                            .style({
-                              flex: 1,
-                              minHeight: 40,
-                              maxHeight: 100,
-                              paddingVertical: 6,
-                              color: theme.ink,
-                              fontSize: 17,
-                            })
-                            .on("input", ({ value }) =>
-                              Message.FollowUpChanged({ text: value }),
-                            )
-                            .on("submit", () =>
-                              Message.SubmitFollowUp({ threadId: thread._id }),
-                            ),
-                          h.view
-                            .style({
-                              width: 48,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            })
-                            .children(
-                              busy
-                                ? Pressable(h, {
-                                    props: {
-                                      pressedStyle: { opacity: 0.55 },
-                                    },
-                                    onPress: Message.StopFollowUp({
-                                      threadId: thread._id,
-                                    }),
-                                  })
-                                    .prop("accessible", true)
-                                    .prop("role", "button")
-                                    .prop("accessibilityLabel", "Stop follow-up")
-                                    .style({
-                                      minHeight: 44,
-                                      paddingHorizontal: 6,
-                                      justifyContent: "center",
+                        h.view
+                          .style({
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 10,
+                          })
+                          .children(
+                            h.input
+                              .prop("testID", `followup-${thread._id}`)
+                              .prop("accessibilityLabel", "Ask a follow-up")
+                              .prop("placeholder", "Ask a follow-up")
+                              .prop("placeholderTextColor", theme.muted)
+                              .prop("value", model.followUpDraft)
+                              .prop("multiline", true)
+                              .prop("editable", !busy)
+                              .prop("returnKeyType", "send")
+                              .style({
+                                flex: 1,
+                                minHeight: 40,
+                                maxHeight: 100,
+                                paddingVertical: 6,
+                                color: theme.ink,
+                                fontSize: 17,
+                              })
+                              .on("input", ({ value }) =>
+                                Message.FollowUpChanged({ text: value }),
+                              )
+                              .on("submit", () =>
+                                Message.SubmitFollowUp({
+                                  threadId: thread._id,
+                                }),
+                              ),
+                            h.view
+                              .style({
+                                width: 48,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              })
+                              .children(
+                                busy
+                                  ? Pressable(h, {
+                                      props: {
+                                        pressedStyle: { opacity: 0.55 },
+                                      },
+                                      onPress: Message.StopFollowUp({
+                                        threadId: thread._id,
+                                      }),
                                     })
-                                    .children(
-                                      text(
-                                        h,
-                                        "Stop",
-                                        type.subheadline,
-                                        theme.ink,
-                                      ),
-                                    )
-                                : Pressable(h, {
-                                    props: {
-                                      disabled: !canFollowUp,
-                                      pressedStyle: { opacity: 0.55 },
-                                    },
-                                    onPress: Message.SubmitFollowUp({
-                                      threadId: thread._id,
-                                    }),
-                                  })
-                                    .prop("accessible", true)
-                                    .prop("role", "button")
-                                    .prop("accessibilityLabel", "Ask follow-up")
-                                    .style({
-                                      minHeight: 44,
-                                      paddingHorizontal: 8,
-                                      justifyContent: "center",
+                                      .prop("accessible", true)
+                                      .prop("role", "button")
+                                      .prop(
+                                        "accessibilityLabel",
+                                        "Stop follow-up",
+                                      )
+                                      .style({
+                                        minHeight: 44,
+                                        paddingHorizontal: 6,
+                                        justifyContent: "center",
+                                      })
+                                      .children(
+                                        text(
+                                          h,
+                                          "Stop",
+                                          type.subheadline,
+                                          theme.ink,
+                                        ),
+                                      )
+                                  : Pressable(h, {
+                                      props: {
+                                        disabled: !canFollowUp,
+                                        pressedStyle: { opacity: 0.55 },
+                                      },
+                                      onPress: Message.SubmitFollowUp({
+                                        threadId: thread._id,
+                                      }),
                                     })
-                                    .children(
-                                      text(
-                                        h,
-                                        "Ask",
-                                        type.button,
-                                        canFollowUp ? theme.ink : theme.muted,
+                                      .prop("accessible", true)
+                                      .prop("role", "button")
+                                      .prop(
+                                        "accessibilityLabel",
+                                        "Ask follow-up",
+                                      )
+                                      .style({
+                                        minHeight: 44,
+                                        paddingHorizontal: 8,
+                                        justifyContent: "center",
+                                      })
+                                      .children(
+                                        text(
+                                          h,
+                                          "Ask",
+                                          type.button,
+                                          canFollowUp ? theme.ink : theme.muted,
+                                        ),
                                       ),
-                                    ),
-                            ),
-                        ),
+                              ),
+                          ),
                       model.followUpProblem !== null &&
                         problem(h, model.followUpProblem),
                     ),

@@ -291,7 +291,7 @@ export const startDiagnostics = Effect.gen(function* () {
   const settings = yield* settingsModule;
   storage = settings;
   const loaded = yield* readStored;
-  state = loaded === undefined ? emptyState() : loaded;
+  state = loaded ?? emptyState();
   started = true;
   const now = Date.now();
   if (state.launchID !== "" && state.launchID !== launchID) {
@@ -716,7 +716,7 @@ export function exportDiagnosticsJSON(now = Date.now()): string {
   return JSON.stringify(sorted(snapshotDiagnostics(now)), null, 2);
 }
 
-export function clearDiagnostics(now = Date.now()) {
+export function clearDiagnostics() {
   state = {
     ...state,
     metrics: emptyMetrics(),

@@ -96,10 +96,10 @@ class ToggleDownloads extends Command.Service<ToggleDownloads>()(
   );
 }
 
-class SyncDownloads extends Command.Service<SyncDownloads>()(
-  "Offline.sync",
-  { success: Message, mode: "queue" },
-) {
+class SyncDownloads extends Command.Service<SyncDownloads>()("Offline.sync", {
+  success: Message,
+  mode: "queue",
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       Downloads,
@@ -178,18 +178,16 @@ const OfflineView = Native.component({
       !confirmed || $.model.clearing
         ? $
         : $.evolve({ clearing: true }).run(ClearDownloads.make({})),
-    KeepUnread: ($, { enabled }) =>
-      $.run(ToggleDownloads.make({ enabled })),
+    KeepUnread: ($, { enabled }) => $.run(ToggleDownloads.make({ enabled })),
     SyncNow: ($) => $.run(SyncDownloads.make({})),
   },
   view: (h, model) => {
     const status = model.status;
-    const summaryLine =
-      status === null
-        ? null
-        : model.shelf === "Locked"
-          ? "Your account downloads are locked."
-          : status.summary;
+    const summaryLine = (() => {
+      if (status === null) return null;
+      if (model.shelf === "Locked") return "Your account downloads are locked.";
+      return status.summary;
+    })();
     return h.view.style({ gap: 22 }).children(
       section(
         h,

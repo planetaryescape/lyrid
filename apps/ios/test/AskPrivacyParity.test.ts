@@ -43,12 +43,11 @@ const withSettings = (
     Native.Device,
     Effect.map(Native.Device, (base): Native.Device =>
       Struct.assign(base, {
-        module: (name: string): unknown =>
-          name === "SettingsManager"
-            ? settings
-            : name in modules
-              ? modules[name]
-              : base.module(name),
+        module: (name: string): unknown => {
+          if (name === "SettingsManager") return settings;
+          if (name in modules) return modules[name];
+          return base.module(name);
+        },
       }),
     ),
   ).pipe(Layer.provideMerge(TestDevice.layer("ios")));
@@ -174,15 +173,14 @@ it.effect("blocks online answers when this device only is on", () => {
       removeListeners: () => {},
     },
   });
-  const api = settingsApi((path) =>
-    path === "companionThreads:listKeptPreviews"
-      ? { page: [], isDone: true, continueCursor: "" }
-      : path === "articles:getById"
-        ? { _id: "a", title: "Title" }
-        : path === "summaries:getByArticle"
-          ? null
-          : [],
-  );
+  const api = settingsApi((path) => {
+    if (path === "companionThreads:listKeptPreviews") {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    if (path === "articles:getById") return { _id: "a", title: "Title" };
+    if (path === "summaries:getByArticle") return null;
+    return [];
+  });
   return Effect.gen(function* () {
     const host = Layer.succeed(AccountSessionHost, {
       currentBinding: Effect.die("Read the account while blocked"),

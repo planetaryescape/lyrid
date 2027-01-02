@@ -75,17 +75,20 @@ class LookupWord extends Command.Service<LookupWord>()(
           sentence: word,
           offset: 0,
         }).pipe(
-          Effect.map((result) =>
-            result._tag === "Found"
-              ? Message.Found({
+          Effect.map((result) => {
+            switch (result._tag) {
+              case "Found":
+                return Message.Found({
                   senses: [...result.senses],
                   source: result.source,
                   local: result.local,
-                })
-              : result._tag === "Missing"
-                ? Message.Missing()
-                : Message.Unavailable(),
-          ),
+                });
+              case "Missing":
+                return Message.Missing();
+              case "Unavailable":
+                return Message.Unavailable();
+            }
+          }),
         );
     }),
   );
@@ -168,12 +171,11 @@ const View = Native.component({
       $.emit(DictionaryLookupEvents.AddWord({ word, sense })),
   },
   view: (h, model) => {
-    const sourceLabel =
-      model.source === ""
-        ? ""
-        : model.local
-          ? model.source
-          : `From Free Dictionary API · ${model.source}`;
+    const sourceLabel = (() => {
+      if (model.source === "") return "";
+      if (model.local) return model.source;
+      return `From Free Dictionary API · ${model.source}`;
+    })();
     return sheet(h, {
       title: "Look up a word",
       onClose: Message.Close(),

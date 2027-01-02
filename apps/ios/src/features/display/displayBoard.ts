@@ -83,23 +83,23 @@ export interface BoardState {
 
 export function displayBoardState(
   pages: DisplayPages | null,
-  time: DisplayTime | null,
+  _time: DisplayTime | null,
 ): BoardState {
   const row = pages?.history.find((entry) => entry.day === pages.today);
   const words = row?.creditedWords ?? 0;
   const goal =
     pages !== null && pages.visible ? (row?.goalWords ?? null) : null;
   const today = pages === null ? "" : displayToday(pages.today);
-  const goalLine =
-    pages === null
-      ? "Loading your progress…"
-      : goal !== null
-        ? words >= goal
-          ? "Daily goal reached"
-          : `${formatPages(goal - words)} pages to your goal`
-        : pages.visible && row === undefined
-          ? "Preparing today’s goal…"
-          : "No daily goal set";
+  const goalLine = (() => {
+    if (pages === null) return "Loading your progress…";
+    if (goal !== null) {
+      return words >= goal
+        ? "Daily goal reached"
+        : `${formatPages(goal - words)} pages to your goal`;
+    }
+    if (pages.visible && row === undefined) return "Preparing today’s goal…";
+    return "No daily goal set";
+  })();
   const pendingDay = pages?.pendingGoalDay ?? null;
   const pending =
     pages === null || pendingDay === null || pendingDay <= pages.today

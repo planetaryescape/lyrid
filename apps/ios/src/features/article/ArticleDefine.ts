@@ -84,16 +84,19 @@ class LookUp extends Command.Service<LookUp>()("ArticleDefine.lookUp", {
       const dictionary = yield* EnglishDictionary;
       return ({ word, sentence, offset }) =>
         lookupEnglishWord(api, dictionary, { word, sentence, offset }).pipe(
-          Effect.map((result) =>
-            result._tag === "Found"
-              ? DefineMessage.Found({
+          Effect.map((result) => {
+            switch (result._tag) {
+              case "Found":
+                return DefineMessage.Found({
                   senses: [...result.senses],
                   source: result.source,
-                })
-              : result._tag === "Missing"
-                ? DefineMessage.LookupMissing()
-                : DefineMessage.LookupFailed(),
-          ),
+                });
+              case "Missing":
+                return DefineMessage.LookupMissing();
+              case "Unavailable":
+                return DefineMessage.LookupFailed();
+            }
+          }),
         );
     }),
   );

@@ -56,12 +56,11 @@ const deviceWith = (
     Native.Device,
     Effect.map(Native.Device, (base): Native.Device =>
       Struct.assign(base, {
-        module: (name: string): unknown =>
-          name === "SettingsManager"
-            ? settings
-            : name in modules
-              ? modules[name]
-              : base.module(name),
+        module: (name: string): unknown => {
+          if (name === "SettingsManager") return settings;
+          if (name in modules) return modules[name];
+          return base.module(name);
+        },
       }),
     ),
   ).pipe(Layer.provideMerge(TestDevice.layer("ios")));
@@ -121,7 +120,7 @@ const button = (label: string) =>
 it.effect("downloads, pauses and checks the on-device answer model", () => {
   const calls: Array<unknown> = [];
   let status = statusReply({ canResume: true });
-  const module = {
+  const localModels = {
     localModelStatus: () => Promise.resolve(status),
     startDownload: (startOver: boolean) => {
       calls.push(["startDownload", startOver]);
@@ -148,7 +147,7 @@ it.effect("downloads, pauses and checks the on-device answer model", () => {
     answer: () =>
       Promise.resolve({ version: 1, kind: "error", code: "unavailable" }),
   };
-  const device = deviceWith({}, { LyridLocalModels: module });
+  const device = deviceWith({}, { LyridLocalModels: localModels });
   return Effect.gen(function* () {
     const play = yield* Play.make(LocalAnswersPanel, {});
     yield* TestHost.settle;
@@ -179,7 +178,7 @@ it.effect("checks built-in answers and removes a ready download", () => {
     appleAvailable: true,
     appleState: "Available",
   });
-  const module = {
+  const localModels = {
     localModelStatus: () => Promise.resolve(status),
     startDownload: () => Promise.resolve(status),
     cancelDownload: () => Promise.resolve(status),
@@ -199,7 +198,7 @@ it.effect("checks built-in answers and removes a ready download", () => {
     answer: () =>
       Promise.resolve({ version: 1, kind: "error", code: "unavailable" }),
   };
-  const device = deviceWith({}, { LyridLocalModels: module });
+  const device = deviceWith({}, { LyridLocalModels: localModels });
   return Effect.gen(function* () {
     const testDevice = yield* TestDevice.TestDevice;
     const play = yield* Play.make(LocalAnswersPanel, {});

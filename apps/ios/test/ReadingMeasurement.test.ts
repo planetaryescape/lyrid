@@ -164,9 +164,9 @@ it.effect(
       expect(prepared?.args).toMatchObject({
         articleId: "article",
         paragraphWords: [3, 3],
-        sourceKey: expect.any(String),
-        timeZone: expect.any(String),
       });
+      expect(typeof prepared?.args.sourceKey).toBe("string");
+      expect(typeof prepared?.args.timeZone).toBe("string");
 
       play.root.send(
         Message.Scrolled({ first: 1, last: 2, atEnd: false, scrolling: true }),

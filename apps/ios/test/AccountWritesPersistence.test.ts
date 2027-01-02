@@ -41,12 +41,11 @@ function makeApi(harness: Harness): typeof AccountApi.Service {
     mutation: (path, args, result) => {
       if (!harness.online) return Effect.fail(offlineError());
       harness.sent.push({ path, args });
-      const value =
-        path === "highlights:create"
-          ? "h1"
-          : path === "userNotes:create"
-            ? "n1"
-            : null;
+      const value = (() => {
+        if (path === "highlights:create") return "h1";
+        if (path === "userNotes:create") return "n1";
+        return null;
+      })();
       return Schema.decodeEffect(result)(value).pipe(Effect.orDie);
     },
     action: unused,
@@ -170,20 +169,18 @@ it.effect(
         ]);
         expect(second.sent[0]?.args.clientKey).toBe("mark-key");
         expect(second.sent[1]?.args.clientKey).toBe("note-key");
-        expect(
-          yield* resolveQueuedMark(api2, queuedMarkId("mark-key")),
-        ).toBe("h1");
-        expect(
-          yield* resolveQueuedNote(api2, queuedNoteId("note-key")),
-        ).toBe("n1");
+        expect(yield* resolveQueuedMark(api2, queuedMarkId("mark-key"))).toBe(
+          "h1",
+        );
+        expect(yield* resolveQueuedNote(api2, queuedNoteId("note-key"))).toBe(
+          "n1",
+        );
         expect(yield* queuedOperations(api2)).toEqual([]);
         expect(drafts.calls).toEqual([
           { articleId: "article", unitIndex: null, paragraphIndex: 0 },
         ]);
         const saved = stored[key];
-        expect(
-          JSON.parse(typeof saved === "string" ? saved : "{}"),
-        ).toEqual({
+        expect(JSON.parse(typeof saved === "string" ? saved : "{}")).toEqual({
           version: 1,
           account: "https://one.example.test|reader",
           operations: [],
@@ -195,12 +192,12 @@ it.effect(
       yield* Effect.gen(function* () {
         expect(yield* flushAccountWrites(api3)).toBe(false);
         expect(third.sent).toEqual([]);
-        expect(
-          yield* resolveQueuedMark(api3, queuedMarkId("mark-key")),
-        ).toBe("h1");
-        expect(
-          yield* resolveQueuedNote(api3, queuedNoteId("note-key")),
-        ).toBe("n1");
+        expect(yield* resolveQueuedMark(api3, queuedMarkId("mark-key"))).toBe(
+          "h1",
+        );
+        expect(yield* resolveQueuedNote(api3, queuedNoteId("note-key"))).toBe(
+          "n1",
+        );
       }).pipe(Effect.provide(platform(api3, stored, drafts)), Effect.scoped);
     });
   },
@@ -284,12 +281,8 @@ it.effect("clears persisted writes that do not match their account", () => {
   return Effect.gen(function* () {
     expect(yield* flushAccountWrites(api)).toBe(false);
     expect(harness.sent).toEqual([]);
-    expect(
-      stored["accountWrites-https://one.example.test|reader"],
-    ).toBeNull();
-    expect(
-      stored["accountWrites-https://one.example.test|reader2"],
-    ).toBeNull();
+    expect(stored["accountWrites-https://one.example.test|reader"]).toBeNull();
+    expect(stored["accountWrites-https://one.example.test|reader2"]).toBeNull();
   }).pipe(Effect.provide(platform(api, stored, drafts)), Effect.scoped);
 });
 

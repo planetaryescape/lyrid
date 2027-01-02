@@ -5,8 +5,9 @@ export const DownloadStamp = Schema.Struct({
   syncedAt: Schema.Finite,
   automatic: Schema.Boolean,
 });
-export interface DownloadStamp
-  extends Schema.Schema.Type<typeof DownloadStamp> {}
+export interface DownloadStamp extends Schema.Schema.Type<
+  typeof DownloadStamp
+> {}
 
 export const DownloadRecord = Schema.Struct({
   syncedAt: Schema.NullOr(Schema.Finite),
@@ -23,8 +24,9 @@ export const DownloadRecord = Schema.Struct({
   unreadable: Schema.Record(Schema.String, Schema.String),
   declined: Schema.Array(Schema.String),
 });
-export interface DownloadRecord
-  extends Schema.Schema.Type<typeof DownloadRecord> {}
+export interface DownloadRecord extends Schema.Schema.Type<
+  typeof DownloadRecord
+> {}
 
 export const emptyRecord = (): DownloadRecord => ({
   syncedAt: null,
@@ -75,8 +77,9 @@ export const DownloadEntry = Schema.Struct({
   bookProgress: Schema.optionalKey(Schema.NullOr(DownloadPlace)),
   contentVersion: Schema.String,
 });
-export interface DownloadEntry
-  extends Schema.Schema.Type<typeof DownloadEntry> {}
+export interface DownloadEntry extends Schema.Schema.Type<
+  typeof DownloadEntry
+> {}
 
 export const DownloadPage = Schema.Struct({
   page: Schema.Array(DownloadEntry),
@@ -134,8 +137,9 @@ export const DownloadStatus = Schema.Struct({
   summary: Schema.String,
   waiting: Schema.Finite,
 });
-export interface DownloadStatus
-  extends Schema.Schema.Type<typeof DownloadStatus> {}
+export interface DownloadStatus extends Schema.Schema.Type<
+  typeof DownloadStatus
+> {}
 
 export const AUTO_EVERY_MS = 15 * 60 * 1000;
 export const STALE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -154,16 +158,14 @@ export const belongsTo = (articleId: string, remoteID: string) =>
   splitRemoteId(remoteID).articleId === articleId;
 
 export const waitAfterStrikes = (strikes: number) =>
-  Math.min(
-    AUTO_EVERY_MS,
-    30_000 * Math.pow(2, Math.max(0, strikes - 1)),
-  );
+  Math.min(AUTO_EVERY_MS, 30_000 * Math.pow(2, Math.max(0, strikes - 1)));
 
 export function entryRank(entry: DownloadEntry) {
   const started = entry.isBook
     ? (entry.bookProgress?.unit ?? -1) >= 0
     : (entry.resume?.percent ?? 0) > 0;
-  return started ? 0 : entry.isBook ? 2 : 1;
+  if (started) return 0;
+  return entry.isBook ? 2 : 1;
 }
 
 export const sortEntries = (entries: ReadonlyArray<DownloadEntry>) =>
@@ -177,7 +179,9 @@ export const sortEntries = (entries: ReadonlyArray<DownloadEntry>) =>
     .map(({ entry }) => entry);
 
 export function fresh(
-  stamp: { readonly version?: string; readonly syncedAt?: number | null } | undefined,
+  stamp:
+    | { readonly version?: string; readonly syncedAt?: number | null }
+    | undefined,
   version: string,
   now: number,
 ) {
@@ -209,7 +213,8 @@ export function complete(
   existing: ReadonlySet<string>,
   now: number,
 ) {
-  if (!entry.isBook) return settled(record, entry._id, entry.contentVersion, now);
+  if (!entry.isBook)
+    return settled(record, entry._id, entry.contentVersion, now);
   if (!fresh(record.held[entry._id], entry.contentVersion, now)) return false;
   for (let unit = 0; unit < (entry.bookUnitCount ?? 0); unit += 1) {
     const key = remoteId(entry._id, unit);
@@ -234,7 +239,8 @@ export function isLicensedBible(value: unknown) {
 }
 
 export function summary(enabled: boolean, record: DownloadRecord) {
-  if (!enabled) return "Downloads are off. New articles and books aren’t kept here.";
+  if (!enabled)
+    return "Downloads are off. New articles and books aren’t kept here.";
   if (record.kept === 0)
     return record.syncedAt === null
       ? "Nothing is downloaded yet."

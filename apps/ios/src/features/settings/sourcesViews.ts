@@ -455,6 +455,18 @@ export function opmlImport(h: H, model: SourcesModel) {
   ];
 }
 
+const outcomeLabel = (result: SourcesModel["opmlOutcomes"][number]) => {
+  if (result.message !== undefined) return result.message;
+  switch (result.status) {
+    case "created":
+      return "Subscribed";
+    case "duplicate":
+      return "Already subscribed";
+    case "invalid":
+      return "Invalid feed";
+  }
+};
+
 export function opmlDetails(h: H, model: SourcesModel) {
   if (model.opmlOutcomes.length === 0) {
     return [
@@ -470,17 +482,7 @@ export function opmlDetails(h: H, model: SourcesModel) {
       model.opmlOutcomes.map((result) =>
         cell(h).children(
           text(h, result.url, type.subheadline),
-          text(
-            h,
-            result.message ??
-              (result.status === "created"
-                ? "Subscribed"
-                : result.status === "duplicate"
-                  ? "Already subscribed"
-                  : "Invalid feed"),
-            type.footnote,
-            theme.muted,
-          ),
+          text(h, outcomeLabel(result), type.footnote, theme.muted),
         ),
       ),
     ),

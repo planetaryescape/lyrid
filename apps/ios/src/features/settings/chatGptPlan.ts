@@ -4,10 +4,7 @@ import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 import { cell, infoCell, pressCell, section } from "./rows";
 import { Message } from "./settingsMessage";
-import {
-  type ChatGptStatus,
-  type SettingsModel,
-} from "./settingsModel";
+import { type ChatGptStatus, type SettingsModel } from "./settingsModel";
 
 export const chatGptUsageUrl = "https://chatgpt.com/settings/usage";
 
@@ -35,15 +32,14 @@ export function chatGptPlanSection(h: H, model: SettingsModel) {
   const busy = model.chatgptBusy;
   const working = busy !== null;
   const browser = plan.signIn === "browser";
+  const connectTitle = (consent: boolean) => {
+    if (busy === "connect") return "Connecting…";
+    return consent ? "Allow plan usage" : "Continue with ChatGPT";
+  };
   const connect = (consent: boolean) =>
     pressCell(h, {
       id: "chatgpt-connect",
-      title:
-        busy === "connect"
-          ? "Connecting…"
-          : consent
-            ? "Allow plan usage"
-            : "Continue with ChatGPT",
+      title: connectTitle(consent),
       disabled: working,
       onPress: Message.AskConnectChatGpt({ consent }),
     });
@@ -99,9 +95,7 @@ export function chatGptPlanSection(h: H, model: SettingsModel) {
       ),
     connection !== null &&
       connection.message !== null &&
-      cell(h).children(
-        text(h, connection.message, type.footnote, theme.muted),
-      ),
+      cell(h).children(text(h, connection.message, type.footnote, theme.muted)),
     connection !== null &&
       connection.limit !== null &&
       connection.limit.until > Date.now() &&

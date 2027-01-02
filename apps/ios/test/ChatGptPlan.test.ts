@@ -81,56 +81,57 @@ const api = (
 
 const openServices = (play: {
   readonly expect: (locator: Locator.Locator) => {
-    readonly toExist: () => Effect.Effect<void, unknown>;
+    readonly toExist: () => Effect.Effect<void, Play.StepError>;
   };
   readonly fire: (
     locator: Locator.Locator,
     event: string,
-  ) => Effect.Effect<void, unknown>;
+  ) => Effect.Effect<void, Play.StepError>;
 }) =>
   Effect.gen(function* () {
     yield* play.expect(Locator.text("Settings")).toExist();
     yield* play.fire(Locator.testId("row-services"), "press");
   });
 
-it.effect("asks before connecting ChatGPT and opens the returned sign-in URL", () => {
-  const started: Array<Args> = [];
-  const service: typeof AccountApi.Service = {
-    ...api(() => null),
-    query: (path, _args, result) =>
-      reply(
-        result,
-        answers({
-          "chatgpt:connection": { signIn: "browser", connection: null },
-        })[path],
-      ),
-    action: (path, args, result) => {
-      if (path !== "chatgpt:start") return unused();
-      started.push(args);
-      return reply(result, { url: "https://auth.openai.com/start" });
-    },
-  };
-  return Effect.gen(function* () {
-    const device = yield* TestDevice.TestDevice;
-    const play = yield* Play.make(SettingsScreen, {
-      canGoBack: false,
-      active: true,
-    });
-    yield* openServices(play);
-    yield* play.expect(Locator.text("Use your ChatGPT plan")).toExist();
-    yield* play.fire(Locator.testId("row-chatgpt-connect"), "press");
-    expect(started).toEqual([]);
-    device.answerAlert("Continue with ChatGPT");
-    yield* TestHost.settle;
-    expect(started).toEqual([
-      { allowProcessing: true, consent: false },
-    ]);
-    expect(device.log()).toContainEqual({
-      _tag: "OpenURL",
-      url: "https://auth.openai.com/start",
-    });
-  }).pipe(Effect.provide(platform(service)), Effect.scoped);
-});
+it.effect(
+  "asks before connecting ChatGPT and opens the returned sign-in URL",
+  () => {
+    const started: Array<Args> = [];
+    const service: typeof AccountApi.Service = {
+      ...api(() => null),
+      query: (path, _args, result) =>
+        reply(
+          result,
+          answers({
+            "chatgpt:connection": { signIn: "browser", connection: null },
+          })[path],
+        ),
+      action: (path, args, result) => {
+        if (path !== "chatgpt:start") return unused();
+        started.push(args);
+        return reply(result, { url: "https://auth.openai.com/start" });
+      },
+    };
+    return Effect.gen(function* () {
+      const device = yield* TestDevice.TestDevice;
+      const play = yield* Play.make(SettingsScreen, {
+        canGoBack: false,
+        active: true,
+      });
+      yield* openServices(play);
+      yield* play.expect(Locator.text("Use your ChatGPT plan")).toExist();
+      yield* play.fire(Locator.testId("row-chatgpt-connect"), "press");
+      expect(started).toEqual([]);
+      device.answerAlert("Continue with ChatGPT");
+      yield* TestHost.settle;
+      expect(started).toEqual([{ allowProcessing: true, consent: false }]);
+      expect(device.log()).toContainEqual({
+        _tag: "OpenURL",
+        url: "https://auth.openai.com/start",
+      });
+    }).pipe(Effect.provide(platform(service)), Effect.scoped);
+  },
+);
 
 it.effect(
   "shows plan usage, refreshes models and lets ChatGPT answer quick questions",
@@ -186,14 +187,16 @@ it.effect(
       yield* openServices(play);
       yield* play.expect(Locator.text("Connected")).toExist();
       yield* play.expect(Locator.text("plan@example.test")).toExist();
-      yield* play.expect(
-        Locator.text(/Usage limit reached\. Check your usage/),
-      ).toExist();
+      yield* play
+        .expect(Locator.text(/Usage limit reached\. Check your usage/))
+        .toExist();
       yield* play.expect(Locator.text("Refresh models")).toExist();
       yield* play.fire(Locator.testId("row-chatgpt-refresh"), "press");
       yield* TestHost.settle;
       expect(refreshed).toEqual([{}]);
-      yield* play.expect(Locator.text("Updated. 3 models available.")).toExist();
+      yield* play
+        .expect(Locator.text("Updated. 3 models available."))
+        .toExist();
 
       yield* play.fire(Locator.testId("model-quick"), "select", {
         id: "chatgpt:gpt-6.3-astra",
@@ -255,9 +258,7 @@ it.effect("paused plans resume and failed revocation warns the reader", () => {
     device.answerAlert("Disconnect");
     yield* TestHost.settle;
     expect(actions).toEqual(["chatgpt:disconnect"]);
-    yield* play.expect(
-      Locator.text(/ChatGPT didn’t confirm/),
-    ).toExist();
+    yield* play.expect(Locator.text(/ChatGPT didn’t confirm/)).toExist();
   }).pipe(Effect.provide(platform(service)), Effect.scoped);
 });
 

@@ -107,18 +107,23 @@ const api = (
 const device = (speech: object) =>
   Layer.effect(
     Native.Device,
-    Effect.map(
-      Native.Device,
-      (base): Native.Device => ({
-        os: base.os,
-        on: base.on,
-        blur: base.blur,
-        color: base.color,
-        module: (name) =>
-          name === "LyridNarrator" ? speech : base.module(name),
-      }),
-    ),
+    Effect.map(Native.Device, (base): Native.Device => ({
+      os: base.os,
+      on: base.on,
+      blur: base.blur,
+      color: base.color,
+      module: (name): unknown =>
+        name === "LyridNarrator" ? speech : base.module(name),
+    })),
   ).pipe(Layer.provideMerge(TestDevice.layer("ios")));
+
+const requestText = (value: unknown) => {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+};
 
 const framework = () =>
   Layer.mergeAll(
@@ -150,11 +155,11 @@ const speaking = (initialVoice = "") => {
         revision,
         articleId:
           request["action"] === "load"
-            ? String(request["articleId"] ?? "")
+            ? requestText(request["articleId"])
             : playback.articleId,
         voice:
           request["action"] === "voice"
-            ? String(request["voice"] ?? "")
+            ? requestText(request["voice"])
             : playback.voice,
       };
       return Promise.resolve(playback);
@@ -188,9 +193,13 @@ const catalogue = {
   ],
 };
 
-const runOpen = (discovered: DiscoveredServer, speech: object, options?: {
-  readonly catalogueFails?: boolean;
-}) =>
+const runOpen = (
+  discovered: DiscoveredServer,
+  speech: object,
+  options?: {
+    readonly catalogueFails?: boolean;
+  },
+) =>
   Effect.gen(function* () {
     const host = yield* accountHost(discovered);
     const apiLayer = Layer.succeed(
@@ -221,93 +230,101 @@ const runOpen = (discovered: DiscoveredServer, speech: object, options?: {
     }).pipe(Effect.provide(commands), Effect.scoped);
   });
 
-it.effect("offers the account voice beside device voices and passes its session to playback", () =>
-  Effect.gen(function* () {
-    const discovered = yield* server;
-    const { sent, speech } = speaking();
-    const result = yield* runOpen(discovered, speech);
-    expect(result._tag).toBe("Opened");
-    if (result._tag !== "Opened") return;
-    expect(result.voices).toEqual([
-      { id: "com.apple.voice", name: "Voice", detail: "English" },
-      {
-        id: ACCOUNT_VOICE_ID,
-        name: "Kokoro Heart",
-        detail: "OpenRouter · Account voice",
-      },
-    ]);
-    expect(sent[0]).toEqual({
-      action: "load",
-      articleId: "a",
-      title: "Harbour",
-      source: "Ada",
-      paragraphs: ["First line.", "Second line."],
-      account: {
-        owner: "1:reader",
-        convexUrl: "https://synthetic.convex.cloud",
-        token: "secret-token",
-        voiceId: "heart",
-      },
-    });
-    expect(JSON.stringify(result)).not.toContain("secret-token");
-  }),
+it.effect(
+  "offers the account voice beside device voices and passes its session to playback",
+  () =>
+    Effect.gen(function* () {
+      const discovered = yield* server;
+      const { sent, speech } = speaking();
+      const result = yield* runOpen(discovered, speech);
+      expect(result._tag).toBe("Opened");
+      if (result._tag !== "Opened") return;
+      expect(result.voices).toEqual([
+        { id: "com.apple.voice", name: "Voice", detail: "English" },
+        {
+          id: ACCOUNT_VOICE_ID,
+          name: "Kokoro Heart",
+          detail: "OpenRouter · Account voice",
+        },
+      ]);
+      expect(sent[0]).toEqual({
+        action: "load",
+        articleId: "a",
+        title: "Harbour",
+        source: "Ada",
+        paragraphs: ["First line.", "Second line."],
+        account: {
+          owner: "1:reader",
+          convexUrl: "https://synthetic.convex.cloud",
+          token: "secret-token",
+          voiceId: "heart",
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain("secret-token");
+    }),
 );
 
-it.effect("keeps device listening when the account voice cannot be prepared", () =>
-  Effect.gen(function* () {
-    const discovered = yield* server;
-    const { sent, speech } = speaking();
-    const result = yield* runOpen(discovered, speech, { catalogueFails: true });
-    expect(result._tag).toBe("Opened");
-    if (result._tag !== "Opened") return;
-    expect(result.voices).toEqual([
-      { id: "com.apple.voice", name: "Voice", detail: "English" },
-    ]);
-    expect(Object.hasOwn(sent[0] ?? {}, "account")).toBe(false);
-  }),
+it.effect(
+  "keeps device listening when the account voice cannot be prepared",
+  () =>
+    Effect.gen(function* () {
+      const discovered = yield* server;
+      const { sent, speech } = speaking();
+      const result = yield* runOpen(discovered, speech, {
+        catalogueFails: true,
+      });
+      expect(result._tag).toBe("Opened");
+      if (result._tag !== "Opened") return;
+      expect(result.voices).toEqual([
+        { id: "com.apple.voice", name: "Voice", detail: "English" },
+      ]);
+      expect(Object.hasOwn(sent[0] ?? {}, "account")).toBe(false);
+    }),
 );
 
-it.effect("routes voice, seek, rate and pause controls through the native narrator", () =>
-  Effect.gen(function* () {
-    const discovered = yield* server;
-    const { sent, speech } = speaking();
-    const host = yield* accountHost(discovered);
-    const apiLayer = Layer.succeed(
-      AccountApi,
-      api((path) => (path === "readerBootstrap:get" ? { article } : {})),
-    );
-    const program = Effect.gen(function* () {
-      const control = yield* ControlNarrator;
-      const changed = yield* control({
-        request: NarratorRequest.voice({ voice: ACCOUNT_VOICE_ID }),
+it.effect(
+  "routes voice, seek, rate and pause controls through the native narrator",
+  () =>
+    Effect.gen(function* () {
+      const discovered = yield* server;
+      const { sent, speech } = speaking();
+      const host = yield* accountHost(discovered);
+      const apiLayer = Layer.succeed(
+        AccountApi,
+        api((path) => (path === "readerBootstrap:get" ? { article } : {})),
+      );
+      const program = Effect.gen(function* () {
+        const control = yield* ControlNarrator;
+        const changed = yield* control({
+          request: NarratorRequest.voice({ voice: ACCOUNT_VOICE_ID }),
+        });
+        yield* control({ request: NarratorRequest.pause() });
+        yield* control({
+          request: NarratorRequest.seek({ index: 1, play: true }),
+        });
+        yield* control({ request: NarratorRequest.rate({ rate: 1.5 }) });
+        return changed;
       });
-      yield* control({ request: NarratorRequest.pause() });
-      yield* control({
-        request: NarratorRequest.seek({ index: 1, play: true }),
-      });
-      yield* control({ request: NarratorRequest.rate({ rate: 1.5 }) });
-      return changed;
-    });
-    const services = Layer.mergeAll(
-      apiLayer,
-      host,
-      device(speech),
-      framework(),
-    );
-    const commands = ListenCommandsLive.pipe(Layer.provideMerge(services));
-    const result = yield* program.pipe(
-      Effect.provide(commands),
-      Effect.scoped,
-    );
-    expect(result._tag).toBe("Changed");
-    if (result._tag === "Changed") {
-      expect(result.playback.voice).toBe(ACCOUNT_VOICE_ID);
-    }
-    expect(sent).toEqual([
-      { action: "voice", voice: ACCOUNT_VOICE_ID },
-      { action: "pause" },
-      { action: "seek", index: 1, play: true },
-      { action: "rate", rate: 1.5 },
-    ]);
-  }),
+      const services = Layer.mergeAll(
+        apiLayer,
+        host,
+        device(speech),
+        framework(),
+      );
+      const commands = ListenCommandsLive.pipe(Layer.provideMerge(services));
+      const result = yield* program.pipe(
+        Effect.provide(commands),
+        Effect.scoped,
+      );
+      expect(result._tag).toBe("Changed");
+      if (result._tag === "Changed") {
+        expect(result.playback.voice).toBe(ACCOUNT_VOICE_ID);
+      }
+      expect(sent).toEqual([
+        { action: "voice", voice: ACCOUNT_VOICE_ID },
+        { action: "pause" },
+        { action: "seek", index: 1, play: true },
+        { action: "rate", rate: 1.5 },
+      ]);
+    }),
 );

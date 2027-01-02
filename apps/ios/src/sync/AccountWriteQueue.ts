@@ -339,9 +339,7 @@ function startResume(
       const pending = yield* flushAccountWrites(api).pipe(
         Effect.orElseSucceed(() => false),
       );
-      store.retryFailures = pending
-        ? Math.min(store.retryFailures + 1, 4)
-        : 0;
+      store.retryFailures = pending ? Math.min(store.retryFailures + 1, 4) : 0;
     }
   }).pipe(
     Effect.ensuring(

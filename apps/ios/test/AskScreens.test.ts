@@ -350,7 +350,6 @@ it.effect("opens the chosen conversation and stops it at 64 turns", () => {
   }).pipe(Effect.scoped);
 });
 
-
 type StreamBridge = {
   readonly device: Native.Device;
   readonly emit: (payload: unknown) => void;
@@ -387,10 +386,7 @@ const streamingBridge = (): StreamBridge => {
   };
   const device: Native.Device = {
     os: "ios",
-    module: (name) =>
-      name === "LyridPostStream" ? native : name === "LyridPost"
-        ? undefined
-        : undefined,
+    module: (name) => (name === "LyridPostStream" ? native : undefined),
     on: (event, next) => {
       if (event !== "lyridPostStreamEvent") return () => {};
       listener = next;
@@ -435,7 +431,7 @@ const flush = () =>
   });
 
 it.effect("decodes native stream events and rejects unknown shapes", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     expect(
       Option.isSome(
         decodePostStreamEvent({
@@ -469,154 +465,165 @@ it.effect("decodes native stream events and rejects unknown shapes", () =>
   }),
 );
 
-it.effect("shows a streamed library answer and stops without keeping it", () => {
-  const bridge = streamingBridge();
-  const hostDevice = Layer.succeed(Native.Device, bridge.device);
-  return Effect.gen(function* () {
-    const host = yield* signedInHost;
-    yield* Effect.gen(function* () {
-      const play = yield* Play.make(AskScreen, { canGoBack: false });
-      yield* TestHost.settle;
-      yield* play.fire(Locator.testId("ask-library-input"), "input", {
-        value: "Find?",
-      });
-      yield* play.fire(button("Ask"), "press");
-      yield* flush();
-      yield* play.expect(Locator.text("Looking through your library")).toExist();
-      const request = bridge.started[0];
-      expect(request?.headers["Authorization"]).toBe("Bearer t");
-      expect(request?.body).toContain("Find?");
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "response", {
-          status: 200,
-          headers: { "x-companion-model": "m" },
-        }),
-      );
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "chunk", { text: "First half. " }),
-      );
-      yield* flush();
-      expect(play.root.model()?.streamingAnswer).toBe("First half. ");
-      yield* play.expect(Locator.text("First half.")).toExist();
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "chunk", { text: "Second." }),
-      );
-      bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
-      yield* flush();
-      expect(play.root.model()?.streamingAnswer).toBeNull();
-      expect(play.root.model()?.exchanges[0]?.answer).toBe(
-        "First half. Second.",
-      );
-      expect(play.root.model()?.asking).toBe(false);
+it.effect(
+  "shows a streamed library answer and stops without keeping it",
+  () => {
+    const bridge = streamingBridge();
+    const hostDevice = Layer.succeed(Native.Device, bridge.device);
+    return Effect.gen(function* () {
+      const host = yield* signedInHost;
+      yield* Effect.gen(function* () {
+        const play = yield* Play.make(AskScreen, { canGoBack: false });
+        yield* TestHost.settle;
+        yield* play.fire(Locator.testId("ask-library-input"), "input", {
+          value: "Find?",
+        });
+        yield* play.fire(button("Ask"), "press");
+        yield* flush();
+        yield* play
+          .expect(Locator.text("Looking through your library"))
+          .toExist();
+        const request = bridge.started[0];
+        expect(request?.headers["Authorization"]).toBe("Bearer t");
+        expect(request?.body).toContain("Find?");
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "response", {
+            status: 200,
+            headers: { "x-companion-model": "m" },
+          }),
+        );
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "chunk", {
+            text: "First half. ",
+          }),
+        );
+        yield* flush();
+        expect(play.root.model()?.streamingAnswer).toBe("First half. ");
+        yield* play.expect(Locator.text("First half.")).toExist();
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "chunk", { text: "Second." }),
+        );
+        bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
+        yield* flush();
+        expect(play.root.model()?.streamingAnswer).toBeNull();
+        expect(play.root.model()?.exchanges[0]?.answer).toBe(
+          "First half. Second.",
+        );
+        expect(play.root.model()?.asking).toBe(false);
 
-      yield* play.fire(Locator.testId("ask-library-input"), "input", {
-        value: "Stop?",
-      });
-      yield* play.fire(button("Ask"), "press");
-      yield* flush();
-      const second = bridge.started[1];
-      bridge.emit(
-        streamEvent(second?.requestId ?? "", "response", {
-          status: 200,
-          headers: {},
-        }),
+        yield* play.fire(Locator.testId("ask-library-input"), "input", {
+          value: "Stop?",
+        });
+        yield* play.fire(button("Ask"), "press");
+        yield* flush();
+        const second = bridge.started[1];
+        bridge.emit(
+          streamEvent(second?.requestId ?? "", "response", {
+            status: 200,
+            headers: {},
+          }),
+        );
+        bridge.emit(
+          streamEvent(second?.requestId ?? "", "chunk", { text: "Partial" }),
+        );
+        yield* flush();
+        yield* play.fire(button("Stop"), "press");
+        yield* flush();
+        expect(bridge.cancelled).toEqual([second?.requestId]);
+        expect(play.root.model()?.streamingAnswer).toBeNull();
+        expect(play.root.model()?.draft).toBe("Stop?");
+        expect(play.root.model()?.exchanges).toHaveLength(1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(platform(libraryApi()), host, hostDevice),
+        ),
       );
-      bridge.emit(
-        streamEvent(second?.requestId ?? "", "chunk", { text: "Partial" }),
-      );
-      yield* flush();
-      yield* play.fire(button("Stop"), "press");
-      yield* flush();
-      expect(bridge.cancelled).toEqual([second?.requestId]);
-      expect(play.root.model()?.streamingAnswer).toBeNull();
-      expect(play.root.model()?.draft).toBe("Stop?");
-      expect(play.root.model()?.exchanges).toHaveLength(1);
-    }).pipe(Effect.provide(Layer.mergeAll(platform(libraryApi()), host, hostDevice)));
-  }).pipe(Effect.scoped);
-});
+    }).pipe(Effect.scoped);
+  },
+);
 
-it.effect("streams an article answer, saves it and reports an interruption", () => {
-  const bridge = streamingBridge();
-  const hostDevice = Layer.succeed(Native.Device, bridge.device);
-  const kept: Array<Args> = [];
-  const articleApi = api(
-    (path) => {
-      if (path === "articles:getById") return { _id: "a", title: "Title" };
-      if (path === "summaries:getByArticle") return null;
-      if (path === "companionThreads:listByArticle") return [];
-      return null;
-    },
-    (path, args) => {
-      kept.push({ path, ...args });
-      return "saved-1";
-    },
-  );
-  return Effect.gen(function* () {
-    const host = yield* signedInHost;
-    yield* Effect.gen(function* () {
-      const play = yield* asking("none");
-      yield* play.fire(Locator.testId("article-ask-input"), "input", {
-        value: "Why?",
-      });
-      yield* play.fire(button("Ask"), "press");
-      yield* flush();
-      const request = bridge.started[0];
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "response", {
-          status: 200,
-          headers: { "x-companion-model": "m" },
-        }),
-      );
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "chunk", { text: "Because " }),
-      );
-      yield* flush();
-      expect(play.root.model()?.streamingAnswer).toBe("Because ");
-      bridge.emit(
-        streamEvent(request?.requestId ?? "", "chunk", { text: "so." }),
-      );
-      bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
-      yield* flush();
-      expect(kept[0]).toMatchObject({
-        path: "companionThreads:keep",
-        model: "m",
-        turns: [{ role: "assistant", content: "Because so." }],
-      });
-      expect(play.root.model()?.threads[0]?._id).toBe("saved-1");
-      expect(play.root.model()?.streamingAnswer).toBeNull();
-
-      yield* play.fire(Locator.testId("article-ask-input"), "input", {
-        value: "Break?",
-      });
-      yield* play.fire(button("Ask"), "press");
-      yield* flush();
-      const failing = bridge.started[1];
-      bridge.emit(
-        streamEvent(failing?.requestId ?? "", "response", {
-          status: 200,
-          headers: {},
-        }),
-      );
-      bridge.emit(
-        streamEvent(failing?.requestId ?? "", "chunk", { text: "Half." }),
-      );
-      bridge.emit(
-        streamEvent(failing?.requestId ?? "", "error", { code: "network" }),
-      );
-      yield* flush();
-      expect(play.root.model()?.askProblem).toBe(
-        "The answer stopped partway through. Try again.",
-      );
-      expect(play.root.model()?.streamingAnswer).toBeNull();
-      expect(kept).toHaveLength(1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(platform(articleApi), host, hostDevice),
-      ),
+it.effect(
+  "streams an article answer, saves it and reports an interruption",
+  () => {
+    const bridge = streamingBridge();
+    const hostDevice = Layer.succeed(Native.Device, bridge.device);
+    const kept: Array<Args> = [];
+    const articleApi = api(
+      (path) => {
+        if (path === "articles:getById") return { _id: "a", title: "Title" };
+        if (path === "summaries:getByArticle") return null;
+        if (path === "companionThreads:listByArticle") return [];
+        return null;
+      },
+      (path, args) => {
+        kept.push({ path, ...args });
+        return "saved-1";
+      },
     );
-  }).pipe(Effect.scoped);
-});
+    return Effect.gen(function* () {
+      const host = yield* signedInHost;
+      yield* Effect.gen(function* () {
+        const play = yield* asking("none");
+        yield* play.fire(Locator.testId("article-ask-input"), "input", {
+          value: "Why?",
+        });
+        yield* play.fire(button("Ask"), "press");
+        yield* flush();
+        const request = bridge.started[0];
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "response", {
+            status: 200,
+            headers: { "x-companion-model": "m" },
+          }),
+        );
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "chunk", { text: "Because " }),
+        );
+        yield* flush();
+        expect(play.root.model()?.streamingAnswer).toBe("Because ");
+        bridge.emit(
+          streamEvent(request?.requestId ?? "", "chunk", { text: "so." }),
+        );
+        bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
+        yield* flush();
+        expect(kept[0]).toMatchObject({
+          path: "companionThreads:keep",
+          model: "m",
+          turns: [{ role: "assistant", content: "Because so." }],
+        });
+        expect(play.root.model()?.threads[0]?._id).toBe("saved-1");
+        expect(play.root.model()?.streamingAnswer).toBeNull();
 
+        yield* play.fire(Locator.testId("article-ask-input"), "input", {
+          value: "Break?",
+        });
+        yield* play.fire(button("Ask"), "press");
+        yield* flush();
+        const failing = bridge.started[1];
+        bridge.emit(
+          streamEvent(failing?.requestId ?? "", "response", {
+            status: 200,
+            headers: {},
+          }),
+        );
+        bridge.emit(
+          streamEvent(failing?.requestId ?? "", "chunk", { text: "Half." }),
+        );
+        bridge.emit(
+          streamEvent(failing?.requestId ?? "", "error", { code: "network" }),
+        );
+        yield* flush();
+        expect(play.root.model()?.askProblem).toBe(
+          "The answer stopped partway through. Try again.",
+        );
+        expect(play.root.model()?.streamingAnswer).toBeNull();
+        expect(kept).toHaveLength(1);
+      }).pipe(
+        Effect.provide(Layer.mergeAll(platform(articleApi), host, hostDevice)),
+      );
+    }).pipe(Effect.scoped);
+  },
+);
 
 it.effect("streams a follow-up, updates its thread and stops another", () => {
   const bridge = streamingBridge();
@@ -701,6 +708,8 @@ it.effect("streams a follow-up, updates its thread and stops another", () => {
       expect(updated).toHaveLength(1);
       expect(play.root.model()?.followUpDraft).toBe("Again?");
       expect(play.root.model()?.streamingFollowUp).toBeNull();
-    }).pipe(Effect.provide(Layer.mergeAll(platform(threadApi), host, hostDevice)));
+    }).pipe(
+      Effect.provide(Layer.mergeAll(platform(threadApi), host, hostDevice)),
+    );
   }).pipe(Effect.scoped);
 });

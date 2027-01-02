@@ -17,7 +17,11 @@ import { AppRoute } from "../../app/Routes";
 import { firstText } from "../../firstText";
 import { Downloads } from "../../downloads/Downloads";
 import { ReadingLibrary } from "../../library/ReadingLibrary";
-import { answerLocally, LocalModelFailure, localModelsAvailable } from "../../localModels/LocalModels";
+import {
+  answerLocally,
+  LocalModelFailure,
+  localModelsAvailable,
+} from "../../localModels/LocalModels";
 import { nativeButtons } from "../../ui/native";
 import {
   emptyState,
@@ -181,7 +185,9 @@ class StartAsk extends Command.Service<StartAsk>()("Ask.start", {
         Effect.gen(function* () {
           const status = yield* api.start;
           const deviceOnly = yield* loadDeviceOnly;
-          const localAvailable = deviceOnly ? yield* localModelsAvailable : false;
+          const localAvailable = deviceOnly
+            ? yield* localModelsAvailable
+            : false;
           return Message.Started({ status, deviceOnly, localAvailable });
         });
     }),
@@ -604,7 +610,8 @@ const AskView = Native.component({
         firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
       );
-      if (!question || ($.model.deviceOnly && !$.model.localAvailable)) return $;
+      if (!question || ($.model.deviceOnly && !$.model.localAvailable))
+        return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
@@ -846,7 +853,7 @@ const AskView = Native.component({
                       lineHeight: 26,
                     }),
                     model.streamingAnswer !== null &&
-                    model.streamingAnswer.trim().length > 0
+                      model.streamingAnswer.trim().length > 0
                       ? h.view
                           .style({
                             paddingLeft: 14,

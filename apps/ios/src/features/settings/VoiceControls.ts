@@ -6,7 +6,7 @@ import { ReadingSlider } from "../../reader/appearance/ReadingSlider";
 import { problem, text } from "../../ui/pieces";
 import { colorPair } from "../../ui/theme";
 import { type } from "../../ui/type";
-import { cell, infoCell, inputCell, pressCell, section } from "./rows";
+import { cell, inputCell, pressCell, section } from "./rows";
 import { curateVoices } from "./voiceCuration";
 
 const sampleId = "voice-sample";

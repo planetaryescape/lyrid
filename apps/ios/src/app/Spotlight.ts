@@ -15,10 +15,10 @@ const decodeModule = Schema.decodeUnknownOption(SpotlightModuleSchema);
 export const startSpotlight = (device: Native.Device) =>
   Effect.gen(function* () {
     if (device.os !== "ios") return;
-    const module = decodeModule(device.module("LyridSpotlight"));
-    if (Option.isNone(module)) return;
+    const spotlight = decodeModule(device.module("LyridSpotlight"));
+    if (Option.isNone(spotlight)) return;
     yield* Effect.tryPromise({
-      try: () => module.value.start(),
+      try: () => spotlight.value.start(),
       catch: () => null,
     }).pipe(Effect.ignore);
   });

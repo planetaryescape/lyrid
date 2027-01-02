@@ -54,7 +54,8 @@ function device(module: unknown) {
       on: device.on,
       blur: device.blur,
       color: device.color,
-      module: (name) => (name === "LyridGlance" ? module : device.module(name)),
+      module: (name): unknown =>
+        name === "LyridGlance" ? module : device.module(name),
     })),
   ).pipe(Layer.provideMerge(base));
 }
@@ -93,7 +94,7 @@ describe("Glance", () => {
       writes: [] as Array<string>,
       refreshes: 0,
     };
-    const module = {
+    const glanceModule = {
       async readGlance() {
         return calls.saved;
       },
@@ -123,6 +124,6 @@ describe("Glance", () => {
       expect(yield* readGlance(native)).toBe(encodeGlance(glance));
       expect(calls.writes).toEqual([encodeGlance(glance)]);
       expect(calls.refreshes).toBe(1);
-    }).pipe(Effect.provide(device(module)));
+    }).pipe(Effect.provide(device(glanceModule)));
   });
 });
