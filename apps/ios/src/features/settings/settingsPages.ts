@@ -5,6 +5,7 @@ import { textSettings } from "../../reader/appearance/ReadingAppearancePanel";
 import { aboutLyrid, licences } from "./aboutViews";
 import { deletionWord } from "./accountDeletion";
 import { chatGptPlanSection } from "./chatGptPlan";
+import { DiagnosticsPanel } from "../diagnostics/DiagnosticsPanel";
 import { OfflinePanel } from "./OfflinePanel";
 import { OwnerSetupPanel } from "./OwnerSetupPanel";
 import { ReadersPanel } from "./ReadersPanel";
@@ -31,6 +32,12 @@ import {
   scopeOptions,
   type SettingsModel,
 } from "./settingsModel";
+import {
+  reportAnswerEmail,
+  reportPrivacy,
+  supportAddress,
+  supportEmail,
+} from "./readingSupport";
 
 type H = Native.H<typeof Message.Type>;
 
@@ -50,9 +57,8 @@ export const pageTitles: Readonly<Record<Page, string>> = {
   delete: "Delete my account",
   lyrid: "About Lyrid",
   licences: "Open source licenses",
+  diagnostics: "Diagnostics",
 };
-
-const supportAddress = "lyrid@bhekani.com";
 
 function readerLine(model: SettingsModel): string | undefined {
   const reader = model.snapshot?.reader ?? null;
@@ -676,8 +682,15 @@ function about(h: H, model: SettingsModel) {
       onPress: Message.OpenAddress({ url }),
     });
   return [
-    section(h, { id: "support" }, [
-      open("support", supportAddress, `mailto:${supportAddress}`),
+    section(h, { id: "support", footer: reportPrivacy }, [
+      open("support", supportAddress, supportEmail),
+      pressCell(h, {
+        id: "copy-support",
+        title: "Copy email address",
+        symbol: "doc.on.doc",
+        onPress: Message.CopySupportAddress(),
+      }),
+      open("report-answer", "Report an answer", reportAnswerEmail),
       pressCell(h, {
         id: "lyrid",
         title: "About Lyrid",
@@ -693,6 +706,12 @@ function about(h: H, model: SettingsModel) {
         title: "Open source licenses",
         chevron: true,
         onPress: Message.OpenPage({ page: "licences" }),
+      }),
+      pressCell(h, {
+        id: "diagnostics",
+        title: "Diagnostics",
+        chevron: true,
+        onPress: Message.OpenPage({ page: "diagnostics" }),
       }),
       pressCell(h, {
         id: "build",
@@ -730,4 +749,7 @@ export const pages = {
   delete: deletion,
   lyrid: (h: H, model: SettingsModel) => aboutLyrid(h, model.today),
   licences,
+  diagnostics: (h: H) => [
+    DiagnosticsPanel(h, { key: "diagnostics", props: {} }),
+  ],
 };

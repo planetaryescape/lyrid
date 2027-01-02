@@ -86,5 +86,6 @@ export const Message = UiSchema.TaggedEnum({
   ToggleSound: { enabled: Schema.Boolean },
   TestFeedback: {},
   ReduceMotionChanged: { enabled: Schema.Boolean },
+  CopySupportAddress: {},
   Themed: { name: ThemeName },
 });

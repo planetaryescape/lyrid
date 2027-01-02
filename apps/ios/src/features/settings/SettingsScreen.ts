@@ -41,6 +41,7 @@ import {
   SettingsSnapshot,
 } from "./settingsModel";
 import { pages, pageTitles } from "./settingsPages";
+import { CopySupportAddress } from "./readingSupport";
 
 function routeFor(target: typeof LinkTarget.Type) {
   switch (target) {
@@ -64,6 +65,7 @@ const headedPages: ReadonlyArray<Page> = [
   "reading",
   "voices",
   "device",
+  "diagnostics",
 ];
 
 const parents: Readonly<Record<Page, Page>> = {
@@ -82,6 +84,7 @@ const parents: Readonly<Record<Page, Page>> = {
   delete: "account",
   lyrid: "about",
   licences: "about",
+  diagnostics: "about",
 };
 
 function ask(options: {
@@ -724,6 +727,8 @@ const SettingsView = Native.component({
     },
     ReduceMotionChanged: ($, { enabled }) =>
       $.evolve({ reduceMotion: enabled }),
+    CopySupportAddress: ($) =>
+      $.run(CopySupportAddress.make().pipe(Command.asNoop)),
   },
   view: (h, model) =>
     edgeScreen(h).children(

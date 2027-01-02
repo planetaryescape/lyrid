@@ -56,6 +56,7 @@ export const AppRoute = Route.union({
   StudyHelp: Route.make("/help/deep-study"),
   ReadingRoom: Route.make("/reading-room"),
   Dictionary: Route.make("/dictionary"),
+  Display: Route.make("/display"),
   Sources: Route.make("/sources"),
   Settings: Route.make("/settings"),
 });
