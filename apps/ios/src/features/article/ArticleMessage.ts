@@ -83,7 +83,7 @@ export const Message = UiSchema.TaggedEnum({
   },
   Go: { to: ArticleDestination },
   Turned: { unitIndex: Schema.Finite },
-  Opened: { index: Schema.Finite },
+  Opened: { index: Schema.Finite, text: Schema.optionalKey(Schema.String) },
   SelectionChanged: {
     paragraphIndex: Schema.Finite,
     start: Schema.Finite,

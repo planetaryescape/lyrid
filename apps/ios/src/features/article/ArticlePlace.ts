@@ -49,7 +49,7 @@ export const underlinesOn = (block: TextBlock, marks: ReadonlyArray<Mark>) =>
 export function markOffset(line: string, quote: string, occurrence: number) {
   let at = line.indexOf(quote);
   for (let seen = 0; seen < occurrence && at >= 0; seen += 1) {
-    at = line.indexOf(quote, at + quote.length);
+    at = line.indexOf(quote, at + 1);
   }
   return at < 0 ? line.indexOf(quote) : at;
 }
@@ -60,7 +60,7 @@ export function occurrenceAt(line: string, quote: string, offset: number) {
   let at = line.indexOf(quote);
   while (at >= 0 && at < offset) {
     count += 1;
-    at = line.indexOf(quote, at + quote.length);
+    at = line.indexOf(quote, at + 1);
   }
   return count;
 }
@@ -78,8 +78,7 @@ export function marksOverlapping(
     if (mark.text.length === 0) return false;
     if (
       mark.paragraphIndex !== undefined &&
-      mark.paragraphIndex !== block.index &&
-      mark.text !== block.text
+      mark.paragraphIndex !== block.index
     ) {
       return false;
     }

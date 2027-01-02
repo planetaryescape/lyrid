@@ -422,6 +422,7 @@ function articleSelectionBar(
             },
             onActivate: Message.Opened({
               index: selection.paragraphIndex,
+              text: excerpt,
             }),
           }).prop("testID", "article-selection-open-margin"),
           Button(h, {
@@ -696,14 +697,14 @@ const View = Native.component({
             article: $.model.article,
             turning: unitIndex,
           }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex })),
-    Opened: ($, { index }) =>
+    Opened: ($, { index, text }) =>
       $.evolve({
         open: index,
         through: null,
         defining: false,
         question: "",
         problem: null,
-        passageText: null,
+        passageText: text ?? null,
         selection: null,
         ...($.model.selection === null
           ? {}

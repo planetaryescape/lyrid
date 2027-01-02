@@ -67,6 +67,7 @@ type Step = typeof Step.Type;
 
 const Status = UiSchema.TaggedEnum({
   Idle: {},
+  Passkey: {},
   Submitting: {},
   Cancelling: { after: Schema.Literals(["password", "leave"]) },
   Cancelled: {},
@@ -194,7 +195,9 @@ const Model = Schema.Struct({
 type SignInModel = typeof Model.Type;
 
 const isBusyStatus = (status: typeof Status.Type) =>
-  status._tag === "Submitting" || status._tag === "Cancelling";
+  status._tag === "Submitting" ||
+  status._tag === "Passkey" ||
+  status._tag === "Cancelling";
 
 const inputStyle = (): Native.TextStyle & Native.ViewStyle => ({
   backgroundColor: theme.surface,
@@ -349,6 +352,7 @@ function statusText(model: SignInModel): string | null {
         ? "Password sign-in is disabled on this server."
         : null;
     },
+    Passkey: () => "Waiting for your passkey…",
     Submitting: () =>
       model.step === "Password" ? "Signing in…" : "Verifying code…",
     Cancelling: () => "Cancelling sign-in…",
@@ -483,7 +487,7 @@ export const SignInScreen = Native.component({
       ) {
         return $;
       }
-      return $.evolve({ status: Status.Submitting() })
+      return $.evolve({ status: Status.Passkey() })
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
         .run(
           RequestPasskey.make({
@@ -492,10 +496,10 @@ export const SignInScreen = Native.component({
         );
     },
     PasskeyCode: ($, { code, verifier }) => {
-      if ($.model.status._tag !== "Submitting" || $.model.server === null) {
+      if ($.model.status._tag !== "Passkey" || $.model.server === null) {
         return $;
       }
-      return $.run(
+      return $.evolve({ status: Status.Submitting() }).run(
         SubmitSignIn.make({
           expectedServerBinding: $.model.server.serverBinding,
           submission: SignInSubmission.BrowserPasskeyHandoff({
@@ -506,11 +510,11 @@ export const SignInScreen = Native.component({
       );
     },
     PasskeyCancelled: ($) =>
-      $.model.status._tag === "Submitting"
+      $.model.status._tag === "Passkey"
         ? $.evolve({ status: Status.Idle() })
         : $,
     PasskeyFailed: ($, { reason }) => {
-      if ($.model.status._tag !== "Submitting") return $;
+      if ($.model.status._tag !== "Passkey") return $;
       const failure =
         reason === "unavailable" ? "passkey_unavailable" : "passkey";
       return $.evolve({
@@ -575,18 +579,29 @@ export const SignInScreen = Native.component({
       });
     },
     Cancel: ($) => {
+      if ($.model.status._tag === "Passkey") {
+        return $.evolve({ status: Status.Idle() })
+          .run(Command.interrupt(RequestPasskey))
+          .run(announce(CANCELLED_TEXT));
+      }
       if ($.model.status._tag !== "Submitting") return $;
       return $.evolve(cancelledFields($.model.step))
         .run(Command.interrupt(SubmitSignIn))
         .run(announce(CANCELLED_TEXT));
     },
     Inactive: ($) => {
+      if ($.model.status._tag === "Passkey") {
+        return $.evolve({ password: EMPTY_SECRET, code: EMPTY_SECRET });
+      }
       if ($.model.status._tag !== "Submitting") return $;
       return $.evolve(cancelledFields($.model.step)).run(
         Command.interrupt(SubmitSignIn),
       );
     },
     Backgrounded: ($) => {
+      if ($.model.status._tag === "Passkey") {
+        return $.evolve({ password: EMPTY_SECRET, code: EMPTY_SECRET });
+      }
       if ($.model.status._tag === "Submitting") {
         return $.evolve(cancelledFields($.model.step)).run(
           Command.interrupt(SubmitSignIn),
@@ -656,6 +671,7 @@ export const SignInScreen = Native.component({
         challengeEpoch: null,
         ...CLEARED_CREDENTIALS,
       })
+        .run(Command.interrupt(RequestPasskey))
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
         .run(Router.Back.make().pipe(Command.asNoop));
     },
