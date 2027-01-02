@@ -29,6 +29,7 @@ import {
   type AuthState,
   type AuthorizedCredential,
   INITIAL_SESSION_EPOCH,
+  MIN_SIGN_UP_PASSWORD_LENGTH,
   nextSessionEpoch,
   OfflineReaderSnapshot,
   type OfflineUnlockError,
@@ -55,6 +56,7 @@ import {
   fetchBetterAuthSession,
   fetchConvexToken,
   postEmailPasswordSignIn,
+  postEmailSignUp,
   postRedeemIosHandoff,
   postSignOut,
   postTwoFactorVerify,
@@ -966,6 +968,24 @@ const runSignIn = (
             reason: "invalid_credentials",
           });
         }
+      } else if (input._tag === "EmailSignUp") {
+        if (input.name.trim().length === 0) {
+          return yield* new AuthCredentialsRejected({
+            reason: "sign_up_failed",
+          });
+        }
+        if (input.email.trim().length === 0) {
+          return yield* new AuthCredentialsRejected({
+            reason: "invalid_email",
+          });
+        }
+        if (
+          Redacted.value(input.password).length < MIN_SIGN_UP_PASSWORD_LENGTH
+        ) {
+          return yield* new AuthCredentialsRejected({
+            reason: "password_too_short",
+          });
+        }
       } else if (
         Redacted.value(input.code).trim().length === 0 ||
         Redacted.value(input.verifier).trim().length === 0
@@ -1068,6 +1088,25 @@ const runSignIn = (
             }),
           );
         }
+
+        return yield* restore(finishSignIn(rt, start.epoch, start.server));
+      }
+
+      if (input._tag === "EmailSignUp") {
+        yield* restore(
+          postEmailSignUp(
+            rt.transport,
+            start.server,
+            start.handle,
+            input.name.trim(),
+            input.email.trim(),
+            input.password,
+            rt.protocolOptions,
+          ),
+        ).pipe(
+          Effect.onInterrupt(() => rollback.pipe(Effect.ignore)),
+          Effect.tapError(() => rollback),
+        );
 
         return yield* restore(finishSignIn(rt, start.epoch, start.server));
       }

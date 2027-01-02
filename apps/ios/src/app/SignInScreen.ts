@@ -14,7 +14,11 @@ import {
   Subscription,
   UiSchema,
 } from "effect/ui";
-import { type AuthState, SessionEpoch } from "../auth/AuthModels";
+import {
+  type AuthState,
+  MIN_SIGN_UP_PASSWORD_LENGTH,
+  SessionEpoch,
+} from "../auth/AuthModels";
 import { AuthSession } from "../auth/AuthSession";
 import type { ServerOrigin } from "../discovery/ServerOrigin";
 import {
@@ -37,6 +41,7 @@ import { AppRoute } from "./Routes";
 const EMPTY_SECRET = Redacted.make("");
 
 const CLEARED_CREDENTIALS = {
+  name: EMPTY_SECRET,
   email: EMPTY_SECRET,
   password: EMPTY_SECRET,
   code: EMPTY_SECRET,
@@ -46,23 +51,34 @@ const CANCELLED_TEXT = "Sign-in cancelled. You can try again when ready.";
 const REFUSED_DETAIL =
   "This account can't open the reader. It may be turned off. Ask the person who runs this server, or sign in with a different account.";
 
+const emailInputRef = Native.ref("sign-in-email");
 const passwordInputRef = Native.ref("sign-in-password");
 
-const FocusPassword = Command.make("SignIn.focusPassword", {}, () =>
-  Effect.flatMap(
-    Renderer.Refs.use((refs) => refs.lookup(passwordInputRef)),
-    (node) =>
-      Native.Host.useSync((host) => {
-        if (Option.isSome(node)) host.focus(node.value);
-        return Component.noop;
-      }),
-  ),
-);
+const focusCommand = (name: string, ref: typeof passwordInputRef) =>
+  Command.make(name, {}, () =>
+    Effect.flatMap(
+      Renderer.Refs.use((refs) => refs.lookup(ref)),
+      (node) =>
+        Native.Host.useSync((host) => {
+          if (Option.isSome(node)) host.focus(node.value);
+          return Component.noop;
+        }),
+    ),
+  );
+
+const FocusEmail = focusCommand("SignIn.focusEmail", emailInputRef);
+const FocusPassword = focusCommand("SignIn.focusPassword", passwordInputRef);
 
 const announce = (announcement: string) =>
   AccessibilityInfo.Announce.make({ announcement }).pipe(Command.asNoop);
 
-const Step = Schema.Literals(["Password", "Totp", "Recovery", "Refused"]);
+const Step = Schema.Literals([
+  "Password",
+  "Totp",
+  "Recovery",
+  "Join",
+  "Refused",
+]);
 type Step = typeof Step.Type;
 
 const Status = UiSchema.TaggedEnum({
@@ -77,10 +93,13 @@ const Status = UiSchema.TaggedEnum({
 
 const Message = UiSchema.TaggedEnum({
   SessionObserved: { snapshot: SignInServerSnapshot },
+  NameChanged: { name: Schema.Redacted(Schema.String) },
   EmailChanged: { email: Schema.Redacted(Schema.String) },
   PasswordChanged: { password: Schema.Redacted(Schema.String) },
   CodeChanged: { code: Schema.Redacted(Schema.String) },
+  FocusEmail: {},
   FocusPassword: {},
+  CreateAccount: {},
   Submit: {},
   UseRecoveryCode: {},
   UseAuthenticatorCode: {},
@@ -187,6 +206,7 @@ const Model = Schema.Struct({
   server: Schema.NullOr(SignInServerSnapshot),
   step: Step,
   challengeEpoch: Schema.NullOr(SessionEpoch),
+  name: Schema.Redacted(Schema.String),
   email: Schema.Redacted(Schema.String),
   password: Schema.Redacted(Schema.String),
   code: Schema.Redacted(Schema.String),
@@ -284,6 +304,18 @@ function pendingSubmission(model: SignInModel):
         ? SignInSubmission.TwoFactorBackupCode({ code: model.code })
         : undefined,
     ),
+    Match.when("Join", () =>
+      server.supportsPassword &&
+      Redacted.value(model.name).trim().length > 0 &&
+      Redacted.value(model.email).trim().length > 0 &&
+      Redacted.value(model.password).length > 0
+        ? SignInSubmission.EmailSignUp({
+            name: model.name,
+            email: model.email,
+            password: model.password,
+          })
+        : undefined,
+    ),
     Match.when("Refused", () => undefined),
     Match.exhaustive,
   );
@@ -297,6 +329,7 @@ function cancelledFields(step: Step) {
       Match.when("Totp", () => "Password" as const),
       Match.when("Recovery", () => "Password" as const),
       Match.when("Password", () => "Password" as const),
+      Match.when("Join", () => "Join" as const),
       Match.when("Refused", () => "Refused" as const),
       Match.exhaustive,
     ),
@@ -313,6 +346,7 @@ function headingTitle(model: SignInModel): string {
     Match.when("Password", () => "Your reading desk"),
     Match.when("Totp", () => "One more check"),
     Match.when("Recovery", () => "One more check"),
+    Match.when("Join", () => "Create your account"),
     Match.when("Refused", () => "No access right now"),
     Match.exhaustive,
   );
@@ -333,6 +367,11 @@ function headingDetail(model: SignInModel): string {
       "Recovery",
       () => "Enter one of the recovery codes you saved. Each works once.",
     ),
+    Match.when("Join", () =>
+      model.server?.isDefaultServer === true
+        ? "Your library, reading position, notes and ratings sync across your devices. Lyrid can’t reset a password by email, so save yours in a password manager."
+        : "This creates an account on your own server. Save your password in a password manager.",
+    ),
     Match.when("Refused", () => REFUSED_DETAIL),
     Match.exhaustive,
   );
@@ -348,13 +387,19 @@ function statusText(model: SignInModel): string | null {
   return Status.match(model.status, {
     Idle: () => {
       if (model.server === null) return "Loading selected server…";
+      if (model.step === "Join" && !model.server.supportsPassword) {
+        return "Creating an account is disabled on this server.";
+      }
       return model.step === "Password" && !model.server.supportsPassword
         ? "Password sign-in is disabled on this server."
         : null;
     },
     Passkey: () => "Waiting for your passkey…",
-    Submitting: () =>
-      model.step === "Password" ? "Signing in…" : "Verifying code…",
+    Submitting: () => {
+      if (model.step === "Join") return "Creating your account…";
+      if (model.step === "Password") return "Signing in…";
+      return "Verifying code…";
+    },
     Cancelling: () => "Cancelling sign-in…",
     Cancelled: () => CANCELLED_TEXT,
     Failed: ({ reason }) => signInFailureText[reason],
@@ -375,6 +420,7 @@ export const SignInScreen = Native.component({
     ...CLEARED_CREDENTIALS,
     status: Status.Idle(),
   }),
+
   update: {
     SessionObserved: ($, { snapshot }) => {
       const prev = $.model.server;
@@ -455,6 +501,10 @@ export const SignInScreen = Native.component({
         Match.exhaustive,
       );
     },
+    NameChanged: ($, { name }) => {
+      if (isBusyStatus($.model.status)) return $;
+      return $.evolve({ name, status: Status.Idle() });
+    },
     EmailChanged: ($, { email }) => {
       if (isBusyStatus($.model.status)) return $;
       return $.evolve({ email, status: Status.Idle() });
@@ -467,15 +517,42 @@ export const SignInScreen = Native.component({
       if (isBusyStatus($.model.status)) return $;
       return $.evolve({ code, status: Status.Idle() });
     },
+    FocusEmail: ($) => {
+      if (
+        isBusyStatus($.model.status) ||
+        $.model.step !== "Join" ||
+        $.model.server?.supportsPassword !== true
+      ) {
+        return $;
+      }
+      return $.run(FocusEmail.make());
+    },
     FocusPassword: ($) => {
       if (
         isBusyStatus($.model.status) ||
-        $.model.step !== "Password" ||
+        ($.model.step !== "Password" && $.model.step !== "Join") ||
         $.model.server?.supportsPassword !== true
       ) {
         return $;
       }
       return $.run(FocusPassword.make());
+    },
+    CreateAccount: ($) => {
+      if (
+        $.model.server?.supportsPassword !== true ||
+        $.model.step !== "Password" ||
+        isBusyStatus($.model.status) ||
+        $.model.status._tag === "SignedIn"
+      ) {
+        return $;
+      }
+      return $.evolve({
+        step: "Join",
+        challengeEpoch: null,
+        password: EMPTY_SECRET,
+        code: EMPTY_SECRET,
+        status: Status.Idle(),
+      });
     },
     Passkey: ($) => {
       const server = $.model.server;
@@ -524,6 +601,14 @@ export const SignInScreen = Native.component({
     Submit: ($) => {
       const pending = pendingSubmission($.model);
       if (pending === undefined) return $;
+      if (
+        $.model.step === "Join" &&
+        Redacted.value($.model.password).length < MIN_SIGN_UP_PASSWORD_LENGTH
+      ) {
+        return $.evolve({
+          status: Status.Failed({ reason: "password_too_short" }),
+        }).run(announce(signInFailureText.password_too_short));
+      }
       return $.evolve({ status: Status.Submitting() })
         .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
         .run(SubmitSignIn.make(pending));
@@ -573,6 +658,7 @@ export const SignInScreen = Native.component({
       return $.evolve({
         step: "Password",
         challengeEpoch: null,
+        name: EMPTY_SECRET,
         password: EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Idle(),
@@ -756,7 +842,10 @@ export const SignInScreen = Native.component({
       return $.evolve({
         step: nextStep,
         challengeEpoch: nextStep === "Password" ? null : $.model.challengeEpoch,
-        password: nextStep === "Password" ? $.model.password : EMPTY_SECRET,
+        password:
+          nextStep === "Password" || nextStep === "Join"
+            ? $.model.password
+            : EMPTY_SECRET,
         code: EMPTY_SECRET,
         status: Status.Failed({ reason }),
       }).run(announce(signInFailureText[reason]));
@@ -783,8 +872,10 @@ export const SignInScreen = Native.component({
     const supportsPassword = model.server?.supportsPassword === true;
     const isAlert = model.status._tag === "Failed" || model.step === "Refused";
     const isTwoFactor = model.step === "Totp" || model.step === "Recovery";
-    const actionLabel =
-      model.step === "Password" ? "Sign in" : "Verify and sign in";
+    const isJoin = model.step === "Join";
+    let actionLabel = "Verify and sign in";
+    if (model.step === "Password") actionLabel = "Sign in";
+    else if (isJoin) actionLabel = "Create my account";
 
     const status = statusText(model);
     const note = (words: string) => text(h, words, type.footnote, theme.pencil);
@@ -864,15 +955,41 @@ export const SignInScreen = Native.component({
                   note("Or sign in with your email and password below."),
                 ),
               !isSignedIn &&
-                model.step === "Password" &&
+                (model.step === "Password" || isJoin) &&
                 h.view.style({ gap: 8 }).children(
+                  isJoin &&
+                    h.view.style({ gap: 8 }).children(
+                      label("Your name"),
+                      h.input
+                        .prop("testID", "sign-in-name")
+                        .prop("accessibilityLabel", "Your name")
+                        .prop("accessibilityHint", "Enter your name")
+                        .prop("accessibilityState", {
+                          disabled: isBusy || !supportsPassword,
+                        })
+                        .prop("value", Redacted.value(model.name))
+                        .prop("autoCapitalize", "words")
+                        .prop("autoCorrect", false)
+                        .prop("returnKeyType", "next")
+                        .prop("editable", !isBusy && supportsPassword)
+                        .prop("maxLength", 100)
+                        .prop("textContentType", "name")
+                        .style(inputStyle())
+                        .on("input", ({ value }) =>
+                          Message.NameChanged({ name: Redacted.make(value) }),
+                        )
+                        .on("submit", () => Message.FocusEmail()),
+                    ),
                   label("Email"),
                   h.input
+                    .ref(emailInputRef)
                     .prop("testID", "sign-in-email")
                     .prop("accessibilityLabel", "Email")
                     .prop(
                       "accessibilityHint",
-                      "Enter the email address for your Lyrid account",
+                      isJoin
+                        ? "Enter the email address for your new account"
+                        : "Enter the email address for your Lyrid account",
                     )
                     .prop("accessibilityState", {
                       disabled: isBusy || !supportsPassword,
@@ -895,7 +1012,12 @@ export const SignInScreen = Native.component({
                     .ref(passwordInputRef)
                     .prop("testID", "sign-in-password")
                     .prop("accessibilityLabel", "Password")
-                    .prop("accessibilityHint", "Enter your account password")
+                    .prop(
+                      "accessibilityHint",
+                      isJoin
+                        ? "Choose a password of at least 12 characters"
+                        : "Enter your account password",
+                    )
                     .prop("accessibilityState", {
                       disabled: isBusy || !supportsPassword,
                     })
@@ -906,7 +1028,10 @@ export const SignInScreen = Native.component({
                     .prop("returnKeyType", "go")
                     .prop("editable", !isBusy && supportsPassword)
                     .prop("maxLength", 512)
-                    .prop("textContentType", "password")
+                    .prop(
+                      "textContentType",
+                      isJoin ? "newPassword" : "password",
+                    )
                     .style(inputStyle())
                     .on("input", ({ value }) =>
                       Message.PasswordChanged({
@@ -914,7 +1039,11 @@ export const SignInScreen = Native.component({
                       }),
                     )
                     .on("submit", () => Message.Submit()),
-                  note("Lyrid can’t reset a password yet."),
+                  note(
+                    isJoin
+                      ? `Use at least ${MIN_SIGN_UP_PASSWORD_LENGTH} characters.`
+                      : "Lyrid can’t reset a password yet.",
+                  ),
                 ),
               !isSignedIn &&
                 isTwoFactor &&
@@ -976,6 +1105,21 @@ export const SignInScreen = Native.component({
                   onPress: Message.Submit(),
                 }).prop("testID", "sign-in-submit"),
               !isSignedIn &&
+                model.step === "Password" &&
+                supportsPassword &&
+                link(
+                  "Create an account",
+                  Message.CreateAccount(),
+                  "sign-in-create-account",
+                ),
+              !isSignedIn &&
+                isJoin &&
+                link(
+                  "Back to sign in",
+                  Message.ReturnToPassword(),
+                  "sign-in-back-to-sign-in",
+                ),
+              !isSignedIn &&
                 model.step === "Totp" &&
                 link(
                   "Use a recovery code",
@@ -1004,7 +1148,7 @@ export const SignInScreen = Native.component({
                 }).prop("testID", "sign-in-try-another"),
               isSubmitting &&
                 textButton(h, {
-                  label: "Cancel sign-in",
+                  label: isJoin ? "Cancel account creation" : "Cancel sign-in",
                   onPress: Message.Cancel(),
                 })
                   .style({ alignSelf: "center" })
