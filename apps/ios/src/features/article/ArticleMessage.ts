@@ -58,6 +58,9 @@ const ChangeResult = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
   marks: Schema.NullOr(Schema.Array(Mark)),
   notes: Schema.NullOr(Schema.Array(ArticleNote)),
+  queued: Schema.optionalKey(Schema.Boolean),
+  localMarks: Schema.optionalKey(Schema.Array(Mark)),
+  localNotes: Schema.optionalKey(Schema.Array(ArticleNote)),
 });
 
 export const Message = UiSchema.TaggedEnum({

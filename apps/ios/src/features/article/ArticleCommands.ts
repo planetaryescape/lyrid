@@ -19,6 +19,7 @@ import {
   ArticleNote,
   Change,
   Chapter,
+  LoadedArticle,
   Mark,
   Remark,
   Thread,
@@ -26,6 +27,18 @@ import {
 import { Message } from "./ArticleMessage";
 import { sourceName } from "./ArticlePlace";
 import { Bootstrap, uuid } from "./ArticleSource";
+import {
+  cancelQueuedLocal,
+  enqueueOperations,
+  flushAccountWrites,
+  isQueuedMarkId,
+  queuedMarkId,
+  queuedNoteId,
+  queuedOperations,
+  recolorQueuedMark,
+  resolveQueuedMark,
+  type QueuedOperation,
+} from "../../sync/AccountWriteQueue";
 
 const splitDrafts = (
   kept: Readonly<Record<string, { words: string; clientKey: string }>>,
@@ -37,8 +50,92 @@ const splitDrafts = (
 const failedLoad = (message: string) =>
   Message.Answered({ outcome: { _tag: "Failed", message } });
 
+const applyQueued = (
+  article: LoadedArticle,
+  operations: ReadonlyArray<QueuedOperation>,
+  scope: { readonly articleId: string; readonly unitIndex: number | null },
+): LoadedArticle => {
+  let marks = [...article.marks];
+  let notes = [...article.notes];
+  let loved = article.loved;
+  let saved = article.saved;
+  let finished = article.finished;
+  for (const operation of operations) {
+    let related = false;
+    if ("scope" in operation) {
+      related =
+        operation.scope.articleId === scope.articleId &&
+        operation.scope.unitIndex === scope.unitIndex;
+    } else if (operation._tag === "Love" || operation._tag === "Save") {
+      related = operation.articleId === scope.articleId;
+    } else if (operation._tag === "Lifecycle") {
+      related =
+        operation.articleId === scope.articleId &&
+        operation.unitIndex === scope.unitIndex;
+    }
+    if (!related) continue;
+    switch (operation._tag) {
+      case "MarkCreate":
+        if (!marks.some((mark) => mark._id === operation.localId)) {
+          marks = [
+            ...marks,
+            {
+              _id: operation.localId,
+              text: operation.passage.text,
+              kind: operation.kind,
+              paragraphIndex: operation.passage.paragraphIndex,
+              occurrence: operation.passage.occurrence ?? 0,
+              ...(operation.color === undefined
+                ? {}
+                : { color: operation.color }),
+            },
+          ];
+        }
+        break;
+      case "HighlightRemove":
+        marks = marks.filter((mark) => mark._id !== operation.highlightId);
+        break;
+      case "HighlightColor":
+        marks = marks.map((mark) =>
+          mark._id === operation.highlightId
+            ? { ...mark, color: operation.color }
+            : mark,
+        );
+        break;
+      case "NoteCreate":
+        if (operation.paragraphIndex !== undefined) {
+          const note: ArticleNote = {
+            _id: operation.localId,
+            selectedText: operation.input.selectedText,
+            contentPlain: operation.input.contentPlain,
+            paragraphIndex: operation.paragraphIndex,
+          };
+          notes = [...notes.filter((held) => held._id !== note._id), note];
+        }
+        break;
+      case "Love":
+        loved = operation.loved;
+        break;
+      case "Save":
+        saved = operation.saved;
+        break;
+      case "Lifecycle":
+        finished = operation.finished;
+        break;
+      case "NoteUpdate":
+      case "NoteRemove":
+      case "ThreadRemove":
+      case "Reflection":
+      case "Impression":
+        break;
+    }
+  }
+  return { ...article, marks, notes, loved, saved, finished };
+};
+
 const downloadedArticle = (
   downloads: Downloads["Service"],
+  api: typeof AccountApi.Service,
   articleId: string,
   unitIndex: number | null,
 ) =>
@@ -51,45 +148,50 @@ const downloadedArticle = (
         outcome: { _tag: "Unavailable", status: "offline" },
       });
     const { copy } = found;
+    const pending = yield* queuedOperations(api);
+    const article: LoadedArticle = {
+      title: copy.title,
+      author: copy.author ?? null,
+      url: null,
+      source: copy.author ?? null,
+      minutes: null,
+      chapters: [],
+      saved: false,
+      remarks: [],
+      blocks: copy.paragraphs.map((text, index) => ({
+        kind: "text" as const,
+        index,
+        text,
+        look: copy.looks[String(index)] ?? {
+          block: { _tag: "body" as const },
+          spans: [],
+          before: [],
+          after: [],
+        },
+      })),
+      unitIndex: found.unitIndex,
+      unitKey: null,
+      unitCount: found.unitCount,
+      unitTitle: copy.unitTitle ?? null,
+      finished: false,
+      loved: false,
+      marks: [],
+      notes: [],
+      threads: [],
+      resumeAt: 0,
+      percent: 0,
+      visitId: uuid(),
+      startedAt: Date.now(),
+      offline: true,
+      scripture: false,
+    };
     return Message.Answered({
       outcome: {
         _tag: "Loaded",
-        article: {
-          title: copy.title,
-          author: copy.author ?? null,
-          url: null,
-          source: copy.author ?? null,
-          minutes: null,
-          chapters: [],
-          saved: false,
-          remarks: [],
-          blocks: copy.paragraphs.map((text, index) => ({
-            kind: "text" as const,
-            index,
-            text,
-            look: copy.looks[String(index)] ?? {
-              block: { _tag: "body" as const },
-              spans: [],
-              before: [],
-              after: [],
-            },
-          })),
+        article: applyQueued(article, pending, {
+          articleId,
           unitIndex: found.unitIndex,
-          unitKey: null,
-          unitCount: found.unitCount,
-          unitTitle: copy.unitTitle ?? null,
-          finished: false,
-          loved: false,
-          marks: [],
-          notes: [],
-          threads: [],
-          resumeAt: 0,
-          percent: 0,
-          visitId: uuid(),
-          startedAt: Date.now(),
-          offline: true,
-          scripture: false,
-        },
+        }),
         downloaded: true,
         ...splitDrafts(yield* downloads.drafts(articleId)),
       },
@@ -183,7 +285,12 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
       Effect.all([AccountApi, Downloads]),
       ([api, downloads]) =>
         ({ articleId, unitIndex }) => {
-          const fromDevice = downloadedArticle(downloads, articleId, unitIndex);
+          const fromDevice = downloadedArticle(
+            downloads,
+            api,
+            articleId,
+            unitIndex,
+          );
           return Effect.gen(function* () {
             const status = yield* api.start;
             if (status === "offline") return yield* fromDevice;
@@ -191,6 +298,7 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
               return Message.Answered({
                 outcome: { _tag: "Unavailable", status },
               });
+            yield* flushAccountWrites(api);
             const source = yield* api.query(
               "readerBootstrap:get",
               { articleId, unitIndex: unitIndex ?? undefined },
@@ -284,40 +392,44 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
               },
               { concurrency: "unbounded" },
             );
+            const pending = yield* queuedOperations(api);
+            const loaded: LoadedArticle = {
+              title: article.title,
+              author: article.author ?? null,
+              url: article.url ?? null,
+              source: sourceName(source.feed?.title, article.url ?? null),
+              minutes: article.estimatedReadMinutes ?? null,
+              chapters: extras.chapters,
+              saved: extras.saved,
+              remarks: extras.remarks,
+              blocks: articleBlocks(
+                article.contentHtml ?? undefined,
+                article.content ?? undefined,
+                article.url ?? "",
+              ),
+              unitIndex: source.isBook ? unit : null,
+              unitKey: source.unitKey ?? null,
+              unitCount: article.bookUnitCount ?? 0,
+              unitTitle: source.unitTitle,
+              finished: article.finishedAt !== undefined,
+              loved: extras.loved,
+              marks: extras.marks,
+              notes: extras.notes,
+              threads: extras.threads,
+              resumeAt: extras.place?.paragraphIndex ?? 0,
+              percent: extras.place?.percent ?? 0,
+              visitId: uuid(),
+              startedAt: Date.now(),
+              offline: false,
+              scripture: article.bible !== undefined && article.bible !== null,
+            };
             return Message.Answered({
               outcome: {
                 _tag: "Loaded",
-                article: {
-                  title: article.title,
-                  author: article.author ?? null,
-                  url: article.url ?? null,
-                  source: sourceName(source.feed?.title, article.url ?? null),
-                  minutes: article.estimatedReadMinutes ?? null,
-                  chapters: extras.chapters,
-                  saved: extras.saved,
-                  remarks: extras.remarks,
-                  blocks: articleBlocks(
-                    article.contentHtml ?? undefined,
-                    article.content ?? undefined,
-                    article.url ?? "",
-                  ),
+                article: applyQueued(loaded, pending, {
+                  articleId,
                   unitIndex: source.isBook ? unit : null,
-                  unitKey: source.unitKey ?? null,
-                  unitCount: article.bookUnitCount ?? 0,
-                  unitTitle: source.unitTitle,
-                  finished: article.finishedAt !== undefined,
-                  loved: extras.loved,
-                  marks: extras.marks,
-                  notes: extras.notes,
-                  threads: extras.threads,
-                  resumeAt: extras.place?.paragraphIndex ?? 0,
-                  percent: extras.place?.percent ?? 0,
-                  visitId: uuid(),
-                  startedAt: Date.now(),
-                  offline: false,
-                  scripture:
-                    article.bible !== undefined && article.bible !== null,
-                },
+                }),
                 downloaded: yield* downloads.read(articleId, unit).pipe(
                   Effect.map((found) => found._tag === "Copy"),
                   Effect.orElseSucceed(() => false),
@@ -377,6 +489,226 @@ const checkpoint = (
   };
 };
 
+const offlineChange = (
+  api: typeof AccountApi.Service,
+  input: {
+    readonly visit: typeof Visit.Type;
+    readonly unitIndex: number | null;
+    readonly percent: number;
+    readonly paragraphIndex: number;
+    readonly activeMs: number;
+    readonly change: Change;
+  },
+) =>
+  Effect.gen(function* () {
+    const { visit, unitIndex, percent, paragraphIndex, activeMs, change } =
+      input;
+    const { articleId } = visit;
+    const unit = unitIndex ?? undefined;
+    const scope = { articleId, unitIndex };
+    const operations: Array<QueuedOperation> = [];
+    switch (change._tag) {
+      case "Mark": {
+        const localMarks: Array<Mark> = [];
+        for (const passage of change.passages) {
+          const clientKey = uuid();
+          const localId = queuedMarkId(clientKey);
+          operations.push({
+            _tag: "MarkCreate",
+            id: `mark:${clientKey}`,
+            scope,
+            localId,
+            clientKey,
+            kind: change.kind,
+            ...(change.color === undefined ? {} : { color: change.color }),
+            passage,
+          });
+          localMarks.push({
+            _id: localId,
+            text: passage.text,
+            kind: change.kind,
+            paragraphIndex: passage.paragraphIndex,
+            occurrence: passage.occurrence ?? 0,
+            ...(change.color === undefined ? {} : { color: change.color }),
+          });
+        }
+        const queued = yield* enqueueOperations(api, operations);
+        return queued ? { queued, localMarks } : { queued };
+      }
+      case "Clear": {
+        const remoteIds: Array<string> = [];
+        let cancelled = false;
+        for (const id of change.highlightIds) {
+          if (!isQueuedMarkId(id)) {
+            remoteIds.push(id);
+            continue;
+          }
+          const remote = yield* resolveQueuedMark(api, id);
+          if (remote === null) {
+            {
+              const removed = yield* cancelQueuedLocal(api, "mark", id);
+              cancelled ||= removed;
+            }
+          } else {
+            remoteIds.push(remote);
+          }
+        }
+        const removes = [...new Set(remoteIds)].map(
+          (highlightId): QueuedOperation => ({
+            _tag: "HighlightRemove",
+            id: `remove:${highlightId}`,
+            scope,
+            highlightId,
+          }),
+        );
+        const queued = (yield* enqueueOperations(api, removes)) || cancelled;
+        return { queued };
+      }
+      case "Recolor": {
+        const remoteIds: Array<string> = [];
+        let updated = false;
+        for (const id of change.highlightIds) {
+          if (!isQueuedMarkId(id)) {
+            remoteIds.push(id);
+            continue;
+          }
+          const remote = yield* resolveQueuedMark(api, id);
+          if (remote === null) {
+            {
+              const changed = yield* recolorQueuedMark(api, id, change.color);
+              updated ||= changed;
+            }
+          } else {
+            remoteIds.push(remote);
+          }
+        }
+        const colors = [...new Set(remoteIds)].map(
+          (highlightId): QueuedOperation => ({
+            _tag: "HighlightColor",
+            id: `color:${highlightId}`,
+            scope,
+            highlightId,
+            color: change.color,
+          }),
+        );
+        const queued = (yield* enqueueOperations(api, colors)) || updated;
+        return { queued };
+      }
+      case "Note": {
+        const localId = queuedNoteId(change.clientKey);
+        const operation: QueuedOperation = {
+          _tag: "NoteCreate",
+          id: `note:${change.clientKey}`,
+          scope,
+          localId,
+          input: {
+            articleId,
+            selectedText: change.selectedText,
+            content: `<p>${escapeHtml(change.words).replace(/\n/g, "<br>")}</p>`,
+            contentPlain: change.words,
+            clientKey: change.clientKey,
+            ...(unit === undefined ? {} : { unitIndex: unit }),
+          },
+          paragraphIndex: change.paragraphIndex,
+        };
+        const queued = yield* enqueueOperations(api, [operation]);
+        return queued
+          ? {
+              queued,
+              localNotes: [
+                {
+                  _id: localId,
+                  selectedText: change.selectedText,
+                  contentPlain: change.words,
+                  paragraphIndex: change.paragraphIndex,
+                },
+              ],
+            }
+          : { queued };
+      }
+      case "Love":
+        return {
+          queued: yield* enqueueOperations(api, [
+            {
+              _tag: "Love",
+              id: `love:${articleId}`,
+              articleId,
+              loved: change.loved,
+            },
+          ]),
+        };
+      case "Save":
+        return {
+          queued: yield* enqueueOperations(api, [
+            {
+              _tag: "Save",
+              id: `save:${articleId}`,
+              articleId,
+              saved: change.saved,
+            },
+          ]),
+        };
+      case "Finish":
+        return {
+          queued: yield* enqueueOperations(api, [
+            {
+              _tag: "Lifecycle",
+              id: `finish:${articleId}:${unitIndex ?? "article"}`,
+              articleId,
+              unitIndex,
+              path: "readingActivity:checkpoint",
+              args: {
+                ...checkpoint(visit, activeMs, percent, paragraphIndex),
+                finished: true,
+              },
+              finished: true,
+            },
+          ]),
+        };
+      case "Archive":
+        return {
+          queued: yield* enqueueOperations(api, [
+            {
+              _tag: "Lifecycle",
+              id: `archive:${articleId}:${unitIndex ?? "article"}`,
+              articleId,
+              unitIndex,
+              path: "articles:archive",
+              args: { articleId },
+              finished: true,
+            },
+          ]),
+        };
+      case "Restore":
+        return {
+          queued: yield* enqueueOperations(api, [
+            {
+              _tag: "Lifecycle",
+              id: `restore:${articleId}:${unitIndex ?? "article"}`,
+              articleId,
+              unitIndex,
+              path: "articles:restore",
+              args: { articleId },
+              finished: false,
+            },
+          ]),
+        };
+    }
+  });
+
+const resolveChange = (api: typeof AccountApi.Service, change: Change) =>
+  change._tag !== "Clear" && change._tag !== "Recolor"
+    ? Effect.succeed(change)
+    : Effect.forEach(change.highlightIds, (id) =>
+        isQueuedMarkId(id)
+          ? resolveQueuedMark(api, id).pipe(
+              Effect.map((remote) => remote ?? id),
+            )
+          : Effect.succeed(id),
+      ).pipe(
+        Effect.map((highlightIds): Change => ({ ...change, highlightIds })),
+      );
+
 export class ChangeArticle extends Command.Service<ChangeArticle>()(
   "Article.change",
   {
@@ -396,111 +728,155 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
     Effect.map(
       AccountApi,
       (api) =>
-        ({ visit, unitIndex, percent, paragraphIndex, activeMs, change }) => {
-          const { articleId } = visit;
-          const unit = unitIndex ?? undefined;
-          const write = (path: string, args: Parameters<typeof api.query>[1]) =>
-            api.mutation(path, args, Anything);
-          const marks = api.query(
-            "highlights:listByArticle",
-            { articleId, unitIndex: unit },
-            Schema.Array(Mark),
-          );
-          const notes = api.query(
-            "userNotes:listByArticle",
-            { articleId, unitIndex: unit },
-            Schema.Array(ArticleNote),
-          );
-          const act = ((): Effect.Effect<unknown, AccountApiError> => {
-            switch (change._tag) {
-              case "Mark":
-                return Effect.forEach(change.passages, (passage) =>
-                  write("highlights:create", {
+        ({ visit, unitIndex, percent, paragraphIndex, activeMs, change }) =>
+          Effect.gen(function* () {
+            yield* flushAccountWrites(api);
+            const resolved = yield* resolveChange(api, change);
+            const { articleId } = visit;
+            const unit = unitIndex ?? undefined;
+            const write = (
+              path: string,
+              args: Parameters<typeof api.query>[1],
+            ) => api.mutation(path, args, Anything);
+            const marks = api.query(
+              "highlights:listByArticle",
+              { articleId, unitIndex: unit },
+              Schema.Array(Mark),
+            );
+            const notes = api.query(
+              "userNotes:listByArticle",
+              { articleId, unitIndex: unit },
+              Schema.Array(ArticleNote),
+            );
+            const act = ((): Effect.Effect<unknown, AccountApiError> => {
+              switch (resolved._tag) {
+                case "Mark":
+                  return Effect.forEach(resolved.passages, (passage) =>
+                    write("highlights:create", {
+                      articleId,
+                      kind: resolved.kind,
+                      ...(resolved.color === undefined
+                        ? {}
+                        : { color: resolved.color }),
+                      text: passage.text,
+                      paragraphIndex: passage.paragraphIndex,
+                      occurrence: passage.occurrence ?? 0,
+                      clientKey: uuid(),
+                      unitIndex: unit,
+                    }),
+                  );
+                case "Clear":
+                  return Effect.forEach(resolved.highlightIds, (highlightId) =>
+                    write("highlights:remove", { highlightId }),
+                  );
+                case "Recolor":
+                  return Effect.forEach(resolved.highlightIds, (highlightId) =>
+                    write("highlights:setColor", {
+                      highlightId,
+                      color: resolved.color,
+                    }),
+                  );
+                case "Note":
+                  return write("userNotes:create", {
                     articleId,
-                    kind: change.kind,
-                    ...(change.color === undefined
-                      ? {}
-                      : { color: change.color }),
-                    text: passage.text,
-                    paragraphIndex: passage.paragraphIndex,
-                    occurrence: passage.occurrence ?? 0,
-                    clientKey: uuid(),
+                    selectedText: resolved.selectedText,
+                    content: `<p>${escapeHtml(resolved.words).replace(/\n/g, "<br>")}</p>`,
+                    contentPlain: resolved.words,
+                    clientKey: resolved.clientKey,
                     unitIndex: unit,
-                  }),
-                );
-              case "Clear":
-                return Effect.forEach(change.highlightIds, (highlightId) =>
-                  write("highlights:remove", { highlightId }),
-                );
-              case "Recolor":
-                return Effect.forEach(change.highlightIds, (highlightId) =>
-                  write("highlights:setColor", {
-                    highlightId,
-                    color: change.color,
-                  }),
-                );
-              case "Note":
-                return write("userNotes:create", {
-                  articleId,
-                  selectedText: change.selectedText,
-                  content: `<p>${escapeHtml(change.words).replace(/\n/g, "<br>")}</p>`,
-                  contentPlain: change.words,
-                  clientKey: change.clientKey,
-                  unitIndex: unit,
-                });
-              case "Love":
-                return write(
-                  change.loved ? "lovedArticles:love" : "lovedArticles:unlove",
-                  { articleId },
-                );
-              case "Save":
-                return write(
-                  change.saved ? "savedArticles:save" : "savedArticles:unsave",
-                  { articleId },
-                );
-              case "Finish":
-                return write("readingActivity:checkpoint", {
-                  ...checkpoint(visit, activeMs, percent, paragraphIndex),
-                  finished: true,
-                });
-              case "Archive":
-                return write("articles:archive", { articleId });
-              case "Restore":
-                return write("articles:restore", { articleId });
-            }
-          })();
-          return act.pipe(
-            Effect.andThen(
-              Effect.all({
-                marks:
-                  change._tag === "Mark" ||
-                  change._tag === "Clear" ||
-                  change._tag === "Recolor"
-                    ? marks.pipe(Effect.orElseSucceed(() => null))
-                    : Effect.succeed(null),
-                notes:
-                  change._tag === "Note"
-                    ? notes.pipe(Effect.orElseSucceed(() => null))
-                    : Effect.succeed(null),
-              }),
-            ),
-            Effect.match({
-              onSuccess: (fresh) =>
-                Message.Changed({
-                  result: { change, problem: null, ...fresh },
+                  });
+                case "Love":
+                  return write(
+                    resolved.loved
+                      ? "lovedArticles:love"
+                      : "lovedArticles:unlove",
+                    { articleId },
+                  );
+                case "Save":
+                  return write(
+                    resolved.saved
+                      ? "savedArticles:save"
+                      : "savedArticles:unsave",
+                    { articleId },
+                  );
+                case "Finish":
+                  return write("readingActivity:checkpoint", {
+                    ...checkpoint(visit, activeMs, percent, paragraphIndex),
+                    finished: true,
+                  });
+                case "Archive":
+                  return write("articles:archive", { articleId });
+                case "Restore":
+                  return write("articles:restore", { articleId });
+              }
+            })();
+            const outcome = yield* act.pipe(
+              Effect.andThen(
+                Effect.all({
+                  marks:
+                    resolved._tag === "Mark" ||
+                    resolved._tag === "Clear" ||
+                    resolved._tag === "Recolor"
+                      ? marks.pipe(Effect.orElseSucceed(() => null))
+                      : Effect.succeed(null),
+                  notes:
+                    resolved._tag === "Note"
+                      ? notes.pipe(Effect.orElseSucceed(() => null))
+                      : Effect.succeed(null),
                 }),
-              onFailure: ({ message }) =>
-                Message.Changed({
+              ),
+              Effect.match({
+                onSuccess: (fresh) => ({
+                  _tag: "Done" as const,
+                  fresh,
+                }),
+                onFailure: (error) => ({
+                  _tag: "Failed" as const,
+                  error,
+                }),
+              }),
+            );
+            if (outcome._tag === "Done") {
+              return Message.Changed({
+                result: { change, problem: null, ...outcome.fresh },
+              });
+            }
+            if (outcome.error.reason === "offline") {
+              const queued = yield* offlineChange(api, {
+                visit,
+                unitIndex,
+                percent,
+                paragraphIndex,
+                activeMs,
+                change,
+              });
+              if (queued.queued) {
+                return Message.Changed({
                   result: {
                     change,
-                    problem: message,
+                    problem: null,
                     marks: null,
                     notes: null,
+                    queued: true,
+                    ...(queued.localMarks === undefined
+                      ? {}
+                      : { localMarks: [...queued.localMarks] }),
+                    ...(queued.localNotes === undefined
+                      ? {}
+                      : { localNotes: [...queued.localNotes] }),
                   },
-                }),
-            }),
-          );
-        },
+                });
+              }
+            }
+            return Message.Changed({
+              result: {
+                change,
+                problem: outcome.error.message,
+                marks: null,
+                notes: null,
+              },
+            });
+          }),
     ),
   );
 }
@@ -519,20 +895,27 @@ export class ReloadMarks extends Command.Service<ReloadMarks>()(
   static readonly layer = this.toLayer(
     Effect.map(AccountApi, (api) => ({ articleId, unitIndex }) => {
       const args = { articleId, unitIndex: unitIndex ?? undefined };
-      return Effect.all(
-        {
-          marks: api
-            .query("highlights:listByArticle", args, Schema.Array(Mark))
-            .pipe(Effect.orElseSucceed(() => null)),
-          notes: api
-            .query("userNotes:listByArticle", args, Schema.Array(ArticleNote))
-            .pipe(Effect.orElseSucceed(() => null)),
-          threads: api
-            .query("companionThreads:listByArticle", args, Schema.Array(Thread))
-            .pipe(Effect.orElseSucceed(() => null)),
-        },
-        { concurrency: "unbounded" },
-      ).pipe(Effect.map((fresh) => Message.Reloaded({ unitIndex, ...fresh })));
+      return Effect.gen(function* () {
+        yield* flushAccountWrites(api);
+        return yield* Effect.all(
+          {
+            marks: api
+              .query("highlights:listByArticle", args, Schema.Array(Mark))
+              .pipe(Effect.orElseSucceed(() => null)),
+            notes: api
+              .query("userNotes:listByArticle", args, Schema.Array(ArticleNote))
+              .pipe(Effect.orElseSucceed(() => null)),
+            threads: api
+              .query(
+                "companionThreads:listByArticle",
+                args,
+                Schema.Array(Thread),
+              )
+              .pipe(Effect.orElseSucceed(() => null)),
+          },
+          { concurrency: "unbounded" },
+        );
+      }).pipe(Effect.map((fresh) => Message.Reloaded({ unitIndex, ...fresh })));
     }),
   );
 }

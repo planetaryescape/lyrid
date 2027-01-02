@@ -231,9 +231,6 @@ const selectionExcerpt = (
 const draftKey = (model: Model) =>
   `${model.article?.unitIndex ?? 0}:${model.open}`;
 
-const OFFLINE_HIGHLIGHT = "You are offline. Highlights need a connection.";
-const OFFLINE_NOTE =
-  "You are offline. Notes need a connection. Your words stay here.";
 const DRAFT_NOT_KEPT =
   "Your words could not be saved on this device. Copy them before you leave.";
 
@@ -384,8 +381,8 @@ function articleSelectionBar(
           minHeight: 40,
         })
         .children(excerpt),
-      !article.offline && kindRow("highlight", "Highlight"),
-      !article.offline && kindRow("underline", "Underline"),
+      kindRow("highlight", "Highlight"),
+      kindRow("underline", "Underline"),
       h.view
         .style({
           flexDirection: "row",
@@ -627,7 +624,7 @@ const View = Native.component({
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
     Returned: ($) =>
-      $.model.article === null || $.model.article.offline
+      $.model.article === null
         ? $
         : $.run(
             ReloadMarks.make({
@@ -745,7 +742,6 @@ const View = Native.component({
     SelectionMarked: ($, { kind, color }) => {
       const { article, selection } = $.model;
       if (article === null || selection === null) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const block = textBlocks(article).find(
         (item) => item.index === selection.paragraphIndex,
       );
@@ -794,7 +790,6 @@ const View = Native.component({
     SelectionRemoved: ($, { kind }) => {
       const { article, selection } = $.model;
       if (article === null || selection === null) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const block = textBlocks(article).find(
         (item) => item.index === selection.paragraphIndex,
       );
@@ -905,7 +900,6 @@ const View = Native.component({
       const blocks = openBlocks($.model);
       const { article } = $.model;
       if (!article || blocks.length === 0) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const command = changeCommand(
         $.props.articleId,
         $.model,
@@ -935,7 +929,6 @@ const View = Native.component({
       const blocks = openBlocks($.model);
       const { article } = $.model;
       if (!article || blocks.length === 0) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       if (
         blocks.some((block) => underlinesOn(block, article.marks).length > 0)
       ) {
@@ -991,9 +984,8 @@ const View = Native.component({
         article,
         block.index,
         words,
-        article.offline ? held : clientKey,
+        clientKey,
       );
-      if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
         selectedText:
@@ -1055,28 +1047,59 @@ const View = Native.component({
       if (result.problem !== null)
         return $.evolve({ busy: false, problem: result.problem });
       const done = result.change;
+      const queued = result.queued === true;
       const key =
         done._tag === "Note"
           ? `${article.unitIndex ?? 0}:${done.paragraphIndex}`
           : null;
       const sent =
+        !queued &&
         done._tag === "Note" &&
         key !== null &&
         drafts[key]?.trim() === done.words;
+      let marks = result.marks ?? article.marks;
+      if (queued) {
+        if (done._tag === "Mark" && result.localMarks !== undefined) {
+          const held = new Set(marks.map((mark) => mark._id));
+          marks = [
+            ...marks,
+            ...result.localMarks.filter((mark) => !held.has(mark._id)),
+          ];
+        } else if (done._tag === "Clear") {
+          marks = marks.filter((mark) => !done.highlightIds.includes(mark._id));
+        } else if (done._tag === "Recolor") {
+          marks = marks.map((mark) =>
+            done.highlightIds.includes(mark._id)
+              ? { ...mark, color: done.color }
+              : mark,
+          );
+        }
+      }
+      let notes = result.notes ?? article.notes;
+      if (queued && done._tag === "Note" && result.localNotes !== undefined) {
+        const local = new Set(result.localNotes.map((note) => note._id));
+        notes = [
+          ...notes.filter((note) => !local.has(note._id)),
+          ...result.localNotes,
+        ];
+      }
       const next = $.evolve({
         busy: false,
         noteKeys:
-          key !== null ? { ...$.model.noteKeys, [key]: "" } : $.model.noteKeys,
+          key !== null && !queued
+            ? { ...$.model.noteKeys, [key]: "" }
+            : $.model.noteKeys,
         drafts: sent ? { ...drafts, [key]: "" } : drafts,
         article: {
           ...article,
-          marks: result.marks ?? article.marks,
-          notes: result.notes ?? article.notes,
+          marks,
+          notes,
           loved: done._tag === "Love" ? done.loved : article.loved,
           saved: done._tag === "Save" ? done.saved : article.saved,
           finished: finishedAfter(done._tag, article.finished),
         },
       });
+      if (queued) return next;
       return done._tag === "Note" && key !== null
         ? next.run(
             keepDraft(

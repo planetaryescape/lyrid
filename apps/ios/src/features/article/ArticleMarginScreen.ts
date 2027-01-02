@@ -35,6 +35,15 @@ import {
   symbolLine,
 } from "../notes/paper";
 import { uuid } from "./ArticleSource";
+import {
+  cancelQueuedLocal,
+  enqueueOperations,
+  flushAccountWrites,
+  isQueuedNoteId,
+  queuedNoteId,
+  resolveQueuedNote,
+  type QueuedOperation,
+} from "../../sync/AccountWriteQueue";
 
 const MarginAnnotation = Schema.Struct({
   _id: Schema.String,
@@ -114,7 +123,11 @@ const Message = UiSchema.TaggedEnum({
   HideFailed: { message: Schema.String },
   ChangeReplyDraft: { annotationId: Schema.String, value: Schema.String },
   SaveReply: { annotationId: Schema.String, anchorText: Schema.String },
-  ReplySaved: { annotationId: Schema.String },
+  ReplySaved: {
+    annotationId: Schema.String,
+    queued: Schema.optionalKey(Schema.Boolean),
+    localNote: Schema.optionalKey(MarginNote),
+  },
   ReplyFailed: { annotationId: Schema.String, message: Schema.String },
   StartNewNote: {
     quote: Schema.String,
@@ -124,7 +137,10 @@ const Message = UiSchema.TaggedEnum({
   ChangeNewQuote: { value: Schema.String },
   ChangeNewDraft: { value: Schema.String },
   SaveNewNote: {},
-  NewNoteSaved: {},
+  NewNoteSaved: {
+    queued: Schema.optionalKey(Schema.Boolean),
+    localNote: Schema.optionalKey(MarginNote),
+  },
   NewNoteFailed: { message: Schema.String },
   AskDelete: { target: DeleteTarget },
   DeleteDecision: { target: DeleteTarget, confirmed: Schema.Boolean },
@@ -156,6 +172,7 @@ class LoadMargin extends Command.Service<LoadMargin>()("ArticleMargin.load", {
               null;
             const scope =
               unitIndex === null ? { articleId } : { articleId, unitIndex };
+            yield* flushAccountWrites(api);
             const [headers, rawAnnotations, highlights, notes] =
               yield* Effect.all(
                 [
@@ -252,12 +269,29 @@ class SaveReferencedArticle extends Command.Service<SaveReferencedArticle>()(
       AccountApi,
       (api) =>
         ({ articleId }) =>
-          api.mutation("savedArticles:save", { articleId }, Schema.String).pipe(
-            Effect.match({
-              onSuccess: () => Message.RefSaved({ articleId }),
-              onFailure: ({ message }) => Message.RefSaveFailed({ message }),
-            }),
-          ),
+          Effect.gen(function* () {
+            const outcome = yield* api
+              .mutation("savedArticles:save", { articleId }, Schema.String)
+              .pipe(
+                Effect.match({
+                  onSuccess: () => ({ _tag: "Done" as const }),
+                  onFailure: (error) => ({ _tag: "Failed" as const, error }),
+                }),
+              );
+            if (outcome._tag === "Done") return Message.RefSaved({ articleId });
+            if (outcome.error.reason === "offline") {
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "Save",
+                  id: `save:${articleId}`,
+                  articleId,
+                  saved: true,
+                },
+              ]);
+              if (queued) return Message.RefSaved({ articleId });
+            }
+            return Message.RefSaveFailed({ message: outcome.error.message });
+          }),
     ),
   );
 }
@@ -361,37 +395,85 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
           unitIndex,
           clientKey,
         }) =>
-          api
-            .mutation(
-              "userNotes:create",
-              {
-                articleId,
+          Effect.gen(function* () {
+            const localId = queuedNoteId(clientKey);
+            const success = (
+              queued: boolean,
+              localNote?: typeof MarginNote.Type,
+            ) =>
+              isReply
+                ? Message.ReplySaved({
+                    annotationId: annotationId ?? "",
+                    ...(queued ? { queued: true } : {}),
+                    ...(localNote === undefined ? {} : { localNote }),
+                  })
+                : Message.NewNoteSaved({
+                    ...(queued ? { queued: true } : {}),
+                    ...(localNote === undefined ? {} : { localNote }),
+                  });
+            const failure = (message: string) =>
+              isReply
+                ? Message.ReplyFailed({
+                    annotationId: annotationId ?? "",
+                    message,
+                  })
+                : Message.NewNoteFailed({ message });
+            const content = noteHtml(contentPlain);
+            const outcome = yield* api
+              .mutation(
+                "userNotes:create",
+                {
+                  articleId,
+                  selectedText,
+                  annotationId: annotationId ?? undefined,
+                  unitIndex: unitIndex ?? undefined,
+                  clientKey,
+                  content,
+                  contentPlain,
+                },
+                Schema.String,
+              )
+              .pipe(
+                Effect.match({
+                  onSuccess: () => ({ _tag: "Done" as const }),
+                  onFailure: (error) => ({ _tag: "Failed" as const, error }),
+                }),
+              );
+            if (outcome._tag === "Done") {
+              yield* cancelQueuedLocal(api, "note", localId);
+              yield* flushAccountWrites(api);
+              return success(false);
+            }
+            if (outcome.error.reason === "offline") {
+              const now = Date.now();
+              const localNote: typeof MarginNote.Type = {
+                _id: localId,
                 selectedText,
-                annotationId: annotationId ?? undefined,
-                unitIndex: unitIndex ?? undefined,
-                clientKey,
-                content: noteHtml(contentPlain),
                 contentPlain,
-              },
-              Schema.String,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () =>
-                  isReply
-                    ? Message.ReplySaved({
-                        annotationId: annotationId ?? "",
-                      })
-                    : Message.NewNoteSaved(),
-                onFailure: ({ message }) =>
-                  isReply
-                    ? Message.ReplyFailed({
-                        annotationId: annotationId ?? "",
-                        message,
-                      })
-                    : Message.NewNoteFailed({ message }),
-              }),
-            ),
+                ...(annotationId === null ? {} : { annotationId }),
+                createdAt: now,
+                updatedAt: now,
+              };
+              const operation: QueuedOperation = {
+                _tag: "NoteCreate",
+                id: `note:${clientKey}`,
+                scope: { articleId, unitIndex },
+                localId,
+                input: {
+                  articleId,
+                  selectedText,
+                  content,
+                  contentPlain,
+                  clientKey,
+                  ...(annotationId === null ? {} : { annotationId }),
+                  ...(unitIndex === null ? {} : { unitIndex }),
+                },
+              };
+              const queued = yield* enqueueOperations(api, [operation]);
+              if (queued) return success(true, localNote);
+            }
+            return failure(outcome.error.message);
+          }),
     ),
   );
 }
@@ -405,22 +487,59 @@ class DeleteMarginItem extends Command.Service<DeleteMarginItem>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => ({ target }) => {
-      const call =
-        target.kind === "note"
-          ? api.mutation("userNotes:remove", { noteId: target.id }, Schema.Null)
-          : api.mutation(
-              "highlights:remove",
-              { highlightId: target.id },
-              Schema.Null,
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ target }) =>
+          Effect.gen(function* () {
+            let noteId = target.id;
+            if (target.kind === "note" && isQueuedNoteId(target.id)) {
+              const remote = yield* resolveQueuedNote(api, target.id);
+              if (remote === null) {
+                yield* cancelQueuedLocal(api, "note", target.id);
+                return Message.Deleted({ target });
+              }
+              noteId = remote;
+            }
+            const call =
+              target.kind === "note"
+                ? api.mutation("userNotes:remove", { noteId }, Schema.Null)
+                : api.mutation(
+                    "highlights:remove",
+                    { highlightId: target.id },
+                    Schema.Null,
+                  );
+            const outcome = yield* call.pipe(
+              Effect.match({
+                onSuccess: () => ({ _tag: "Done" as const }),
+                onFailure: (error) => ({ _tag: "Failed" as const, error }),
+              }),
             );
-      return call.pipe(
-        Effect.match({
-          onSuccess: () => Message.Deleted({ target }),
-          onFailure: ({ message }) => Message.DeleteFailed({ message }),
-        }),
-      );
-    }),
+            if (outcome._tag === "Done") return Message.Deleted({ target });
+            if (outcome.error.reason === "offline") {
+              const operations: ReadonlyArray<QueuedOperation> =
+                target.kind === "note"
+                  ? [
+                      {
+                        _tag: "NoteRemove",
+                        id: `remove-note:${noteId}`,
+                        noteId,
+                      },
+                    ]
+                  : [
+                      {
+                        _tag: "HighlightRemove",
+                        id: `remove-mark:${target.id}`,
+                        scope: { articleId: "", unitIndex: null },
+                        highlightId: target.id,
+                      },
+                    ];
+              const queued = yield* enqueueOperations(api, operations);
+              if (queued) return Message.Deleted({ target });
+            }
+            return Message.DeleteFailed({ message: outcome.error.message });
+          }),
+    ),
   );
 }
 
@@ -674,13 +793,28 @@ const ArticleMarginView = Native.component({
         }),
       );
     },
-    ReplySaved: ($, { annotationId }) =>
-      $.evolve({
+    ReplySaved: ($, { annotationId, queued, localNote }) => {
+      if (queued === true) {
+        const notes =
+          localNote === undefined
+            ? $.model.notes
+            : [
+                ...$.model.notes.filter((note) => note._id !== localNote._id),
+                localNote,
+              ];
+        return $.evolve({
+          savingReplyId: null,
+          replyProblem: null,
+          notes,
+        });
+      }
+      return $.evolve({
         savingReplyId: null,
         replyDrafts: { ...$.model.replyDrafts, [annotationId]: "" },
         replyKeys: { ...$.model.replyKeys, [annotationId]: "" },
         replyProblem: null,
-      }).run(loadMargin($.props)),
+      }).run(loadMargin($.props));
+    },
     ReplyFailed: ($, { annotationId, message }) =>
       $.evolve({
         savingReplyId: null,
@@ -748,8 +882,21 @@ const ArticleMarginView = Native.component({
         }),
       );
     },
-    NewNoteSaved: ($) =>
-      $.evolve({
+    NewNoteSaved: ($, { queued, localNote }) => {
+      if (queued === true) {
+        return $.evolve({
+          savingNew: false,
+          newProblem: null,
+          notes:
+            localNote === undefined
+              ? $.model.notes
+              : [
+                  ...$.model.notes.filter((note) => note._id !== localNote._id),
+                  localNote,
+                ],
+        });
+      }
+      return $.evolve({
         savingNew: false,
         composing: false,
         newQuote: "",
@@ -763,7 +910,8 @@ const ArticleMarginView = Native.component({
         ),
         newUnitIndex: null,
         newProblem: null,
-      }).run(loadMargin($.props)),
+      }).run(loadMargin($.props));
+    },
     NewNoteFailed: ($, { message }) =>
       $.evolve({
         savingNew: false,
