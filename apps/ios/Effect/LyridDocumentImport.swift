@@ -14,15 +14,30 @@ public final class LyridDocumentImport: NSObject, RCTBridgeModule {
 
   private var picker: DocumentPickerDelegate?
   private var uploads: [String: URLSessionUploadTask] = [:]
+  private static var opened: [[String: Any]] = []
 
   private static let shelf = FileManager.default.temporaryDirectory
     .appendingPathComponent("LyridImport", isDirectory: true)
+
+  static func accept(_ url: URL) {
+    guard url.isFileURL else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let reply = Self.keep(url)
+      DispatchQueue.main.async {
+        Self.opened.append(reply)
+        LyridEntrypoints.acceptDocument()
+      }
+    }
+  }
 
   @objc(pick:reject:)
   public func pick(
     _ resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
+    if !Self.opened.isEmpty {
+      return resolve(Self.opened.removeFirst())
+    }
     MainActor.assumeIsolated {
       guard picker == nil, let presenter = Self.presenter() else {
         return resolve(Self.failure("unavailable"))

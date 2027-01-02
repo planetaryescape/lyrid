@@ -75,6 +75,29 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         ITSAppUsesNonExemptEncryption: false
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: EPUB
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: lyrid-effect://resume
+            UIApplicationShortcutItemTitle: Continue reading
+            UIApplicationShortcutItemIconSymbolName: book
+          - UIApplicationShortcutItemType: lyrid-effect://listen
+            UIApplicationShortcutItemTitle: Read aloud
+            UIApplicationShortcutItemIconSymbolName: headphones
+          - UIApplicationShortcutItemType: lyrid-effect://desk?minutes=10
+            UIApplicationShortcutItemTitle: I have 10 minutes
+            UIApplicationShortcutItemIconSymbolName: clock
+          - UIApplicationShortcutItemType: lyrid-effect://pdf
+            UIApplicationShortcutItemTitle: Open PDF or EPUB
+            UIApplicationShortcutItemIconSymbolName: doc.richtext
         ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
         ShareAppKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
         UILaunchScreen: {}

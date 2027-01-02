@@ -13,6 +13,12 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     guard let windowScene = scene as? UIWindowScene else { return }
+    for context in connectionOptions.urlContexts where context.url.isFileURL {
+      LyridDocumentImport.accept(context.url)
+    }
+    if let item = connectionOptions.shortcutItem {
+      LyridEntrypoints.acceptShortcut(item.type)
+    }
     EffectViewRegistry.registerIfNeeded()
     dependencyProvider = RCTAppDependencyProvider()
     let factory = RCTReactNativeFactory(delegate: self)
@@ -50,7 +56,32 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    RCTLinkingManager.scene(scene, openURLContexts: URLContexts)
+    var links: Set<UIOpenURLContext> = []
+    for context in URLContexts {
+      if context.url.isFileURL {
+        LyridDocumentImport.accept(context.url)
+      } else {
+        links.insert(context)
+      }
+    }
+    if !links.isEmpty {
+      RCTLinkingManager.scene(scene, openURLContexts: links)
+    }
+  }
+
+  func windowScene(
+    _ windowScene: UIWindowScene,
+    performActionFor shortcutItem: UIApplicationShortcutItem,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    guard let url = URL(string: shortcutItem.type),
+      url.scheme?.lowercased() == "lyrid-effect"
+    else {
+      completionHandler(false)
+      return
+    }
+    LyridEntrypoints.acceptShortcut(shortcutItem.type)
+    completionHandler(true)
   }
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
