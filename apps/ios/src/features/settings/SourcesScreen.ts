@@ -110,7 +110,6 @@ const SourcesView = Native.component({
         ...kept,
         status,
         loading: true,
-        problem: null,
       }).run(LoadSources.make({}));
       return kept.apps ? next.run(LoadTokens.make({ account })) : next;
     },
@@ -123,11 +122,11 @@ const SourcesView = Native.component({
     },
     Recheck: ($) =>
       $.evolve({
-        status: null,
-        snapshot: null,
-        problem: null,
         removingFeedId: null,
         removalPreview: null,
+        removalPreviewLoading: false,
+        removalPreviewProblem: null,
+        removeProblem: null,
       }).run(Start.make({})),
     Loaded: ($, { snapshot }) => {
       if (snapshot.account !== $.model.account) {
@@ -143,7 +142,7 @@ const SourcesView = Native.component({
     },
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, problem: message }),
-    Refresh: ($) => $.evolve({ problem: null }).run(Start.make({})),
+    Refresh: ($) => $.run(Start.make({})),
     UrlChanged: ($, { value }) =>
       $.evolve({ feedUrl: value, actionProblem: null }),
     AddFeed: ($) => {
@@ -245,10 +244,9 @@ const SourcesView = Native.component({
     RetryRemovalPreview: ($) => {
       const feedId = $.model.removingFeedId;
       if (feedId === null || $.model.removalPreviewLoading) return $;
-      return $.evolve({
-        removalPreviewLoading: true,
-        removalPreviewProblem: null,
-      }).run(LoadRemovalPreview.make({ feedId }));
+      return $.evolve({ removalPreviewLoading: true }).run(
+        LoadRemovalPreview.make({ feedId }),
+      );
     },
     RemovalPreviewLoaded: ($, { preview }) =>
       $.evolve({
@@ -359,10 +357,7 @@ const SourcesView = Native.component({
       $.evolve({ apps: true, tokensFailure: null }).run(
         LoadTokens.make({ account: $.model.account }),
       ),
-    RetryTokens: ($) =>
-      $.evolve({ tokensFailure: null }).run(
-        LoadTokens.make({ account: $.model.account }),
-      ),
+    RetryTokens: ($) => $.run(LoadTokens.make({ account: $.model.account })),
     TokensLoaded: ($, { account, tokens }) =>
       account === $.model.account
         ? $.evolve({ tokens, tokensFailure: null })

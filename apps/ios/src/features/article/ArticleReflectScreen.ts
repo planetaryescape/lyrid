@@ -573,7 +573,9 @@ const ArticleReflectView = Native.component({
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
       }),
       screenScroll(h, { gap: 34 }).children(
-        model.loading && loading(h, "Loading reflection…"),
+        model.loading &&
+          model.articleTitle === null &&
+          loading(h, "Loading reflection…"),
         model.loadProblem !== null &&
           problem(h, model.loadProblem, { onPress: Message.Load() }),
         !model.loading &&
@@ -583,9 +585,7 @@ const ArticleReflectView = Native.component({
             symbol: "doc.text",
             title: "This article is no longer in your library.",
           }),
-        !model.loading &&
-          model.loadProblem === null &&
-          model.articleTitle !== null &&
+        model.articleTitle !== null &&
           h.view.style({ gap: 34, paddingVertical: 12 }).children(
             h.view
               .style({ gap: 10 })
@@ -660,9 +660,13 @@ const ArticleReflectView = Native.component({
                         label: model.savingResponse ? "Saving…" : "Save answer",
                         onPress: Message.SaveResponse(),
                         disabled: model.savingResponse,
-                      }),
-                      model.responseSaved &&
-                        text(h, "Saved", type.footnote, theme.muted),
+                      }).style({ minWidth: 110 }),
+                      h.view
+                        .style({ minWidth: 48 })
+                        .children(
+                          model.responseSaved &&
+                            text(h, "Saved", type.footnote, theme.muted),
+                        ),
                     ),
                 ),
             ),
@@ -809,9 +813,13 @@ const ArticleReflectView = Native.component({
                       : "Save impression",
                     onPress: Message.SaveImpression(),
                     disabled: model.savingImpression,
-                  }),
-                  model.impressionSaved &&
-                    text(h, "Saved", type.footnote, theme.muted),
+                  }).style({ minWidth: 140 }),
+                  h.view
+                    .style({ minWidth: 48 })
+                    .children(
+                      model.impressionSaved &&
+                        text(h, "Saved", type.footnote, theme.muted),
+                    ),
                 ),
             ),
             h.view.style({ gap: 10 }).children(

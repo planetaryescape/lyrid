@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Button, Linking, SafeArea } from "@effect/ui-native/kit";
+import { Button, Linking } from "@effect/ui-native/kit";
 import { Effect, Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { sameStoryId } from "../reader/GuestLibraryCommand";
@@ -13,6 +13,7 @@ import {
   watchGuestSelection,
 } from "./GuestReadingHost";
 import { AppRoute } from "./Routes";
+import { SafeArea } from "../ui/safeArea";
 
 const OpenGuestLink = Command.make(
   "App.openGuestLink",

@@ -234,7 +234,6 @@ const SettingsView = Native.component({
             status,
             origin,
             loading: true,
-            problem: null,
             signedOutNotice: null,
           }).run(LoadSettings.make({}))
         : $.set({
@@ -252,13 +251,7 @@ const SettingsView = Native.component({
         ? next
         : next.evolve({ status: null, snapshot: null }).run(Start.make({}));
     },
-    Recheck: ($) =>
-      $.evolve({
-        status: null,
-        snapshot: null,
-        problem: null,
-        signingOut: false,
-      }).run(Start.make({})),
+    Recheck: ($) => $.evolve({ signingOut: false }).run(Start.make({})),
     Loaded: ($, { snapshot }) =>
       snapshot.account === $.model.account
         ? $.evolve({ loading: false, problem: null, snapshot })
@@ -268,7 +261,7 @@ const SettingsView = Native.component({
         loading: false,
         problem: message,
       }),
-    Retry: ($) => $.evolve({ problem: null }).run(Start.make({})),
+    Retry: ($) => $.run(Start.make({})),
     AskSignOut: ($) => {
       if ($.model.signingOut) return $;
       const account = $.model.account;
@@ -613,8 +606,8 @@ const SettingsView = Native.component({
                     disabled: model.savingSetting,
                   },
             ),
-          model.savingSetting && loading(h, "Saving setting..."),
           ...pages[model.page](h, model),
+          model.savingSetting && loading(h, "Saving setting..."),
         ),
     ),
 });

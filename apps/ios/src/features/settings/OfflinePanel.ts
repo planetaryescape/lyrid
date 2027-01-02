@@ -145,17 +145,21 @@ const OfflineView = Native.component({
               disabled: true,
               onToggle: () => ({ _tag: "KeepUnread" }),
             }),
-          model.shelf !== null &&
-            h.view
-              .style({ paddingVertical: 14 })
-              .children(
+          h.view
+            .style({
+              paddingVertical: 14,
+              minHeight: 48,
+              justifyContent: "center",
+            })
+            .children(
+              model.shelf !== null &&
                 text(
                   h,
                   summary(model.shelf, model.count),
                   type.subheadline,
                   theme.muted,
                 ),
-              ),
+            ),
           pressCell(h, {
             id: "downloads",
             title: "Downloads",

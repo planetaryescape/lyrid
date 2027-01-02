@@ -600,6 +600,7 @@ const NotesListView = Native.component({
   }),
   model: Schema.Struct({
     loading: Schema.Boolean,
+    reloading: Schema.Boolean,
     loadingMore: Schema.Boolean,
     loaded: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
@@ -643,6 +644,7 @@ const NotesListView = Native.component({
   init: ($) =>
     $.set({
       loading: true,
+      reloading: false,
       loadingMore: false,
       loaded: false,
       problem: null,
@@ -694,12 +696,11 @@ const NotesListView = Native.component({
     props.active && !previous.active ? Message.Returned() : undefined,
   update: {
     Returned: ($) => {
+      if ($.model.loading || $.model.reloading) return $;
       const query = $.model.query.trim();
       const next = $.evolve({
-        loading: true,
+        reloading: true,
         loadingMore: false,
-        problem: null,
-        moreProblem: null,
         searching: query.length >= 2,
       }).run(
         LoadNotes.make({
@@ -716,7 +717,7 @@ const NotesListView = Native.component({
       return query.length >= 2 ? next.run(SearchNotes.make({ query })) : next;
     },
     Load: ($) => {
-      if ($.model.loading) return $;
+      if ($.model.loading || $.model.reloading) return $;
       return $.evolve({
         loading: true,
         problem: null,
@@ -737,6 +738,7 @@ const NotesListView = Native.component({
     Loaded: ($, payload) =>
       $.evolve({
         loading: false,
+        reloading: false,
         loadingMore: false,
         loaded: true,
         problem: null,
@@ -761,14 +763,21 @@ const NotesListView = Native.component({
     LoadFailed: ($, { message, append }) =>
       append
         ? $.evolve({ loadingMore: false, moreProblem: message })
-        : $.evolve({ loading: false, problem: message }),
+        : $.evolve({ loading: false, reloading: false, problem: message }),
     LoadMore: ($) => {
       const hasMore = !(
         $.model.notesDone &&
         $.model.marksDone &&
         $.model.answersDone
       );
-      if (!hasMore || $.model.loading || $.model.loadingMore) return $;
+      if (
+        !hasMore ||
+        $.model.loading ||
+        $.model.reloading ||
+        $.model.loadingMore
+      ) {
+        return $;
+      }
       return $.evolve({
         loadingMore: true,
         moreProblem: null,
@@ -823,6 +832,8 @@ const NotesListView = Native.component({
       $.model.query.trim() === query
         ? $.evolve({
             searching: false,
+            searchedQuery: "",
+            searchHits: [],
             searchProblem: message,
           })
         : $,
@@ -1001,7 +1012,7 @@ const NotesListView = Native.component({
         composeQuote: "",
         composeDraft: "",
         composeProblem: null,
-        loading: true,
+        reloading: true,
       }).run(
         LoadNotes.make({
           notesCursor: null,
@@ -1311,7 +1322,9 @@ const NotesListView = Native.component({
           onPress: Message.SaveNewNote(),
         },
         children: [
-          model.loadingArticles && loading(h, "Loading articles"),
+          model.loadingArticles &&
+            model.articleChoices.length === 0 &&
+            loading(h, "Loading articles"),
           model.articlesProblem !== null &&
             problem(h, model.articlesProblem, {
               onPress: Message.StartCompose(),
@@ -1343,7 +1356,13 @@ const NotesListView = Native.component({
                   })
                   .children(
                     text(h, article.title, { ...type.body, flex: 1 }),
-                    chosen && symbol(h, "checkmark", { size: 15 }),
+                    h.view
+                      .style({
+                        width: 15,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      })
+                      .children(chosen && symbol(h, "checkmark", { size: 15 })),
                   );
               }),
             }),

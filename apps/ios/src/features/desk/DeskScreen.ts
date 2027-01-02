@@ -90,6 +90,7 @@ const Message = UiSchema.TaggedEnum({
   LinkFailed: { message: Schema.String },
   Synced: { notice: Schema.String },
   Retry: {},
+  Resumed: {},
   Done: {},
 });
 
@@ -483,6 +484,7 @@ const Model = Schema.Struct({
   needsTextFor: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   upload: UploadStage,
+  quiet: Schema.Boolean,
 });
 type Model = typeof Model.Type;
 
@@ -511,6 +513,7 @@ const initialModel: Model = {
   needsTextFor: null,
   notice: null,
   upload: UploadStage.Idle(),
+  quiet: false,
 };
 
 const search = (model: Model, changes: Partial<Model>) => {
@@ -518,8 +521,6 @@ const search = (model: Model, changes: Partial<Model>) => {
   return {
     changes: {
       ...changes,
-      offers: [],
-      index: 0,
       finding: true,
       findProblem: null,
       actionProblem: null,
@@ -643,14 +644,30 @@ const DeskView = Native.component({
 }).make({
   init: ($) => $.set(initialModel).run(Start.make({})),
   onPropsChange: (props, previous) =>
-    props.active && !previous.active ? Message.Retry() : undefined,
+    props.active && !previous.active ? Message.Resumed() : undefined,
   update: {
     Started: ($, { status }) => {
       if (status !== "signed_in") {
-        const next = { ...initialModel, status };
+        const next = {
+          ...initialModel,
+          status,
+          query: $.model.query,
+          time: $.model.time,
+          scope: $.model.scope,
+        };
         return $.set(next).run(local(next, {}));
       }
-      const { changes, command } = search($.model, { status });
+      if ($.model.quiet && $.model.status === "signed_in") {
+        const next = $.evolve({ status, quiet: false });
+        return isLink($.model.query)
+          ? next.run(LoadImport.make({}), LoadPreferences.make({}))
+          : next.run(
+              search($.model, { status }).command,
+              LoadImport.make({}),
+              LoadPreferences.make({}),
+            );
+      }
+      const { changes, command } = search($.model, { status, quiet: false });
       return $.evolve(changes).run(
         command,
         LoadImport.make({}),
@@ -888,7 +905,8 @@ const DeskView = Native.component({
         SaveScope.make({ scope: item, previous: $.model.scope }),
       );
     },
-    Retry: ($) => $.run(Start.make({})),
+    Resumed: ($) => $.evolve({ quiet: true }).run(Start.make({})),
+    Retry: ($) => $.evolve({ quiet: false }).run(Start.make({})),
     Done: ($) => $,
   },
   subscriptions: () => [watchUpload((stage) => Message.Uploaded({ stage }))],
@@ -990,7 +1008,9 @@ const DeskView = Native.component({
           onChooseAnother: Message.MenuChosen({ item: "pdf" }),
         });
       }
-      if (model.finding) return loading(h, "Finding an article…");
+      if (model.finding && offer === undefined) {
+        return loading(h, "Finding an article…");
+      }
       if (model.findProblem !== null) {
         return h.view
           .style({ gap: 16 })

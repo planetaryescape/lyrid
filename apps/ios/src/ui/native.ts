@@ -1,4 +1,7 @@
 import { Native } from "@effect/ui-native";
+import { Schema } from "effect";
+import { isFunction } from "../isFunction";
+import { nativeModule } from "./nativeModule";
 import { colorPair } from "./theme";
 
 export interface MenuItem {
@@ -58,6 +61,18 @@ export function sheetSize<Msg>(h: Native.H<Msg>, size: "half" | "full") {
     .style({ position: "absolute", width: 0, height: 0 });
 }
 
+const MeasureBridge = Schema.is(Schema.Struct({ buttonSize: Schema.Unknown }));
+const Measured = Schema.is(
+  Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
+);
+
+function measuredButton(request: Record<string, unknown>) {
+  const found = nativeModule("LyridMeasure");
+  if (!MeasureBridge(found) || !isFunction(found.buttonSize)) return undefined;
+  const sized: unknown = found.buttonSize(request);
+  return Measured(sized) ? sized : undefined;
+}
+
 const Tabs = Native.hostedView<
   {
     readonly items: ReadonlyArray<TabItem>;
@@ -82,17 +97,20 @@ export function nativeButtons<Msg>(
     readonly onSelect?: (id: string) => NoInfer<Msg> | undefined;
   },
 ) {
+  const properties = {
+    items: options.items,
+    look: options.look ?? "glass",
+    ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
+    ink: colorPair("ink"),
+    soft: colorPair("soft"),
+    muted: colorPair("muted"),
+  };
+  const size = measuredButton(properties);
   return Buttons(h)
     .key(options.id)
     .prop("testID", options.id)
-    .props({
-      items: options.items,
-      look: options.look ?? "glass",
-      ...(options.prefix === undefined ? {} : { prefix: options.prefix }),
-      ink: colorPair("ink"),
-      soft: colorPair("soft"),
-      muted: colorPair("muted"),
-    })
+    .props(properties)
+    .style(size === undefined ? {} : { width: size.width, height: size.height })
     .on("activate", ({ id }) => options.onPress?.(id))
     .on("select", ({ id }) => options.onSelect?.(id));
 }

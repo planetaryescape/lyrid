@@ -226,13 +226,30 @@ export function capsuleSearch<M>(
         .style({ flex: 1, minHeight: 44, color: theme.ink, fontSize: 17 }),
       options.value === "" &&
         options.busy !== undefined &&
-        text(h, options.busy, type.caption, theme.muted),
-      options.value !== "" &&
-        iconButton(h, {
-          symbol: "xmark.circle.fill",
-          label: "Clear search",
-          onPress: options.onClear,
-        }),
+        h.view
+          .style({
+            position: "absolute",
+            right: 14,
+            top: 0,
+            bottom: 0,
+            justifyContent: "center",
+          })
+          .children(text(h, options.busy, type.caption, theme.muted)),
+      h.view
+        .style({
+          width: 44,
+          height: 44,
+          alignItems: "center",
+          justifyContent: "center",
+        })
+        .children(
+          options.value !== "" &&
+            iconButton(h, {
+              symbol: "xmark.circle.fill",
+              label: "Clear search",
+              onPress: options.onClear,
+            }),
+        ),
     );
 }
 

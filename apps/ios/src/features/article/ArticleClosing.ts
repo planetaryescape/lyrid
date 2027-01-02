@@ -418,8 +418,12 @@ export function closingSection(
         "A question for you",
         prompts?.question ?? "What would you need to see to change your mind?",
       ),
-      closing.thinking &&
-        text(h, "Thinking alongside you…", type.caption, theme.muted),
+      h.view
+        .style({ minHeight: 16, justifyContent: "center" })
+        .children(
+          closing.thinking &&
+            text(h, "Thinking alongside you…", type.caption, theme.muted),
+        ),
       prompts !== null &&
         prompts.reflectionId !== null &&
         written(h, {

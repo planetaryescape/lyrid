@@ -129,6 +129,7 @@ const DictionaryView = Native.component({
     const trimmed = model.query.trim();
 
     const accountAction = () => {
+      if (model.status === null) return false;
       if (model.status === "signed_out") {
         return quietButton(h, {
           label: "Sign in",
@@ -213,7 +214,13 @@ const DictionaryView = Native.component({
                       { ...type.subheadline, textAlign: "center" },
                       theme.muted,
                     ),
-                    h.view.style({ paddingTop: 6 }).children(accountAction()),
+                    h.view
+                      .style({
+                        paddingTop: 6,
+                        minHeight: 52,
+                        justifyContent: "center",
+                      })
+                      .children(accountAction()),
                   )
                 : emptyState(h, {
                     symbol: "magnifyingglass",

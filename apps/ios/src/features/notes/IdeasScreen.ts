@@ -641,9 +641,9 @@ const IdeasView = Native.component({
   update: {
     Returned: ($) => {
       const target = currentRefOf($.model.graph);
+      const hasMap = $.model.graph !== null && $.model.graph.centre !== null;
       return $.evolve({
-        loading: true,
-        problem: null,
+        ...(hasMap ? {} : { loading: true, problem: null }),
         requestedTarget: target,
         requestedPin: null,
       }).run(LoadIdea.make({ target, pin: null }));
@@ -817,7 +817,6 @@ const IdeasView = Native.component({
       return $.evolve({
         query: value,
         searching: true,
-        searchHits: [],
         searchProblem: null,
       }).run(SearchIdeas.make({ query: trimmed }));
     },
@@ -842,6 +841,8 @@ const IdeasView = Native.component({
       $.model.query.trim() === query
         ? $.evolve({
             searching: false,
+            searchedQuery: "",
+            searchHits: [],
             searchProblem: message,
           })
         : $,
@@ -919,7 +920,6 @@ const IdeasView = Native.component({
         linking: false,
         linkProblem: null,
         connection: null,
-        loading: true,
         requestedTarget: target,
         requestedPin: null,
       }).run(LoadIdea.make({ target, pin: null }));
@@ -970,7 +970,6 @@ const IdeasView = Native.component({
         composePrompt: null,
         composeDraft: "",
         composeProblem: null,
-        loading: true,
         requestedTarget: target,
         requestedPin: pinnedKey,
       }).run(LoadIdea.make({ target, pin: pinnedKey }));
@@ -1260,7 +1259,6 @@ const IdeasView = Native.component({
                 theme.ink,
               ),
             ),
-        model.opening && loading(h, "Opening article"),
         detail.canWrite &&
           h.view
             .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
@@ -1285,6 +1283,7 @@ const IdeasView = Native.component({
             { fontSize: 16 },
             theme.muted,
           ),
+        model.opening && loading(h, "Opening article"),
       ]);
     };
 
@@ -1374,11 +1373,16 @@ const IdeasView = Native.component({
           ),
       );
 
-    const results = () =>
-      h.view.style({ gap: 14 }).children(
+    const results = () => {
+      const hits =
+        model.searching ||
+        (model.searchProblem === null && model.searchedQuery === trimmedQuery)
+          ? model.searchHits
+          : [];
+      return h.view.style({ gap: 14 }).children(
         trimmedQuery.length < 2 &&
           text(h, "Type at least two characters.", type.body, theme.muted),
-        model.searching && loading(h, "Finding ideas"),
+        model.searching && hits.length === 0 && loading(h, "Finding ideas"),
         model.searchProblem !== null &&
           problem(h, "Couldn’t search your ideas. Check your connection.", {
             onPress: Message.RetrySearch(),
@@ -1387,25 +1391,26 @@ const IdeasView = Native.component({
           model.searchProblem === null &&
           trimmedQuery.length >= 2 &&
           model.searchedQuery === trimmedQuery &&
-          model.searchHits.length === 0 &&
+          hits.length === 0 &&
           emptyState(h, {
             symbol: "magnifyingglass",
             title: `No results for “${trimmedQuery}”`,
             detail: "Check the spelling, or try other words.",
           }),
-        trimmedQuery.length >= 2 &&
-          !model.searching &&
+        hits.length > 0 &&
           h.view
             .style({ gap: 10 })
             .children(
-              ...model.searchHits.map((hit) =>
+              ...hits.map((hit) =>
                 h.view
                   .key(`hit-${hit.key}`)
                   .style({ flexDirection: "row" })
                   .children(nodeButton(hit)),
               ),
             ),
+        model.searching && hits.length > 0 && loading(h, "Finding ideas"),
       );
+    };
 
     const map = () => {
       if (graph === null || centre === null) {
@@ -1566,13 +1571,13 @@ const IdeasView = Native.component({
           symbol(h, "link", { color: theme.muted }),
           text(h, b.label, idea),
           hairline(h),
-          explanationBlock(),
           deskButton(h, {
             label: linked ? "Remove link" : "Keep this link",
             ...(linked ? { danger: true } : { symbol: "link", primary: true }),
             disabled: model.linking,
             onPress: save,
           }),
+          explanationBlock(),
           model.linking && loading(h, "Saving"),
           model.linkProblem !== null &&
             problem(h, model.linkProblem, { onPress: save }),
@@ -1583,6 +1588,7 @@ const IdeasView = Native.component({
     const history =
       trimmedQuery === "" &&
       (model.history.length > 0 || model.forwardHistory.length > 0);
+    const mapVisible = graph !== null && centre !== null;
 
     return edgeScreen(h).children(
       topBar(h, {
@@ -1631,6 +1637,7 @@ const IdeasView = Native.component({
               }),
             ),
           trimmedQuery === "" &&
+            !mapVisible &&
             model.problem !== null &&
             problem(h, model.problem, {
               onPress: Message.Load({
@@ -1639,6 +1646,15 @@ const IdeasView = Native.component({
               }),
             }),
           trimmedQuery === "" ? map() : results(),
+          trimmedQuery === "" &&
+            mapVisible &&
+            model.problem !== null &&
+            problem(h, model.problem, {
+              onPress: Message.Load({
+                target: model.requestedTarget,
+                pin: model.requestedPin,
+              }),
+            }),
         ),
       compose(),
       connect(),

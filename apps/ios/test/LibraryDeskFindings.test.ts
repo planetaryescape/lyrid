@@ -188,7 +188,10 @@ it.effect("finishing a book archives the book record too", () => {
     calls,
   );
   return Effect.gen(function* () {
-    const play = yield* Play.make(ShelvesScreen, { canGoBack: false });
+    const play = yield* Play.make(ShelvesScreen, {
+      canGoBack: false,
+      active: true,
+    });
     yield* play.fire(labelled("Options for Long book"), "press", press);
     yield* play.fire(labelled("Finish"), "press", press);
     yield* play.fire(labelled("Finish book"), "press", press);
@@ -200,7 +203,10 @@ it.effect("finishing a book archives the book record too", () => {
 it.effect("says when a deleted article's local copy stays", () => {
   const api = account(shelf({}), []);
   return Effect.gen(function* () {
-    const play = yield* Play.make(ShelvesScreen, { canGoBack: false });
+    const play = yield* Play.make(ShelvesScreen, {
+      canGoBack: false,
+      active: true,
+    });
     yield* play.fire(labelled("Options for Long book"), "press", press);
     yield* play.fire(labelled("Delete"), "press", press);
     yield* play.fire(labelled("Delete book"), "press", press);

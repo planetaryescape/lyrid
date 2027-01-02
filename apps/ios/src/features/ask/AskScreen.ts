@@ -18,7 +18,7 @@ import {
   loading,
   problem,
   quietButton,
-  screen,
+  sheetScreen,
   screenScroll,
   text,
   title,
@@ -525,7 +525,7 @@ const AskView = Native.component({
     const signedIn = model.status === "signed_in";
     const canSend = !model.asking && model.draft.trim().length > 0;
 
-    return screen(h).children(
+    return sheetScreen(h).children(
       h.view.style({ paddingTop: 14 }).children(
         topBar(h, {
           title: "Ask your library",
@@ -752,7 +752,9 @@ const AskView = Native.component({
                             .prop("accessibilityLabel", "Stop")
                             .style({
                               minHeight: 44,
+                              minWidth: 52,
                               paddingHorizontal: 8,
+                              alignItems: "center",
                               justifyContent: "center",
                             })
                             .children(
@@ -770,7 +772,9 @@ const AskView = Native.component({
                             .prop("accessibilityLabel", "Ask")
                             .style({
                               minHeight: 44,
+                              minWidth: 52,
                               paddingHorizontal: 8,
+                              alignItems: "center",
                               justifyContent: "center",
                             })
                             .children(
@@ -822,8 +826,11 @@ const AskView = Native.component({
                 ),
               ),
             screenScroll(h, { gap: 16 }).children(
-              model.loadingPast && loading(h, "Loading past conversations…"),
-              model.pastProblem !== null &&
+              model.loadingPast &&
+                model.past.length === 0 &&
+                loading(h, "Loading past conversations…"),
+              model.past.length === 0 &&
+                model.pastProblem !== null &&
                 problem(h, model.pastProblem, { onPress: Message.LoadPast() }),
               !model.loadingPast &&
                 model.pastProblem === null &&
@@ -855,11 +862,17 @@ const AskView = Native.component({
                 });
               }),
               model.pastCursor !== null &&
-                !model.loadingPast &&
                 quietButton(h, {
                   label: "Show more",
                   onPress: Message.LoadMorePast(),
+                  disabled: model.loadingPast,
                 }),
+              model.past.length > 0 &&
+                model.loadingPast &&
+                loading(h, "Loading past conversations…"),
+              model.past.length > 0 &&
+                model.pastProblem !== null &&
+                problem(h, model.pastProblem, { onPress: Message.LoadPast() }),
             ),
           ),
         ),

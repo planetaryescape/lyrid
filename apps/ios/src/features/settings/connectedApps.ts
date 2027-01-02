@@ -195,6 +195,7 @@ export function connectedApps(
               ? `last used ${formatDay(token.lastUsedAt)}`
               : "not used yet";
           return h.view
+            .key(token.id)
             .style({ flexDirection: "row", alignItems: "center", gap: 12 })
             .children(
               cell(h)

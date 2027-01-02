@@ -91,24 +91,22 @@ const View = Native.component({
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     Retry: ($) =>
-      $.evolve({ busy: true, problem: null }).run(
-        Run.make({ change: { _tag: "Load" } }),
-      ),
+      $.evolve({ busy: true }).run(Run.make({ change: { _tag: "Load" } })),
     Unlock: ($) =>
       $.model.busy
         ? $
-        : $.evolve({ busy: true, problem: null }).run(
+        : $.evolve({ busy: true }).run(
             Run.make({ change: { _tag: "Unlock" } }),
           ),
     Remove: ($, { articleId }) =>
       $.model.busy
         ? $
-        : $.evolve({ busy: true, problem: null, chosen: null }).run(
+        : $.evolve({ busy: true, chosen: null }).run(
             Run.make({ change: { _tag: "Remove", articleId } }),
           ),
     Search: ($, { text }) => $.evolve({ search: text }),
     Choose: ($, { articleId }) => $.evolve({ chosen: articleId }),
-    Loaded: ($, { shelf }) => $.evolve({ shelf, busy: false }),
+    Loaded: ($, { shelf }) => $.evolve({ shelf, busy: false, problem: null }),
     Failed: ($, { message }) => $.evolve({ problem: message, busy: false }),
     Open: ($, { articleId }) =>
       $.run(

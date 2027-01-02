@@ -84,6 +84,7 @@ const Model = Schema.Struct({
   arrival: Schema.NullOr(Schema.Finite),
   article: Schema.NullOr(LoadedArticle),
   loading: Schema.Boolean,
+  turning: Schema.NullOr(Schema.Finite),
   unavailable: Schema.NullOr(AccountStatus),
   missing: Schema.Boolean,
   problem: Schema.NullOr(Schema.String),
@@ -131,6 +132,7 @@ const fresh = {
   arrival: null,
   article: null,
   loading: true,
+  turning: null,
   unavailable: null,
   missing: false,
   problem: null,
@@ -297,10 +299,14 @@ const View = Native.component({
   },
   update: {
     Retry: ($) =>
-      $.evolve({ ...fresh }).run(
+      $.evolve({ ...fresh, turning: $.model.turning }).run(
         LoadArticle.make({
           articleId: $.props.articleId,
-          unitIndex: $.model.article?.unitIndex ?? $.props.unit ?? null,
+          unitIndex:
+            $.model.turning ??
+            $.model.article?.unitIndex ??
+            $.props.unit ??
+            null,
         }),
       ),
     Replaced: ($) =>
@@ -321,6 +327,7 @@ const View = Native.component({
         case "Loaded": {
           const loaded = $.evolve({
             loading: false,
+            turning: null,
             article: outcome.article,
             downloaded: outcome.downloaded,
             drafts: { ...outcome.drafts, ...$.model.drafts },
@@ -349,13 +356,33 @@ const View = Native.component({
                 .run(FadeArrival.make({}));
         }
         case "Locked":
-          return $.evolve({ loading: false, locked: true });
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            locked: true,
+          });
         case "Missing":
-          return $.evolve({ loading: false, missing: true });
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            missing: true,
+          });
         case "Unavailable":
-          return $.evolve({ loading: false, unavailable: outcome.status });
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            unavailable: outcome.status,
+          });
         case "Failed":
-          return $.evolve({ loading: false, problem: outcome.message });
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            problem: outcome.message,
+          });
       }
     },
     ArrivalFaded: ($) => $.evolve({ arrival: null }),
@@ -484,9 +511,11 @@ const View = Native.component({
     Turned: ($, { unitIndex }) =>
       $.model.busy
         ? $
-        : $.evolve({ ...fresh }).run(
-            LoadArticle.make({ articleId: $.props.articleId, unitIndex }),
-          ),
+        : $.evolve({
+            ...fresh,
+            article: $.model.article,
+            turning: unitIndex,
+          }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex })),
     Opened: ($, { index }) =>
       $.evolve({
         open: index,

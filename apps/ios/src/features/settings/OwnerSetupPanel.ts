@@ -128,7 +128,12 @@ const SetupView = Native.component({
     }).run(LoadSetup.make({})),
   update: {
     Loaded: ($, { step, next }) => {
-      const loaded = $.evolve({ step, busy: false, failure: null });
+      const loaded = $.evolve({
+        step,
+        busy: false,
+        failure: null,
+        problem: null,
+      });
       if (next === null || next === "Stay") return loaded;
       if (next === "File") {
         return loaded
@@ -148,13 +153,11 @@ const SetupView = Native.component({
       move === null
         ? $.evolve({ failure: message, busy: false })
         : $.evolve({ problem: message, busy: false }),
-    Retry: ($) => $.evolve({ failure: null }).run(LoadSetup.make({})),
+    Retry: ($) => $.run(LoadSetup.make({})),
     Advance: ($, { move, next }) =>
       $.model.busy
         ? $
-        : $.evolve({ busy: true, problem: null }).run(
-            MoveSetup.make({ move, next }),
-          ),
+        : $.evolve({ busy: true }).run(MoveSetup.make({ move, next })),
     Browser: ($, { url }) =>
       $.run(Linking.Open.make({ url }).pipe(Command.asNoop)),
     Chosen: ($) => $,

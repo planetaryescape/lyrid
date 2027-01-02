@@ -5,7 +5,6 @@ import {
   AppState,
   Button,
   Keyboard,
-  SafeArea,
 } from "@effect/ui-native/kit";
 import { Effect, Match, Redacted, Schema, Stream } from "effect";
 import { Command, type Component, Subscription, UiSchema } from "effect/ui";
@@ -27,6 +26,7 @@ import {
   saveMarginNoteResultFields,
   SetParagraphHighlight,
 } from "./MarginNoteCommand";
+import { SheetSafeArea } from "../ui/safeArea";
 
 const PAPER_INK = "#252b22";
 
@@ -631,14 +631,20 @@ const renderLoadedView = EditorDefinition.fragment(
             disabled: isBusy || phase.highlightWrite === "saving",
           },
           onActivate: Message.HighlightToggled(),
-        }).prop("testID", "margin-note-highlight"),
+        })
+          .prop("testID", "margin-note-highlight")
+          .style({ minWidth: 176 }),
       ),
-      phase.highlightWrite === "failed" &&
-        h.text
-          .prop("testID", "margin-note-highlight-failed")
-          .prop("role", "alert")
-          .style({ color: "#8c2d19", fontSize: 15, lineHeight: 21 })
-          .children("Couldn't save the highlight. Try again."),
+      h.view
+        .style({ minHeight: 21, justifyContent: "center" })
+        .children(
+          phase.highlightWrite === "failed" &&
+            h.text
+              .prop("testID", "margin-note-highlight-failed")
+              .prop("role", "alert")
+              .style({ color: "#8c2d19", fontSize: 15, lineHeight: 21 })
+              .children("Couldn't save the highlight. Try again."),
+        ),
       h.text.style({ color: "#252b22", fontSize: 14 }).children("Your note"),
       h.input
         .prop("testID", "margin-note-input")
@@ -664,10 +670,12 @@ const renderLoadedView = EditorDefinition.fragment(
       h.view
         .style({ flexDirection: "row", alignItems: "center", gap: 10 })
         .children(
-          isBusy &&
-            ActivityIndicator(h, {
-              props: { animating: true, color: "#252b22" },
-            }).prop("testID", "margin-note-busy"),
+          h.view.style({ width: 20, alignItems: "center" }).children(
+            isBusy &&
+              ActivityIndicator(h, {
+                props: { animating: true, color: "#252b22" },
+              }).prop("testID", "margin-note-busy"),
+          ),
           h.text
             .prop("testID", "margin-note-status")
             .prop("role", isAlert ? "alert" : "status")
@@ -721,11 +729,15 @@ const renderLoadedView = EditorDefinition.fragment(
                   tint: PAPER_INK,
                 },
                 onActivate: Message.KeepEditing(),
-              }).prop("testID", "margin-note-keep-editing"),
+              })
+                .prop("testID", "margin-note-keep-editing")
+                .style({ minWidth: 120 }),
               Button(h, {
                 props: { label: "Leave without saving", tint: "#8c2d19" },
                 onActivate: Message.ConfirmDiscardAndClose(),
-              }).prop("testID", "margin-note-discard-close"),
+              })
+                .prop("testID", "margin-note-discard-close")
+                .style({ minWidth: 168 }),
             ),
           ),
       h.view.style(BUTTON_ROW_STYLE).children(
@@ -737,7 +749,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Save my draft over the saved note",
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-keep-draft"),
+          })
+            .prop("testID", "margin-note-keep-draft")
+            .style({ minWidth: 128 }),
         isConflict &&
           Button(h, {
             props: {
@@ -747,7 +761,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Use saved version on device",
             },
             onActivate: Message.UseSavedVersion(),
-          }).prop("testID", "margin-note-use-saved"),
+          })
+            .prop("testID", "margin-note-use-saved")
+            .style({ minWidth: 150 }),
         isFailed &&
           Button(h, {
             props: {
@@ -756,7 +772,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Retry saving margin note",
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-retry"),
+          })
+            .prop("testID", "margin-note-retry")
+            .style({ minWidth: 128 }),
         !isFailed &&
           !isConflict &&
           Button(h, {
@@ -767,7 +785,9 @@ const renderLoadedView = EditorDefinition.fragment(
               disabled: !canSaveNow,
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-save"),
+          })
+            .prop("testID", "margin-note-save")
+            .style({ minWidth: 128 }),
         Button(h, {
           props: {
             label: isClosing ? "Saving…" : "Close",
@@ -779,7 +799,9 @@ const renderLoadedView = EditorDefinition.fragment(
             disabled: isClosing,
           },
           onActivate: Message.CloseRequested(),
-        }).prop("testID", "margin-note-close"),
+        })
+          .prop("testID", "margin-note-close")
+          .style({ minWidth: 84 }),
       ),
     );
   },
@@ -1413,7 +1435,7 @@ export const MarginNoteEditor = EditorDefinition.make({
     ];
   },
   view: (h, model) =>
-    SafeArea(h)
+    SheetSafeArea(h)
       .style({ flex: 1, backgroundColor: "#f6f3ec" })
       .children(
         h.scroll

@@ -13,6 +13,7 @@ import {
   Option,
   Ref,
   Schema,
+  Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
 import { Router, RouterStack } from "effect/ui";
@@ -21,7 +22,9 @@ import {
   AccountSessionHost,
   AccountSessionHostLive,
 } from "../src/app/AccountSessionHost";
-import { AppRoot } from "../src/app/AppRoot";
+import { AppRoot, Message } from "../src/app/AppRoot";
+import { Downloads, type DownloadListing } from "../src/downloads/Downloads";
+import { DocumentUpload, UploadStage } from "../src/library/DocumentUpload";
 import { AppRoute } from "../src/app/Routes";
 import { CheckServer, SelectServer } from "../src/app/ServerSelection";
 import { AuthScopeChanged } from "../src/auth/AuthModels";
@@ -856,6 +859,107 @@ it.effect("leaves no old screen behind a tab", () => {
               }),
             ),
         }),
+      ),
+    ),
+    Effect.scoped,
+  );
+});
+
+const signedOutAccount = (): typeof AccountApi.Service => ({
+  ...margin([]),
+  start: Effect.succeed<"signed_out">("signed_out"),
+  account: Effect.succeed(null),
+  signOut: Effect.void,
+  origin: Effect.fail(
+    new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+  ),
+  query: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+  mutation: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+  action: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+});
+
+const accountLayers = Layer.mergeAll(
+  Layer.mock(Downloads, {
+    listing: Effect.succeed<DownloadListing>({ _tag: "NoAccount" }),
+    drafts: () => Effect.succeed({}),
+    remove: () => Effect.void,
+  }),
+  Layer.succeed(DocumentUpload, {
+    changes: Stream.make(UploadStage.Idle()),
+    choose: Effect.void,
+    cancel: Effect.void,
+  }),
+);
+
+const tabBar = (selected: string) =>
+  Locator.make("tab bar", (root) =>
+    Locator.elements(root)
+      .filter((node) => node.props?.selected === selected)
+      .slice(-1),
+  );
+
+const deskSearch = Locator.make("desk search", (root) =>
+  Locator.elements(root).filter(
+    (node) => node.props?.placeholder === "A topic, or paste a link",
+  ),
+);
+
+it.effect("keeps visited tab screens and their state across switches", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    yield* play.fire(deskSearch, "input", { value: "compilers" });
+    yield* TestHost.settle;
+    yield* play.fire(tabBar("Runtime"), "select", { id: "Shelves" });
+    yield* TestHost.settle;
+    expect(play.root.model()?.visited).toEqual(["Runtime", "Shelves"]);
+    expect(play.root.text()).toContain("You’re signed out.");
+    expect(play.root.get(deskSearch).props?.value).toBe("compilers");
+    yield* play.fire(tabBar("Shelves"), "select", { id: "Runtime" });
+    yield* TestHost.settle;
+    expect(play.root.get(deskSearch).props?.value).toBe("compilers");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        accountLayers,
+        Layer.succeed(AccountApi, signedOutAccount()),
+      ),
+    ),
+    Effect.scoped,
+  );
+});
+
+it.effect("drops kept tabs when the account changes", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    yield* play.fire(tabBar("Runtime"), "select", { id: "Shelves" });
+    yield* TestHost.settle;
+    expect(play.root.text()).toContain("You’re signed out.");
+    play.root.send(Message.AccountChanged({ account: "first" }));
+    yield* TestHost.settle;
+    play.root.send(Message.AccountChanged({ account: "second" }));
+    yield* TestHost.settle;
+    expect(play.root.model()?.visited).toEqual(["Shelves"]);
+    expect(play.root.text()).not.toContain("You’re signed out.");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        accountLayers,
+        Layer.succeed(AccountApi, signedOutAccount()),
       ),
     ),
     Effect.scoped,

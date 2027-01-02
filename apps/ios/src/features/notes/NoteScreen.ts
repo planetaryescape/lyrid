@@ -403,8 +403,17 @@ const NoteView = Native.component({
     const busy = model.saving || model.deleting;
     const trimmed = model.draft.trim();
     const changed = trimmed !== model.savedText.trim();
-    const note = model.note;
+    const note =
+      model.note !== null && model.note._id === h.props.noteId
+        ? model.note
+        : null;
     const article = model.header?.article ?? null;
+    const status = () => {
+      if (model.saving) return loading(h, "Saving…");
+      if (model.deleting) return loading(h, "Deleting…");
+      if (model.justSaved) return text(h, "Saved.", type.caption, theme.muted);
+      return false;
+    };
 
     const barMessage = (id: string) => {
       if (id === "cancel") return Message.Back();
@@ -473,7 +482,7 @@ const NoteView = Native.component({
                 paddingVertical: 12,
               })
               .children(
-                model.loading && loading(h, "Loading note"),
+                model.loading && note === null && loading(h, "Loading note"),
                 model.problem !== null &&
                   problem(h, model.problem, {
                     onPress: Message.Load({ noteId: h.props.noteId }),
@@ -513,23 +522,9 @@ const NoteView = Native.component({
                   note.selectedText !== "" &&
                   quoteText(h, note.selectedText, 3),
                 note !== null &&
-                  model.actionProblem !== null &&
-                  problem(
-                    h,
-                    model.actionProblem,
-                    model.lastFailedAction === null
-                      ? undefined
-                      : {
-                          onPress:
-                            model.lastFailedAction === "save"
-                              ? Message.Save()
-                              : Message.DeleteDecision({ confirmed: true }),
-                          disabled: busy,
-                        },
-                  ),
-                model.saving && loading(h, "Saving…"),
-                model.deleting && loading(h, "Deleting…"),
-                model.justSaved && text(h, "Saved.", type.caption, theme.muted),
+                  h.view
+                    .style({ minHeight: 44, justifyContent: "center" })
+                    .children(status()),
                 note !== null &&
                   h.input
                     .key("draft")
@@ -551,6 +546,21 @@ const NoteView = Native.component({
                       color: theme.ink,
                       textAlignVertical: "top",
                     }),
+                note !== null &&
+                  model.actionProblem !== null &&
+                  problem(
+                    h,
+                    model.actionProblem,
+                    model.lastFailedAction === null
+                      ? undefined
+                      : {
+                          onPress:
+                            model.lastFailedAction === "save"
+                              ? Message.Save()
+                              : Message.DeleteDecision({ confirmed: true }),
+                          disabled: busy,
+                        },
+                  ),
                 note !== null &&
                   h.view
                     .key("tools")

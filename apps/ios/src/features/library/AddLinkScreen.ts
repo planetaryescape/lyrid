@@ -16,7 +16,7 @@ import {
   loading,
   problem,
   quietButton,
-  screen,
+  sheetScreen,
   screenScroll,
   text,
   textButton,
@@ -212,7 +212,7 @@ const AddView = Native.component({
           color: theme.ink,
           fontSize: 17,
         });
-    return screen(h).children(
+    return sheetScreen(h).children(
       sheetBar(h, {
         title: "Add an article",
         cancel: {

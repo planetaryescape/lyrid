@@ -1,11 +1,12 @@
 import type { Native } from "@effect/ui-native";
-import { Pressable, SafeArea } from "@effect/ui-native/kit";
+import { Pressable } from "@effect/ui-native/kit";
 import { symbol, text } from "../../ui/pieces";
 import { type MenuSection, nativeButtons } from "../../ui/native";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
 import type { LoadedArticle } from "./ArticleData";
 import { Message } from "./ArticleMessage";
+import { SafeArea } from "../../ui/safeArea";
 
 interface BarState {
   readonly article: LoadedArticle;

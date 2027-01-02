@@ -19,6 +19,22 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
     self.factory = factory
     let window = UIWindow(windowScene: windowScene)
     self.window = window
+    let theme = UserDefaults.standard.string(forKey: "deskTheme") ?? "auto"
+    let pages: [String: UIColor] = [
+      "paper": UIColor(red: 0xfa / 255.0, green: 0xf8 / 255.0, blue: 0xf5 / 255.0, alpha: 1),
+      "sepia": UIColor(red: 0xf3 / 255.0, green: 0xea / 255.0, blue: 0xd8 / 255.0, alpha: 1),
+      "snow": .white,
+      "dusk": UIColor(red: 0x34 / 255.0, green: 0x30 / 255.0, blue: 0x2c / 255.0, alpha: 1),
+      "night": UIColor(red: 0x20 / 255.0, green: 0x1d / 255.0, blue: 0x1b / 255.0, alpha: 1),
+      "ink": UIColor(red: 0x0e / 255.0, green: 0x10 / 255.0, blue: 0x14 / 255.0, alpha: 1),
+    ]
+    let background = pages[theme] ?? .systemBackground
+    window.backgroundColor = background
+    switch theme {
+    case "auto": window.overrideUserInterfaceStyle = .unspecified
+    case "dusk", "night", "ink": window.overrideUserInterfaceStyle = .dark
+    default: window.overrideUserInterfaceStyle = .light
+    }
     factory.startReactNative(
       withModuleName: "LyridEffect",
       in: window,
@@ -27,6 +43,10 @@ final class EffectSceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowS
       ],
       connectionOptions: connectionOptions
     )
+    window.rootViewController?.view.backgroundColor = background
+    DispatchQueue.main.async { [weak window] in
+      window?.rootViewController?.view.backgroundColor = background
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

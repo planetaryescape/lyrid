@@ -47,12 +47,32 @@ import { ServerScreen } from "./ServerScreen";
 import type { CheckServer, SelectServer } from "./ServerSelection";
 import type { RetrySavedServer, SavedServerHost } from "./SavedServerHost";
 import { SignInRoute } from "./SignInRoute";
-import { LoadTheme, theme, ThemeName, themeChanges } from "../ui/theme";
+import {
+  LoadTheme,
+  currentTheme,
+  theme,
+  ThemeName,
+  themeChanges,
+} from "../ui/theme";
+import { Insets, insets, refreshInsets } from "../ui/insets";
+import { watchAccountKey } from "./AccountWatch";
 
-const Message = UiSchema.TaggedEnum({
+const TabRoute = Schema.Literals(["Runtime", "Shelves", "Notes"]);
+type TabRoute = typeof TabRoute.Type;
+const isTabRoute = Schema.is(TabRoute);
+const fill = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+} as const;
+
+export const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
   Resized: { wide: Schema.Boolean },
   Themed: { theme: ThemeName },
+  AccountChanged: { account: Schema.NullOr(Schema.String) },
   SheetClosed: {},
 });
 
@@ -81,6 +101,13 @@ const fullWidthRoutes: ReadonlyArray<string> = [
   "GuestReader",
 ];
 
+const rootTabOf = (
+  stack: ReadonlyArray<{ readonly route: { readonly _tag: string } }>,
+): TabRoute | null => {
+  const tag = stack[0]?.route._tag;
+  return tag !== undefined && isTabRoute(tag) ? tag : null;
+};
+
 export const AppRoot = Native.component({
   name: "AppRoot",
   props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
@@ -89,24 +116,53 @@ export const AppRoot = Native.component({
     wide: Schema.Boolean,
     theme: ThemeName,
     looks: Schema.Record(Schema.String, ThemeName),
+    insets: Insets,
+    visited: Schema.Array(TabRoute),
+    incarnation: Schema.Int,
+    account: Schema.NullOr(Schema.String),
+    accountKnown: Schema.Boolean,
   }),
   message: Message,
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
+  init: ($) => {
+    const initial = rootTabOf($.props.stack);
+    return $.set({
       stack: $.props.stack,
       wide: false,
-      theme: "auto",
+      theme: currentTheme(),
       looks: {},
-    }).run(LoadTheme.make().pipe(Command.asNoop)),
+      insets: insets(),
+      visited: initial === null ? [] : [initial],
+      incarnation: 0,
+      account: null,
+      accountKnown: false,
+    }).run(LoadTheme.make().pipe(Command.asNoop));
+  },
   update: {
-    Navigated: ($, { navigation }) =>
-      $.evolve({
-        stack: RouterStack.follow(AppRoute, $.model.stack, navigation),
-      }),
-    Resized: ($, { wide }) => $.evolve({ wide }),
+    Navigated: ($, { navigation }) => {
+      const stack = RouterStack.follow(AppRoute, $.model.stack, navigation);
+      const tag = rootTabOf(stack);
+      const visited =
+        tag === null || $.model.visited.includes(tag)
+          ? $.model.visited
+          : [...$.model.visited, tag];
+      return $.evolve({ stack, visited });
+    },
+    Resized: ($, { wide }) => $.evolve({ wide, insets: refreshInsets() }),
     SheetClosed: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    AccountChanged: ($, { account }) => {
+      if (!$.model.accountKnown) {
+        return $.evolve({ account, accountKnown: true });
+      }
+      if ($.model.account === account) return $;
+      const tag = rootTabOf($.model.stack);
+      return $.evolve({
+        account,
+        visited: tag === null ? [] : [tag],
+        incarnation: $.model.incarnation + 1,
+      });
+    },
     Themed: ($, { theme: next }) =>
       next === $.model.theme
         ? $
@@ -130,8 +186,14 @@ export const AppRoot = Native.component({
       Message.Resized({ wide: window.width >= 700 && window.height >= 600 }),
     ),
     themeChanges((name) => Message.Themed({ theme: name })),
+    watchAccountKey("app-account", (account) =>
+      Message.AccountChanged({ account }),
+    ),
   ],
-  view: (h, { stack: entries, wide, theme: chosen, looks }) => {
+  view: (
+    h,
+    { stack: entries, wide, theme: chosen, looks, visited, incarnation },
+  ) => {
     const top = entries[entries.length - 1];
     const presented =
       entries.length > 1 &&
@@ -141,196 +203,268 @@ export const AppRoot = Native.component({
     const [first, ...rest] = entries;
     const shown: typeof entries =
       presented === null ? entries : [first, ...rest.slice(0, -1)];
-    const stack = Stack(h, {
-      entries: shown,
-      screen: (
-        screen,
-        entry,
-      ): Native.NoTextInput<
-        never,
-        | Router.Push
-        | Router.Replace
-        | Router.Back
-        | AccountApi
-        | Downloads
-        | DocumentUpload
-        | CheckServer
-        | SelectServer
-        | SavedServerHost
-        | RetrySavedServer
-        | AccountSessionHost
-        | GuestReadingHost
-        | SelectGuestStory
-        | Router.Router
-        | ReadingLibrary
-        | LoadGuestLibrary
-        | OpenGuestStory
-        | SaveGuestText
-        | LoadGuestDocument
-        | LoadMarginNote
-        | SaveMarginNote
-        | SetParagraphHighlight
-        | Router.Retry
-      > => {
-        const canGoBack = entries[0].id !== entry.id;
-        const active = entries[entries.length - 1]?.id === entry.id;
-        const view = AppRoute.match(entry.route, {
-          Runtime: () => DeskScreen(screen, { key: "desk", props: { active } }),
-          Build: () => BuildScreen(screen, { key: "build" }),
-          Server: ({ search }) =>
-            ServerScreen(screen, {
-              key: "server",
-              props: { canGoBack, toSignIn: search.signIn === true },
-            }),
-          SignIn: () =>
-            SignInRoute(screen, { key: "sign-in", props: { canGoBack } }),
-          GuestLibrary: () =>
-            GuestLibraryRoute(screen, {
-              key: "guest-library-route",
-              props: { canGoBack, active },
-            }),
-          GuestReader: () =>
-            GuestReaderRoute(screen, {
-              key: "guest-reader-route",
-              props: { canGoBack, active },
-            }),
-          Shelves: () =>
-            ShelvesScreen(screen, { key: "shelves", props: { canGoBack } }),
-          Downloads: () =>
-            DownloadsScreen(screen, {
-              key: "downloads",
-              props: { canGoBack, active },
-            }),
-          AddLink: ({ search }) =>
-            AddLinkScreen(screen, {
-              key: "addLink",
-              props: { ...search, canGoBack },
-            }),
-          Article: ({ params: { articleId }, search }) =>
-            ArticleScreen(screen, {
-              key: `article-${articleId}`,
-              props: { ...search, articleId, canGoBack, active },
-            }),
-          ArticleAsk: ({ params: { articleId }, search }) =>
-            ArticleAskScreen(screen, {
-              key: `articleAsk-${articleId}`,
-              props: { ...search, articleId, canGoBack },
-            }),
-          ArticleMargin: ({ params: { articleId }, search }) =>
-            ArticleMarginScreen(screen, {
-              key: `articleMargin-${articleId}`,
-              props: { ...search, articleId, canGoBack, active },
-            }),
-          ArticleReflect: ({ params: { articleId } }) =>
-            ArticleReflectScreen(screen, {
-              key: `articleReflect-${articleId}`,
-              props: { articleId, canGoBack },
-            }),
-          ArticleShare: ({ params: { articleId } }) =>
-            ArticleShareScreen(screen, {
-              key: `articleShare-${articleId}`,
-              props: { articleId, canGoBack },
-            }),
-          ArticleListen: ({ params: { articleId } }) =>
-            ArticleListenScreen(screen, {
-              key: `articleListen-${articleId}`,
-              props: { articleId, canGoBack },
-            }),
-          Ask: () => AskScreen(screen, { key: "ask", props: { canGoBack } }),
-          Notes: () =>
-            NotesScreen(screen, { key: "notes", props: { canGoBack, active } }),
-          Note: ({ params: { noteId } }) =>
-            NoteScreen(screen, {
-              key: `note-${noteId}`,
-              props: { noteId, canGoBack },
-            }),
-          Ideas: () =>
-            IdeasScreen(screen, { key: "ideas", props: { canGoBack } }),
-          Bible: () =>
-            BibleScreen(screen, { key: "bible", props: { canGoBack } }),
-          ReadingRoom: () =>
-            ReadingRoomScreen(screen, {
-              key: "readingRoom",
-              props: { canGoBack },
-            }),
-          Dictionary: () =>
-            DictionaryScreen(screen, {
-              key: "dictionary",
-              props: { canGoBack },
-            }),
-          Sources: () =>
-            SourcesScreen(screen, {
-              key: "sources",
-              props: { canGoBack, active },
-            }),
-          Settings: () =>
-            SettingsScreen(screen, {
-              key: "settings",
-              props: { canGoBack, active },
-            }),
+    const rootTag = rootTabOf(entries);
+    const pageEntry = shown[shown.length - 1] ?? first;
+    const stackEntries =
+      rootTag === null || first === undefined
+        ? shown
+        : shown.filter((entry) => entry.id !== first.id);
+    const tabVisible = rootTag !== null && stackEntries.length === 0;
+    const tabActive = tabVisible && presented === null;
+    const pageTag = pageEntry?.route._tag ?? "Runtime";
+    const tabbed = pageEntry !== undefined && !barless.includes(pageTag);
+    const sidebar = wide && tabbed;
+    const below =
+      pageEntry === undefined
+        ? entries
+        : entries.slice(0, entries.indexOf(pageEntry) + 1);
+    const current =
+      below
+        .filter((item) => tabs.some(({ tag }) => tag === item.route._tag))
+        .at(-1)?.route._tag ?? "Runtime";
+    const depth = Math.max(0, below.length - 1);
+    const drawEntry = (
+      screen: Native.H<never>,
+      entry: (typeof entries)[number],
+    ): Native.NoTextInput<
+      never,
+      | Router.Push
+      | Router.Replace
+      | Router.Back
+      | AccountApi
+      | Downloads
+      | DocumentUpload
+      | CheckServer
+      | SelectServer
+      | SavedServerHost
+      | RetrySavedServer
+      | AccountSessionHost
+      | GuestReadingHost
+      | SelectGuestStory
+      | Router.Router
+      | ReadingLibrary
+      | LoadGuestLibrary
+      | OpenGuestStory
+      | SaveGuestText
+      | LoadGuestDocument
+      | LoadMarginNote
+      | SaveMarginNote
+      | SetParagraphHighlight
+      | Router.Retry
+    > => {
+      const canGoBack = entries[0].id !== entry.id;
+      const active = entries[entries.length - 1]?.id === entry.id;
+      const view = AppRoute.match(entry.route, {
+        Runtime: () => DeskScreen(screen, { key: "desk", props: { active } }),
+        Build: () => BuildScreen(screen, { key: "build" }),
+        Server: ({ search }) =>
+          ServerScreen(screen, {
+            key: "server",
+            props: { canGoBack, toSignIn: search.signIn === true },
+          }),
+        SignIn: () =>
+          SignInRoute(screen, { key: "sign-in", props: { canGoBack } }),
+        GuestLibrary: () =>
+          GuestLibraryRoute(screen, {
+            key: "guest-library-route",
+            props: { canGoBack, active },
+          }),
+        GuestReader: () =>
+          GuestReaderRoute(screen, {
+            key: "guest-reader-route",
+            props: { canGoBack, active },
+          }),
+        Shelves: () =>
+          ShelvesScreen(screen, {
+            key: "shelves",
+            props: { canGoBack, active },
+          }),
+        Downloads: () =>
+          DownloadsScreen(screen, {
+            key: "downloads",
+            props: { canGoBack, active },
+          }),
+        AddLink: ({ search }) =>
+          AddLinkScreen(screen, {
+            key: "addLink",
+            props: { ...search, canGoBack },
+          }),
+        Article: ({ params: { articleId }, search }) =>
+          ArticleScreen(screen, {
+            key: `article-${articleId}`,
+            props: { ...search, articleId, canGoBack, active },
+          }),
+        ArticleAsk: ({ params: { articleId }, search }) =>
+          ArticleAskScreen(screen, {
+            key: `articleAsk-${articleId}`,
+            props: { ...search, articleId, canGoBack },
+          }),
+        ArticleMargin: ({ params: { articleId }, search }) =>
+          ArticleMarginScreen(screen, {
+            key: `articleMargin-${articleId}`,
+            props: { ...search, articleId, canGoBack, active },
+          }),
+        ArticleReflect: ({ params: { articleId } }) =>
+          ArticleReflectScreen(screen, {
+            key: `articleReflect-${articleId}`,
+            props: { articleId, canGoBack },
+          }),
+        ArticleShare: ({ params: { articleId } }) =>
+          ArticleShareScreen(screen, {
+            key: `articleShare-${articleId}`,
+            props: { articleId, canGoBack },
+          }),
+        ArticleListen: ({ params: { articleId } }) =>
+          ArticleListenScreen(screen, {
+            key: `articleListen-${articleId}`,
+            props: { articleId, canGoBack },
+          }),
+        Ask: () => AskScreen(screen, { key: "ask", props: { canGoBack } }),
+        Notes: () =>
+          NotesScreen(screen, { key: "notes", props: { canGoBack, active } }),
+        Note: ({ params: { noteId } }) =>
+          NoteScreen(screen, {
+            key: `note-${noteId}`,
+            props: { noteId, canGoBack },
+          }),
+        Ideas: () =>
+          IdeasScreen(screen, { key: "ideas", props: { canGoBack } }),
+        Bible: () =>
+          BibleScreen(screen, { key: "bible", props: { canGoBack } }),
+        ReadingRoom: () =>
+          ReadingRoomScreen(screen, {
+            key: "readingRoom",
+            props: { canGoBack },
+          }),
+        Dictionary: () =>
+          DictionaryScreen(screen, {
+            key: "dictionary",
+            props: { canGoBack },
+          }),
+        Sources: () =>
+          SourcesScreen(screen, {
+            key: "sources",
+            props: { canGoBack, active },
+          }),
+        Settings: () =>
+          SettingsScreen(screen, {
+            key: "settings",
+            props: { canGoBack, active },
+          }),
+      });
+      const column = screen.view
+        .key(looks[entry.id] ?? "auto")
+        .style(
+          wide && !fullWidthRoutes.includes(entry.route._tag)
+            ? {
+                flex: 1,
+                width: "100%",
+                maxWidth: readableWidth,
+                alignSelf: "center",
+              }
+            : { flex: 1 },
+        )
+        .children(view);
+      return screen.view
+        .style({ flex: 1, backgroundColor: theme.page })
+        .children(screen.view.style({ flex: 1 }).children(column));
+    };
+    const tabLayer = (tag: TabRoute) => {
+      const active = tabActive && rootTag === tag;
+      const tabScreen = () => {
+        if (tag === "Runtime") {
+          return DeskScreen(h, { key: "desk", props: { active } });
+        }
+        if (tag === "Shelves") {
+          return ShelvesScreen(h, {
+            key: "shelves",
+            props: { canGoBack: false, active },
+          });
+        }
+        return NotesScreen(h, {
+          key: "notes",
+          props: { canGoBack: false, active },
         });
-        const column = screen.view
-          .key(looks[entry.id] ?? "auto")
-          .style(
-            wide && !fullWidthRoutes.includes(entry.route._tag)
-              ? {
-                  flex: 1,
-                  width: "100%",
-                  maxWidth: readableWidth,
-                  alignSelf: "center",
-                }
-              : { flex: 1 },
-          )
-          .children(view);
-        const below = entries.slice(0, entries.indexOf(entry) + 1);
-        const current =
-          below
-            .filter((item) => tabs.some(({ tag }) => tag === item.route._tag))
-            .at(-1)?.route._tag ?? "Runtime";
-        const tabbed = !barless.includes(entry.route._tag);
-        return screen.view
-          .style({
-            flex: 1,
-            backgroundColor: theme.page,
-            flexDirection: tabbed && wide ? "row-reverse" : "column",
-          })
-          .children(
-            screen.view.style({ flex: 1 }).children(column),
-            tabbed &&
-              TabBar(screen, {
-                key: "tabs",
-                props: {
-                  current,
-                  route: entry.route._tag,
-                  depth: below.length - 1,
-                  sidebar: wide,
-                  theme: chosen,
-                },
-              }),
-          );
-      },
-    });
-    return h.view.style({ flex: 1 }).children(
-      stack,
-      presented !== null &&
-        Modal(h, {
-          presentationStyle: "pageSheet",
-          animationType: "slide",
-          allowSwipeDismissal: presented === "Ask",
-          onRequestClose: Message.SheetClosed(),
-        }).children(
-          h.view.style({ flex: 1, backgroundColor: theme.page }).children(
-            presented === "Ask"
-              ? AskScreen(h, { key: "askSheet", props: { canGoBack: true } })
-              : AddLinkScreen(h, {
-                  key: "addLinkSheet",
-                  props: {
-                    ...(top?.route._tag === "AddLink" ? top.route.search : {}),
-                    canGoBack: true,
-                  },
-                }),
-          ),
-        ),
+      };
+      return h.view
+        .key(`tab-${tag}-${incarnation}`)
+        .prop("pointerEvents", active ? "auto" : "none")
+        .prop(
+          "importantForAccessibility",
+          active ? "auto" : "no-hide-descendants",
+        )
+        .prop("accessibilityElementsHidden", !active)
+        .style({
+          ...fill,
+          alignItems: wide ? "center" : "stretch",
+          opacity: active ? 1 : 0,
+        })
+        .children(
+          h.view
+            .style({
+              height: "100%",
+              width: "100%",
+              ...(wide ? { maxWidth: readableWidth } : {}),
+            })
+            .children(tabScreen()),
+        );
+    };
+    const content = h.view.style({ flex: 1 }).children(
+      h.view
+        .key("stack")
+        .style({ flex: 1 })
+        .children(Stack(h, { entries: stackEntries, screen: drawEntry })),
+      h.view
+        .key("tab-host")
+        .prop("pointerEvents", tabVisible ? "auto" : "none")
+        .prop(
+          "importantForAccessibility",
+          tabVisible ? "auto" : "no-hide-descendants",
+        )
+        .prop("accessibilityElementsHidden", !tabVisible)
+        .style({ ...fill, opacity: tabVisible ? 1 : 0 })
+        .children(...visited.map((tag) => tabLayer(tag))),
     );
+    return h.view
+      .style({
+        flex: 1,
+        backgroundColor: theme.page,
+        flexDirection: sidebar ? "row-reverse" : "column",
+      })
+      .children(
+        content,
+        tabbed &&
+          TabBar(h, {
+            key: "tabs",
+            props: {
+              current,
+              route: pageTag,
+              depth,
+              sidebar,
+              theme: chosen,
+            },
+          }),
+        presented !== null &&
+          Modal(h, {
+            presentationStyle: "pageSheet",
+            animationType: "slide",
+            allowSwipeDismissal: presented === "Ask",
+            onRequestClose: Message.SheetClosed(),
+          }).children(
+            h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+              presented === "Ask"
+                ? AskScreen(h, { key: "askSheet", props: { canGoBack: true } })
+                : AddLinkScreen(h, {
+                    key: "addLinkSheet",
+                    props: {
+                      ...(top?.route._tag === "AddLink"
+                        ? top.route.search
+                        : {}),
+                      canGoBack: true,
+                    },
+                  }),
+            ),
+          ),
+      );
   },
 });

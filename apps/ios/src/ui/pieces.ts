@@ -3,13 +3,14 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
-  SafeArea,
   SFSymbol,
   Switch,
 } from "@effect/ui-native/kit";
 import { type BarItem, nativeButtons, sheetSize } from "./native";
 import { actionColor, theme } from "./theme";
+import { insets } from "./insets";
 import { type } from "./type";
+import { SafeArea } from "./safeArea";
 
 /** From the screen edge, so it includes the home indicator. */
 export const tabBarClearance = 130;
@@ -19,6 +20,17 @@ export function screen<M>(h: Native.H<M>) {
 }
 
 /** A screen whose scrolling content runs to the bottom edge; `topBar` keeps the top inset. */
+export function sheetScreen<M>(h: Native.H<M>) {
+  const { bottom, left, right } = insets();
+  return h.view.style({
+    flex: 1,
+    backgroundColor: theme.page,
+    paddingBottom: bottom,
+    paddingLeft: left,
+    paddingRight: right,
+  });
+}
+
 export function edgeScreen<M>(h: Native.H<M>) {
   return h.view.style({ flex: 1, backgroundColor: theme.page });
 }

@@ -65,6 +65,8 @@ export function removal(h: H, model: SourcesModel, name: string) {
         ),
       ),
       model.removalPreviewLoading &&
+        model.removalPreview === null &&
+        model.removalPreviewProblem === null &&
         cell(h).children(loading(h, "Counting articles…")),
       model.removalPreviewProblem !== null &&
         cell(h).children(
@@ -370,7 +372,10 @@ export function sourceList(h: H, model: SourcesModel) {
         onPress: Message.Refresh(),
         disabled: model.loading,
       }),
-    model.loading && snapshot === null && loading(h, "Loading sources…"),
+    model.loading &&
+      snapshot === null &&
+      model.problem === null &&
+      loading(h, "Loading sources…"),
   ];
   if (snapshot === null) return status;
   const feeds = snapshot.feeds;
@@ -411,7 +416,6 @@ export function sourceList(h: H, model: SourcesModel) {
         }),
         model.notice !== null &&
           cell(h).children(text(h, model.notice, type.subheadline)),
-        model.busy && cell(h).children(loading(h, "Working…")),
       ],
     ),
     section(h, { id: "subscriptions", header: "Subscriptions" }, [
@@ -448,5 +452,6 @@ export function sourceList(h: H, model: SourcesModel) {
         onPress: Message.OpenApps(),
       }),
     ]),
+    model.busy && loading(h, "Working…"),
   ];
 }

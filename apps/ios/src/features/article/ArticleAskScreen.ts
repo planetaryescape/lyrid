@@ -951,7 +951,9 @@ const ArticleAskView = Native.component({
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
       }),
       screenScroll(h, { gap: 20 }).children(
-        model.loading && loading(h, "Loading conversations…"),
+        model.loading &&
+          model.articleTitle === null &&
+          loading(h, "Loading conversations…"),
         model.loadProblem !== null &&
           problem(h, model.loadProblem, { onPress: Message.Load() }),
         !model.loading &&
@@ -961,8 +963,7 @@ const ArticleAskView = Native.component({
             symbol: "doc.text",
             title: "This article is no longer in your library.",
           }),
-        !model.loading &&
-          model.loadProblem === null &&
+        model.loadProblem === null &&
           model.articleTitle !== null &&
           h.view.style({ gap: 20 }).children(
             h.view.style(cardStyle()).children(
@@ -994,43 +995,53 @@ const ArticleAskView = Native.component({
                       Message.DraftChanged({ text: value }),
                     )
                     .on("submit", () => Message.SubmitAsk()),
-                  model.asking
-                    ? Pressable(h, {
-                        props: { pressedStyle: { opacity: 0.55 } },
-                        onPress: Message.StopAsk(),
-                      })
-                        .prop("accessible", true)
-                        .prop("role", "button")
-                        .prop("accessibilityLabel", "Stop")
-                        .style({
-                          minHeight: 44,
-                          paddingHorizontal: 8,
-                          justifyContent: "center",
-                        })
-                        .children(text(h, "Stop", type.subheadline, theme.ink))
-                    : Pressable(h, {
-                        props: {
-                          disabled: !canAsk,
-                          pressedStyle: { opacity: 0.55 },
-                        },
-                        onPress: Message.SubmitAsk(),
-                      })
-                        .prop("accessible", true)
-                        .prop("role", "button")
-                        .prop("accessibilityLabel", "Ask")
-                        .style({
-                          minHeight: 44,
-                          paddingHorizontal: 8,
-                          justifyContent: "center",
-                        })
-                        .children(
-                          text(
-                            h,
-                            "Ask",
-                            type.button,
-                            canAsk ? theme.ink : theme.muted,
-                          ),
-                        ),
+                  h.view
+                    .style({
+                      width: 56,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    })
+                    .children(
+                      model.asking
+                        ? Pressable(h, {
+                            props: { pressedStyle: { opacity: 0.55 } },
+                            onPress: Message.StopAsk(),
+                          })
+                            .prop("accessible", true)
+                            .prop("role", "button")
+                            .prop("accessibilityLabel", "Stop")
+                            .style({
+                              minHeight: 44,
+                              paddingHorizontal: 8,
+                              justifyContent: "center",
+                            })
+                            .children(
+                              text(h, "Stop", type.subheadline, theme.ink),
+                            )
+                        : Pressable(h, {
+                            props: {
+                              disabled: !canAsk,
+                              pressedStyle: { opacity: 0.55 },
+                            },
+                            onPress: Message.SubmitAsk(),
+                          })
+                            .prop("accessible", true)
+                            .prop("role", "button")
+                            .prop("accessibilityLabel", "Ask")
+                            .style({
+                              minHeight: 44,
+                              paddingHorizontal: 8,
+                              justifyContent: "center",
+                            })
+                            .children(
+                              text(
+                                h,
+                                "Ask",
+                                type.button,
+                                canAsk ? theme.ink : theme.muted,
+                              ),
+                            ),
+                    ),
                 ),
               model.askProblem !== null &&
                 problem(
@@ -1055,7 +1066,9 @@ const ArticleAskView = Native.component({
                   paddingHorizontal: 16,
                 }),
                 h.view.style(cardStyle()).children(
-                  model.summarising
+                  model.summarising &&
+                    model.summaryThesis === null &&
+                    model.summaryGist === null
                     ? loading(h, "Reading")
                     : h.view.style({ gap: 12 }).children(
                         model.summaryThesis !== null &&
@@ -1074,6 +1087,7 @@ const ArticleAskView = Native.component({
                           textButton(h, {
                             label:
                               model.summaryGist === null ? "Summarise" : "Redo",
+                            disabled: model.summarising,
                             onPress: Message.Summarise(),
                           }),
                       ),
@@ -1239,35 +1253,43 @@ const ArticleAskView = Native.component({
                             .on("submit", () =>
                               Message.SubmitFollowUp({ threadId: thread._id }),
                             ),
-                          busy
-                            ? ActivityIndicator(h, {
-                                props: { color: theme.muted },
-                              })
-                            : Pressable(h, {
-                                props: {
-                                  disabled: !canFollowUp,
-                                  pressedStyle: { opacity: 0.55 },
-                                },
-                                onPress: Message.SubmitFollowUp({
-                                  threadId: thread._id,
-                                }),
-                              })
-                                .prop("accessible", true)
-                                .prop("role", "button")
-                                .prop("accessibilityLabel", "Ask follow-up")
-                                .style({
-                                  minHeight: 44,
-                                  paddingHorizontal: 8,
-                                  justifyContent: "center",
-                                })
-                                .children(
-                                  text(
-                                    h,
-                                    "Ask",
-                                    type.button,
-                                    canFollowUp ? theme.ink : theme.muted,
-                                  ),
-                                ),
+                          h.view
+                            .style({
+                              width: 48,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            })
+                            .children(
+                              busy
+                                ? ActivityIndicator(h, {
+                                    props: { color: theme.muted },
+                                  })
+                                : Pressable(h, {
+                                    props: {
+                                      disabled: !canFollowUp,
+                                      pressedStyle: { opacity: 0.55 },
+                                    },
+                                    onPress: Message.SubmitFollowUp({
+                                      threadId: thread._id,
+                                    }),
+                                  })
+                                    .prop("accessible", true)
+                                    .prop("role", "button")
+                                    .prop("accessibilityLabel", "Ask follow-up")
+                                    .style({
+                                      minHeight: 44,
+                                      paddingHorizontal: 8,
+                                      justifyContent: "center",
+                                    })
+                                    .children(
+                                      text(
+                                        h,
+                                        "Ask",
+                                        type.button,
+                                        canFollowUp ? theme.ink : theme.muted,
+                                      ),
+                                    ),
+                            ),
                         ),
                       model.followUpProblem !== null &&
                         problem(h, model.followUpProblem),

@@ -517,10 +517,12 @@ export const GuestLibraryScreen = Native.component({
                     gap: 10,
                   })
                   .children(
-                    retrying &&
-                      ActivityIndicator(h, {
-                        props: { animating: true, color: theme.muted },
-                      }).prop("testID", "guest-library-retrying-indicator"),
+                    h.view.style({ width: 20, alignItems: "center" }).children(
+                      retrying &&
+                        ActivityIndicator(h, {
+                          props: { animating: true, color: theme.muted },
+                        }).prop("testID", "guest-library-retrying-indicator"),
+                    ),
                     text(
                       h,
                       guestLibraryFailureText[reason],
@@ -535,7 +537,9 @@ export const GuestLibraryScreen = Native.component({
                   label: retrying ? "Trying again…" : "Try again",
                   disabled: retrying,
                   onPress: Message.Refresh(),
-                }).prop("testID", "guest-library-retry"),
+                })
+                  .prop("testID", "guest-library-retry")
+                  .style({ minWidth: 150 }),
               ),
             Loaded: ({ stories: redactedStories }) => {
               const allStories = Redacted.value(redactedStories);
@@ -614,7 +618,9 @@ export const GuestLibraryScreen = Native.component({
                       label: isSyncing ? "Refreshing…" : "Refresh",
                       disabled: isSyncing,
                       onPress: Message.Refresh(),
-                    }).prop("testID", "guest-library-refresh"),
+                    })
+                      .prop("testID", "guest-library-refresh")
+                      .style({ minWidth: 120 }),
                   ),
                 allStories.length > 0 &&
                   visibleStories.length === 0 &&

@@ -7,7 +7,6 @@ import {
   Button,
   Modal,
   Pressable,
-  SafeArea,
   VirtualList,
 } from "@effect/ui-native/kit";
 import {
@@ -49,6 +48,7 @@ import {
 } from "./appearance/ReadingAppearance";
 import { ReadingAppearancePanel } from "./appearance/ReadingAppearancePanel";
 import { ReadingAppearanceSession } from "./appearance/ReadingAppearanceSession";
+import { SafeArea, SheetSafeArea } from "../ui/safeArea";
 
 const PAPER_INK = "#252b22";
 const CODE_MIN_WIDTH = 280;
@@ -689,7 +689,12 @@ function renderSelectionBar(
       h.text
         .prop("testID", "guest-reader-selection-excerpt")
         .prop("numberOfLines", 2)
-        .style({ color: "#5e6659", fontSize: 14, lineHeight: 20 })
+        .style({
+          color: "#5e6659",
+          fontSize: 14,
+          lineHeight: 20,
+          minHeight: 40,
+        })
         .children(excerpt),
       h.view
         .style({
@@ -719,6 +724,11 @@ function renderSelectionBar(
     );
 }
 
+function marginNoteCountLabel(count: number) {
+  if (count === 0) return "";
+  return count === 1 ? "1 margin note" : `${count} margin notes`;
+}
+
 function renderRecoveryActions(
   h: Native.H<ReaderMessage>,
   retrying: boolean,
@@ -734,7 +744,9 @@ function renderRecoveryActions(
           disabled: retrying,
         },
         onActivate: Message.RetryLoad(),
-      }).prop("testID", "guest-reader-retry"),
+      })
+        .prop("testID", "guest-reader-retry")
+        .style({ minWidth: 150 }),
       showBack &&
         Button(h, {
           props: {
@@ -1251,8 +1263,13 @@ export const GuestReaderScreen = ReaderDefinition.make({
     const showBack = h.props.canGoBack !== false;
     const loaded = model.loadState._tag === "Loaded";
     const palette = readingPalette(model.appearance.theme, model.systemScheme);
-    const page = loaded ? palette.page : "#f6f3ec";
-    const ink = loaded ? palette.ink : PAPER_INK;
+    const dark =
+      model.appearance.theme === "dusk" ||
+      model.appearance.theme === "night" ||
+      model.appearance.theme === "ink" ||
+      (model.appearance.theme === "auto" && model.systemScheme === "dark");
+    const page = loaded || dark ? palette.page : "#f6f3ec";
+    const ink = loaded || dark ? palette.ink : PAPER_INK;
 
     return SafeArea(h)
       .style({ flex: 1, backgroundColor: page })
@@ -1268,30 +1285,34 @@ export const GuestReaderScreen = ReaderDefinition.make({
             borderBottomColor: "#d8d2c5",
           })
           .children(
-            showBack &&
-              Button(h, {
-                props: {
-                  label: "Downloads",
-                  bezel: "plain",
-                  tint: ink,
-                  accessibilityLabel: "Back to downloads",
-                },
-                onActivate: Message.HeaderBackPressed(),
-              }).prop("testID", "guest-reader-back"),
+            h.view.style({ minWidth: 44 }).children(
+              showBack &&
+                Button(h, {
+                  props: {
+                    label: "Downloads",
+                    bezel: "plain",
+                    tint: ink,
+                    accessibilityLabel: "Back to downloads",
+                  },
+                  onActivate: Message.HeaderBackPressed(),
+                }).prop("testID", "guest-reader-back"),
+            ),
             h.text
               .prop("testID", "guest-reader-offline-badge")
               .style({ color: ink, fontSize: 13 })
               .children("On this device"),
-            loaded &&
-              Button(h, {
-                props: {
-                  label: "Aa",
-                  bezel: "plain",
-                  tint: ink,
-                  accessibilityLabel: "Reading style",
-                },
-                onActivate: Message.AppearanceOpened(),
-              }).prop("testID", "guest-reader-appearance"),
+            h.view.style({ minWidth: 44, alignItems: "flex-end" }).children(
+              loaded &&
+                Button(h, {
+                  props: {
+                    label: "Aa",
+                    bezel: "plain",
+                    tint: ink,
+                    accessibilityLabel: "Reading style",
+                  },
+                  onActivate: Message.AppearanceOpened(),
+                }).prop("testID", "guest-reader-appearance"),
+            ),
           ),
         ReaderLoadState.match(model.loadState, {
           Loading: () =>
@@ -1341,10 +1362,12 @@ export const GuestReaderScreen = ReaderDefinition.make({
               h.view
                 .style({ flexDirection: "row", alignItems: "center", gap: 10 })
                 .children(
-                  retrying &&
-                    ActivityIndicator(h, {
-                      props: { animating: true, color: "#252b22" },
-                    }).prop("testID", "guest-reader-retrying-indicator"),
+                  h.view.style({ width: 20, alignItems: "center" }).children(
+                    retrying &&
+                      ActivityIndicator(h, {
+                        props: { animating: true, color: "#252b22" },
+                      }).prop("testID", "guest-reader-retrying-indicator"),
+                  ),
                   h.text
                     .prop("testID", "guest-reader-status")
                     .prop("role", "alert")
@@ -1414,15 +1437,10 @@ export const GuestReaderScreen = ReaderDefinition.make({
                       lineHeight: 23,
                     })
                     .children(summary),
-                noteCount > 0 &&
-                  h.text
-                    .prop("testID", "guest-reader-note-count")
-                    .style({ color: ink, fontSize: 13 })
-                    .children(
-                      noteCount === 1
-                        ? "1 margin note"
-                        : `${noteCount} margin notes`,
-                    ),
+                h.text
+                  .prop("testID", "guest-reader-note-count")
+                  .style({ color: ink, fontSize: 13, lineHeight: 18 })
+                  .children(marginNoteCountLabel(noteCount)),
               );
 
             return h.view.style({ flex: 1 }).children(
@@ -1522,7 +1540,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
           })
             .prop("testID", "guest-reader-appearance-modal")
             .children(
-              SafeArea(h)
+              SheetSafeArea(h)
                 .style({ flex: 1, backgroundColor: page })
                 .children(
                   Button(h, {

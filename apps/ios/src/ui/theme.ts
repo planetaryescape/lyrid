@@ -3,6 +3,7 @@ import { Appearance, PlatformColor } from "@effect/ui-native/kit";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command, Subscription } from "effect/ui";
 import { isFunction } from "../isFunction";
+import { nativeModule } from "./nativeModule";
 
 export const ThemeName = Schema.Literals([
   "auto",
@@ -105,8 +106,24 @@ export const palettes = {
 };
 export type ColorName = keyof ReturnType<typeof palette>;
 
-const state = Effect.runSync(SubscriptionRef.make<ThemeName>("auto"));
-let current: ThemeName = "auto";
+const Stored = Schema.is(ThemeName);
+const Bridge = Schema.is(
+  Schema.Struct({
+    current: Schema.Unknown,
+    save: Schema.Unknown,
+  }),
+);
+
+function storedTheme(): ThemeName {
+  const found = nativeModule("LyridTheme");
+  if (!Bridge(found) || !isFunction(found.current)) return "auto";
+  const stored: unknown = found.current();
+  return Stored(stored) ? stored : "auto";
+}
+
+const initialTheme = storedTheme();
+const state = Effect.runSync(SubscriptionRef.make<ThemeName>(initialTheme));
+let current: ThemeName = initialTheme;
 
 export const currentTheme = (): ThemeName => current;
 
@@ -173,14 +190,6 @@ export const actionColor = <A>(
   if (disabled === true) return theme.muted;
   return danger === true ? theme.loud : otherwise;
 };
-
-const Stored = Schema.is(ThemeName);
-const Bridge = Schema.is(
-  Schema.Struct({
-    current: Schema.Unknown,
-    save: Schema.Unknown,
-  }),
-);
 
 const bridge = Native.Device.useSync((device) => {
   const found: unknown = device.module("LyridTheme");

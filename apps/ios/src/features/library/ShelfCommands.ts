@@ -39,6 +39,7 @@ export const loadFields = {
     cursor: Schema.NullOr(Schema.String),
     append: Schema.Boolean,
     partial: Schema.Boolean,
+    counts: Schema.optionalKey(Counts),
   },
   Failed: { message: Schema.String, append: Schema.Boolean },
 };
@@ -56,26 +57,35 @@ export const panelFields = {
 export const PanelResult = UiSchema.TaggedEnum(panelFields);
 
 export class LoadShelf extends Command.Service<LoadShelf>()("Shelves.load", {
-  args: { request: Request },
+  args: { request: Request, counts: Schema.optionalKey(Schema.Boolean) },
   success: Schema.Union([LoadResult.cases.Loaded, LoadResult.cases.Failed]),
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => ({ request }) => {
+    Effect.map(AccountApi, (api) => ({ request, counts }) => {
       const append = request.cursor !== null;
       const wait =
         request.term !== "" && !append
           ? Effect.sleep("350 millis")
           : Effect.void;
       return wait.pipe(
-        Effect.andThen(fetchRows(api, request)),
+        Effect.andThen(
+          Effect.all(
+            [
+              fetchRows(api, request),
+              counts === true ? fetchCounts(api) : Effect.undefined,
+            ],
+            { concurrency: 2 },
+          ),
+        ),
         Effect.match({
-          onSuccess: ({ rows, cursor, partial }) =>
+          onSuccess: ([{ rows, cursor, partial }, loaded]) =>
             LoadResult.Loaded({
               rows,
               cursor,
               append,
               partial: partial === true,
+              ...(loaded === undefined ? {} : { counts: loaded }),
             }),
           onFailure: ({ message }) => LoadResult.Failed({ message, append }),
         }),

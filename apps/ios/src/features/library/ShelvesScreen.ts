@@ -54,6 +54,7 @@ const Message = UiSchema.TaggedEnum({
   Search: { text: Schema.String },
   ByTopic: { byTopic: Schema.Boolean },
   Refresh: {},
+  Resumed: {},
   More: {},
   Options: { id: Schema.String, title: Schema.String },
   Close: {},
@@ -125,14 +126,18 @@ const closed = {
   confirming: null,
 };
 
-const fresh = {
-  ...closed,
-  rows: [],
-  cursor: null,
+const reset = {
   loading: true,
   loadingMore: false,
   refreshing: false,
   problem: null,
+};
+
+const fresh = {
+  ...closed,
+  ...reset,
+  rows: [],
+  cursor: null,
 };
 
 function load(
@@ -142,6 +147,7 @@ function load(
     readonly byTopic: boolean;
   },
   cursor: string | null = null,
+  counts = false,
 ) {
   return LoadShelf.make({
     request: {
@@ -150,8 +156,19 @@ function load(
       byTopic: model.byTopic,
       cursor,
     },
+    ...(counts ? { counts: true } : {}),
   });
 }
+
+const mergeCounts = (
+  current: (typeof Model.Type)["counts"],
+  loaded: (typeof Model.Type)["counts"],
+) => ({
+  upNext: loaded.upNext ?? current.upNext,
+  saved: loaded.saved ?? current.saved,
+  loved: loaded.loved ?? current.loved,
+  finished: loaded.finished ?? current.finished,
+});
 
 const lengths = [null, 5, 10, 20];
 
@@ -165,11 +182,13 @@ const isShelf = Schema.is(Shelf);
 
 const ShelvesView = Native.component({
   name: "ShelvesScreen",
-  props: Schema.Struct({ canGoBack: Schema.Boolean }),
+  props: Schema.Struct({ canGoBack: Schema.Boolean, active: Schema.Boolean }),
   model: Model,
   message: Message,
   restore: false,
 }).make({
+  onPropsChange: (props, previous) =>
+    props.active && !previous.active ? Message.Resumed() : undefined,
   init: ($) =>
     $.set({
       ...fresh,
@@ -187,8 +206,7 @@ const ShelvesView = Native.component({
       undoing: false,
       undoError: null,
     }).run(
-      load({ shelf: "upNext", search: "", byTopic: false }),
-      LoadCounts.make({}),
+      load({ shelf: "upNext", search: "", byTopic: false }, null, true),
       LoadOffline.make({}),
     ),
   update: {
@@ -203,10 +221,14 @@ const ShelvesView = Native.component({
         return $.model.busy
           ? $
           : $.evolve({
-              ...fresh,
+              ...closed,
+              ...reset,
               shelf: item,
               passagesEmpty: false,
-            }).run(load({ ...$.model, shelf: item }), LoadOffline.make({}));
+            }).run(
+              load({ ...$.model, shelf: item }, null, true),
+              LoadOffline.make({}),
+            );
       }
       const minutes = lengths.find((value) => `length-${value}` === item);
       return minutes === undefined ? $ : $.evolve({ limit: minutes });
@@ -232,33 +254,34 @@ const ShelvesView = Native.component({
         undoing: false,
         refreshing: true,
         attempt: $.model.attempt + 1,
-      }).run(load($.model), LoadCounts.make({})),
+      }).run(load($.model, null, true)),
     UndoFailed: ($, { message }) =>
       $.evolve({ undoing: false, undoError: message, refreshing: true }).run(
-        load($.model),
-        LoadCounts.make({}),
+        load($.model, null, true),
       ),
     Observed: ($, { stage }) => $.evolve({ upload: stage }),
     Counted: ($, { counts }) =>
-      $.evolve({
-        counts: {
-          upNext: counts.upNext ?? $.model.counts.upNext,
-          saved: counts.saved ?? $.model.counts.saved,
-          loved: counts.loved ?? $.model.counts.loved,
-          finished: counts.finished ?? $.model.counts.finished,
-        },
-      }),
+      $.evolve({ counts: mergeCounts($.model.counts, counts) }),
     Open: ($, { articleId }) => $.run(article(articleId)),
     Search: ($, { text }) =>
       $.model.busy || text === $.model.search
         ? $
-        : $.evolve({ ...fresh, search: text }).run(
+        : $.evolve({ ...closed, ...reset, search: text }).run(
             load({ ...$.model, search: text }),
           ),
     ByTopic: ($, { byTopic }) =>
       $.model.busy
         ? $
-        : $.evolve({ ...fresh, byTopic }).run(load({ ...$.model, byTopic })),
+        : $.evolve({ ...closed, ...reset, byTopic }).run(
+            load({ ...$.model, byTopic }),
+          ),
+    Resumed: ($) =>
+      $.model.busy || $.model.refreshing
+        ? $
+        : $.evolve({
+            attempt: $.model.attempt + 1,
+            problem: null,
+          }).run(load($.model, null, true), LoadOffline.make({})),
     Refresh: ($) =>
       $.model.busy || $.model.refreshing
         ? $
@@ -267,20 +290,23 @@ const ShelvesView = Native.component({
             loadingMore: false,
             problem: null,
             attempt: $.model.attempt + 1,
-          }).run(load($.model), LoadCounts.make({}), LoadOffline.make({})),
+          }).run(load($.model, null, true), LoadOffline.make({})),
     More: ($) =>
       $.model.loadingMore || $.model.refreshing || $.model.cursor === null
         ? $
         : $.evolve({ loadingMore: true, problem: null }).run(
             load($.model, $.model.cursor),
           ),
-    Loaded: ($, { rows, cursor, append, partial }) => {
+    Loaded: ($, { rows, cursor, append, partial, counts }) => {
       const seen = new Set(append ? $.model.rows.map((item) => item.id) : []);
       return $.evolve({
         rows: [
           ...(append ? $.model.rows : []),
           ...rows.filter((item) => !seen.has(item.id)),
         ],
+        ...(counts === undefined
+          ? {}
+          : { counts: mergeCounts($.model.counts, counts) }),
         cursor,
         loading: false,
         loadingMore: false,
@@ -357,7 +383,7 @@ const ShelvesView = Native.component({
         refreshing: true,
         attempt: $.model.attempt + 1,
         ...undoChange(),
-      }).run(load($.model), LoadCounts.make({}));
+      }).run(load($.model, null, true));
     },
     PanelFailed: ($, { message }) =>
       $.evolve({ busy: false, panelProblem: message }),
@@ -538,6 +564,7 @@ const ShelvesView = Native.component({
           model.problem !== null &&
             problem(h, model.problem, { onPress: Message.Refresh() }),
           model.loading &&
+            model.rows.length === 0 &&
             loading(
               h,
               term === "" ? `Loading ${shelfNames[model.shelf]}` : "Searching",

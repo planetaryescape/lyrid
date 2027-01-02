@@ -728,6 +728,7 @@ const ArticleShareView = Native.component({
       }),
       screenScroll(h, { gap: 20 }).children(
         model.loading &&
+          snapshot === null &&
           h.view
             .style({
               ...sectionCard(),
@@ -757,6 +758,7 @@ const ArticleShareView = Native.component({
             ),
         !model.loading &&
           model.loadProblem === null &&
+          snapshot !== null &&
           links !== null &&
           takenDown &&
           h.view
@@ -769,8 +771,7 @@ const ArticleShareView = Native.component({
                 theme.ink,
               ),
             ),
-        !model.loading &&
-          model.loadProblem === null &&
+        model.loadProblem === null &&
           snapshot !== null &&
           links !== null &&
           !takenDown &&

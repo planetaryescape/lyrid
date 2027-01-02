@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Modal, SafeArea } from "@effect/ui-native/kit";
+import { Modal } from "@effect/ui-native/kit";
 import { Redacted, Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AddTextEvents } from "../intake/AddTextCommand";
@@ -14,6 +14,7 @@ import {
 import { AppRoute } from "./Routes";
 import { nativeButtons } from "../ui/native";
 import { theme } from "../ui/theme";
+import { SafeArea } from "../ui/safeArea";
 
 const Message = UiSchema.TaggedEnum({
   ActiveChanged: { active: Schema.Boolean },

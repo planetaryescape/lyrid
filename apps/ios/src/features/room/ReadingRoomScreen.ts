@@ -1073,7 +1073,10 @@ const ReadingRoomView = Native.component({
       $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
     OpenServer: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
-    AccountState: ($, { status }) => $.evolve({ status, loading: false }),
+    AccountState: ($, { status }) =>
+      status === "signed_in"
+        ? $.evolve({ status })
+        : $.evolve({ status, loading: false }),
     RoomLoaded: (
       $,
       { time, pages, habits, topics, merges, linger, engagement },
@@ -1098,17 +1101,7 @@ const ReadingRoomView = Native.component({
       }),
     SelectPeriod: ($, { period }) => {
       if (!isPeriod(period) || period === $.model.period) return $;
-      return $.evolve({
-        period,
-        loading: true,
-        timeError: null,
-        pagesError: null,
-        habitsError: null,
-        topicsError: null,
-        mergesError: null,
-        lingerError: null,
-        engagementError: null,
-      }).run(makeLoadCommand(period));
+      return $.evolve({ period, loading: true }).run(makeLoadCommand(period));
     },
     SelectMeasure: ($, { measure }) => {
       const idx = Number(measure);
@@ -1118,17 +1111,9 @@ const ReadingRoomView = Native.component({
       });
     },
     Refresh: ($) =>
-      $.evolve({
-        loading: true,
-        timeError: null,
-        pagesError: null,
-        habitsError: null,
-        topicsError: null,
-        mergesError: null,
-        lingerError: null,
-        engagementError: null,
-        mergeError: null,
-      }).run(makeLoadCommand($.model.period)),
+      $.evolve({ loading: true, mergeError: null }).run(
+        makeLoadCommand($.model.period),
+      ),
     ToggleDailyHistory: ($) =>
       $.evolve({ showDailyHistory: !$.model.showDailyHistory }),
     ToggleFeeds: ($) => $.evolve({ showFeeds: !$.model.showFeeds }),
@@ -1280,15 +1265,7 @@ const ReadingRoomView = Native.component({
     DictSummaryFailed: ($, { message }) =>
       $.evolve({ dictLoadingSummary: false, dictSummaryError: message }),
     DictRefresh: ($) =>
-      $.evolve({
-        dictLoadingSummary: true,
-        dictSummaryError: null,
-        dictHeadwordsError: null,
-        dictSensesError: null,
-        dictFallbackError: null,
-        dictSortError: null,
-        dictMonthCountError: null,
-      }).run(makeDictSummaryCommand()),
+      $.evolve({ dictLoadingSummary: true }).run(makeDictSummaryCommand()),
     DictSearchDraftChanged: ($, { text: draft }) => {
       if (utf8ByteLength(draft) > 256) {
         return $.evolve({ dictSearchDraft: draft });
@@ -1300,6 +1277,7 @@ const ReadingRoomView = Native.component({
         dictSearchDraft: draft,
         dictAppliedQuery: draft,
         dictHeadwordCursors: [],
+        dictHeadwords: null,
         dictExpandedWordKey: null,
         dictSenseCursors: [],
         dictSenses: null,
@@ -1324,6 +1302,7 @@ const ReadingRoomView = Native.component({
       return $.evolve({
         dictAppliedQuery: query,
         dictHeadwordCursors: [],
+        dictHeadwords: null,
         dictExpandedWordKey: null,
         dictSenseCursors: [],
         dictSenses: null,
@@ -1347,6 +1326,7 @@ const ReadingRoomView = Native.component({
         dictSearchDraft: "",
         dictAppliedQuery: "",
         dictHeadwordCursors: [],
+        dictHeadwords: null,
         dictExpandedWordKey: null,
         dictSenseCursors: [],
         dictSenses: null,
@@ -1367,6 +1347,7 @@ const ReadingRoomView = Native.component({
       return $.evolve({
         dictSelectedLetter: letter,
         dictHeadwordCursors: [],
+        dictHeadwords: null,
         dictExpandedWordKey: null,
         dictSenseCursors: [],
         dictSenses: null,
@@ -1557,10 +1538,7 @@ const ReadingRoomView = Native.component({
       if ($.model.dictCountingMonth || $.model.dictMonthCursor === null) {
         return $;
       }
-      return $.evolve({
-        dictCountingMonth: true,
-        dictMonthCountError: null,
-      }).run(
+      return $.evolve({ dictCountingMonth: true }).run(
         LoadDictMonthCount.make({
           monthStart: $.model.dictMonthStart,
           monthEnd: $.model.dictMonthEnd,
@@ -1580,7 +1558,7 @@ const ReadingRoomView = Native.component({
       $.evolve({ dictCountingMonth: false, dictMonthCountError: message }),
     DictSortMoreWords: ($) => {
       if ($.model.dictSortingWords) return $;
-      return $.evolve({ dictSortingWords: true, dictSortError: null }).run(
+      return $.evolve({ dictSortingWords: true }).run(
         PrepareDictWords.make({}),
       );
     },
@@ -2061,6 +2039,7 @@ const ReadingRoomView = Native.component({
               ),
             model.loading &&
               model.pages === null &&
+              model.pagesError === null &&
               loading(h, "Estimated pages"),
             !widespreadFailure &&
               model.pagesError !== null &&
@@ -2263,7 +2242,9 @@ const ReadingRoomView = Native.component({
                         theme.ink,
                       ),
                       roomyTextButton(h, {
-                        label: "Review suggestion",
+                        label: model.decidingMerge
+                          ? "Saving your choice"
+                          : "Review suggestion",
                         onPress: Message.ReviewMerge({
                           suggestionId: firstMerge.suggestionId,
                           from: firstMerge.from,
@@ -2271,7 +2252,6 @@ const ReadingRoomView = Native.component({
                         }),
                         disabled: model.decidingMerge,
                       }),
-                      model.decidingMerge && loading(h, "Saving your choice"),
                       model.mergeError !== null && problem(h, model.mergeError),
                     ),
               ]),
@@ -2511,7 +2491,6 @@ const ReadingRoomView = Native.component({
                 ),
               ),
               model.goalSaveError !== null && problem(h, model.goalSaveError),
-              model.savingGoal && loading(h, "Saving goal"),
               model.pages !== null &&
                 model.pages.visible &&
                 h.view
@@ -2529,6 +2508,7 @@ const ReadingRoomView = Native.component({
                       disabled: model.savingGoal,
                     }),
                   ),
+              model.savingGoal && loading(h, "Saving goal"),
             ),
           ),
         ),

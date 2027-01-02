@@ -1193,7 +1193,6 @@ const ArticleMarginView = Native.component({
               onChange: ({ index }) => Message.SetTab({ tab: index }),
             }),
           model.loaded &&
-            !model.loading &&
             model.problem === null &&
             totalCount === 0 &&
             emptyState(h, {

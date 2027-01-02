@@ -1,8 +1,9 @@
 import type { Native } from "@effect/ui-native";
-import { Button, Pressable, SafeArea } from "@effect/ui-native/kit";
+import { Button, Pressable } from "@effect/ui-native/kit";
 import { tabBarClearance } from "../ui/pieces";
 import { theme } from "../ui/theme";
 import { type } from "../ui/type";
+import { SafeArea } from "../ui/safeArea";
 
 export const colors = {
   get paper() {

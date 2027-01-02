@@ -366,7 +366,10 @@ export function renderRoomDictionary<M>(
       onSubmit: actions.onSearchSubmit,
     }),
     searchTooLong && text(h, "Shorten your search.", type.body, theme.ink),
-    model.dictLoadingSummary && loading(h, "Dictionary"),
+    model.dictLoadingSummary &&
+      model.dictSummary === null &&
+      model.dictSummaryError === null &&
+      loading(h, "Dictionary"),
     model.dictSummaryError !== null &&
       problem(h, `Couldn’t load dictionary. ${model.dictSummaryError}`, {
         onPress: actions.onRefresh,
@@ -464,7 +467,10 @@ export function renderRoomDictionary<M>(
         !searchTooLong &&
           model.dictSummary.complete &&
           h.view.style({ gap: 14 }).children(
-            model.dictLoadingHeadwords && loading(h, "Words"),
+            model.dictLoadingHeadwords &&
+              model.dictHeadwords === null &&
+              model.dictHeadwordsError === null &&
+              loading(h, "Words"),
             model.dictHeadwordsError !== null &&
               problem(h, `Couldn’t load words. ${model.dictHeadwordsError}`, {
                 onPress: actions.onRefresh,
@@ -550,7 +556,10 @@ export function renderRoomDictionary<M>(
                         ),
                       expanded &&
                         h.view.style({ gap: 12, paddingVertical: 6 }).children(
-                          model.dictLoadingSenses && loading(h, "Definitions"),
+                          model.dictLoadingSenses &&
+                            model.dictSenses === null &&
+                            model.dictSensesError === null &&
+                            loading(h, "Definitions"),
                           model.dictSensesError !== null &&
                             problem(
                               h,
@@ -670,7 +679,10 @@ export function renderRoomDictionary<M>(
         !searchTooLong &&
           !model.dictSummary.complete &&
           h.view.style({ gap: 14 }).children(
-            model.dictLoadingFallback && loading(h, "Definitions"),
+            model.dictLoadingFallback &&
+              model.dictFallbackPage === null &&
+              model.dictFallbackError === null &&
+              loading(h, "Definitions"),
             model.dictFallbackError !== null &&
               problem(
                 h,
@@ -871,7 +883,10 @@ export function renderDictionarySheets<M>(
       children: [
         model.dictSavedWordNotice !== null &&
           text(h, model.dictSavedWordNotice, type.headline, theme.ink),
-        model.dictLoadingArticles && loading(h, "Loading your articles…"),
+        model.dictLoadingArticles &&
+          model.dictArticles.length === 0 &&
+          model.dictArticlesError === null &&
+          loading(h, "Loading your articles…"),
         model.dictArticlesError !== null &&
           problem(
             h,

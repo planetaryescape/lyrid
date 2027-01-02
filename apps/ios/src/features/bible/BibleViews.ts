@@ -148,8 +148,12 @@ function editionButtonRow(
           ),
           text(h, options.subtitle, type.caption, theme.muted),
         ),
-      options.opening &&
-        ActivityIndicator(h, { props: { color: theme.muted } }),
+      h.view
+        .style({ width: 20, alignItems: "center" })
+        .children(
+          options.opening &&
+            ActivityIndicator(h, { props: { color: theme.muted } }),
+        ),
     );
 }
 
@@ -510,7 +514,6 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
         }),
       ),
     ),
-    model.readingLoading && loading(h, "Loading chapter…"),
     model.readingProblem !== null &&
       h.view.style({ gap: 8 }).children(
         problem(h, model.readingProblem, {
@@ -664,7 +667,11 @@ function renderKept(h: Native.H<BibleMessage>, model: BibleModel) {
     model.keptVerses.length > 0 || model.keptPassages.length > 0;
 
   return h.view.style({ gap: 20 }).children(
-    model.keptLoading && loading(h, "Loading kept passages…"),
+    model.keptLoading &&
+      model.keptVerses.length === 0 &&
+      model.keptPassages.length === 0 &&
+      model.keptProblem === null &&
+      loading(h, "Loading kept passages…"),
     model.keptProblem !== null &&
       problem(h, model.keptProblem, { onPress: BibleMessage.RefreshKept() }),
     !model.keptLoading &&
@@ -910,7 +917,11 @@ function renderStudyDetail(
   model: BibleModel,
   passage: LoadedPassage,
 ) {
-  if (model.studyLoading && model.studyBundle === null) {
+  if (
+    model.studyLoading &&
+    model.studyBundle === null &&
+    model.studyProblem === null
+  ) {
     return loading(h, "Opening the study…");
   }
 
@@ -1322,7 +1333,10 @@ function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
 
     h.view.style({ gap: 8 }).children(
       title(h, "Saved studies", { ...type.headline, paddingHorizontal: 16 }),
-      model.studyListLoading && loading(h, "Loading saved studies…"),
+      model.studyListLoading &&
+        passage.studies.length === 0 &&
+        model.studyListProblem === null &&
+        loading(h, "Loading saved studies…"),
       model.studyListProblem !== null &&
         problem(h, model.studyListProblem, {
           onPress: BibleMessage.RefreshStudies(),

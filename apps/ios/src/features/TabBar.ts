@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Pressable, SafeArea } from "@effect/ui-native/kit";
+import { Pressable } from "@effect/ui-native/kit";
 import { Effect, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../app/Routes";
@@ -7,6 +7,7 @@ import { nativeTabBar, type TabItem } from "../ui/native";
 import { symbol, text } from "../ui/pieces";
 import { theme, ThemeName } from "../ui/theme";
 import { type } from "../ui/type";
+import { SafeArea } from "../ui/safeArea";
 
 export const tabs = [
   { tag: "Runtime", title: "Desk", symbol: "book" },

@@ -55,19 +55,18 @@ export const NotesScreen = Native.component({
             onEmit: () => Message.ShowList(),
           }),
         ),
-      list &&
-        h.view
-          .key("list")
-          .style({ flex: 1 })
-          .children(
-            NotesList(h, {
-              key: "notes-list",
-              props: {
-                canGoBack: h.props.canGoBack,
-                active: h.props.active,
-              },
-              onEmit: () => Message.ShowMap(),
-            }),
-          ),
+      h.view
+        .key("list")
+        .style({ flex: 1, display: list ? "flex" : "none" })
+        .children(
+          NotesList(h, {
+            key: "notes-list",
+            props: {
+              canGoBack: h.props.canGoBack,
+              active: h.props.active && list,
+            },
+            onEmit: () => Message.ShowMap(),
+          }),
+        ),
     ),
 });

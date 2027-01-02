@@ -1,13 +1,5 @@
 import { Native } from "@effect/ui-native";
-import {
-  Context,
-  Effect,
-  Layer,
-  Match,
-  Option,
-  Redacted,
-  Schema,
-} from "effect";
+import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 import { NATIVE_IDENTITY_MODULE_NAME } from "../identity/NativeIdentityTransport";
 import { MAX_IDENTITY_RESPONSE_BYTES } from "../identity/ReaderIdentity";
@@ -55,39 +47,91 @@ type NativeStartRequest = (
   maxBytes: number,
 ) => Promise<unknown>;
 
-interface NativeNoteModule {
-  readonly startNoteMutation: NativeStartRequest;
-  readonly cancelRequest: (requestId: string) => void;
+type NoteKind = "mutation" | "query";
+
+interface NoteBridge {
+  readonly start: NativeStartRequest;
+  readonly cancel: (requestId: string) => void;
 }
 
-interface NativeNoteQueryModule {
-  readonly startNoteQuery: NativeStartRequest;
-  readonly cancelRequest: (requestId: string) => void;
+interface FetchConfiguration {
+  readonly kind: NoteKind;
+  readonly maxRequestBytes: number;
+  readonly maxResponseBytes: number;
+  readonly paths: ReadonlyArray<string>;
+  readonly bridge: (native: unknown) => NoteBridge | undefined;
 }
 
-function isNativeNoteQueryModule(
-  value: unknown,
-): value is NativeNoteQueryModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "startNoteQuery" in value &&
-    typeof value.startNoteQuery === "function" &&
-    "cancelRequest" in value &&
-    typeof value.cancelRequest === "function"
-  );
+interface NoteRequest {
+  readonly body: string;
+  readonly authorization: string;
+  readonly version: string;
+  readonly signals: ReadonlySet<AbortSignal>;
 }
 
-function isNativeNoteModule(value: unknown): value is NativeNoteModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "startNoteMutation" in value &&
-    typeof value.startNoteMutation === "function" &&
-    "cancelRequest" in value &&
-    typeof value.cancelRequest === "function"
-  );
+const fail = (reason: NoteFetchError["reason"], mayHaveDispatched = false) =>
+  new NoteFetchError({ reason, mayHaveDispatched });
+
+const encoder = new TextEncoder();
+
+const byteLength = (value: string) => encoder.encode(value).byteLength;
+
+const NativeStartFunction = Schema.declare(
+  (value): value is NativeStartRequest => typeof value === "function",
+);
+const NativeCancelFunction = Schema.declare(
+  (value): value is (requestId: string) => void => typeof value === "function",
+);
+const isNativeNoteQueryModule = Schema.is(
+  Schema.Struct({
+    startNoteQuery: NativeStartFunction,
+    cancelRequest: NativeCancelFunction,
+  }),
+);
+const isNativeNoteModule = Schema.is(
+  Schema.Struct({
+    startNoteMutation: NativeStartFunction,
+    cancelRequest: NativeCancelFunction,
+  }),
+);
+
+function queryBridge(native: unknown): NoteBridge | undefined {
+  if (!isNativeNoteQueryModule(native)) return undefined;
+  return {
+    start: native.startNoteQuery.bind(native),
+    cancel: native.cancelRequest.bind(native),
+  };
 }
+
+function mutationBridge(native: unknown): NoteBridge | undefined {
+  if (!isNativeNoteModule(native)) return undefined;
+  return {
+    start: native.startNoteMutation.bind(native),
+    cancel: native.cancelRequest.bind(native),
+  };
+}
+
+const fetchConfigurations: Record<NoteKind, FetchConfiguration> = {
+  mutation: {
+    kind: "mutation",
+    maxRequestBytes: MAX_NOTE_MUTATION_REQUEST_BYTES,
+    maxResponseBytes: MAX_IDENTITY_RESPONSE_BYTES,
+    paths: ["userNotes:create", "userNotes:update", "userNotes:remove"],
+    bridge: mutationBridge,
+  },
+  query: {
+    kind: "query",
+    maxRequestBytes: MAX_NOTE_QUERY_REQUEST_BYTES,
+    maxResponseBytes: MAX_NOTE_QUERY_RESPONSE_BYTES,
+    paths: [
+      "userNotes:listByArticle",
+      "userNotes:getBody",
+      "articleMetadata:headers",
+      "readerBootstrap:get",
+    ],
+    bridge: queryBridge,
+  },
+};
 
 const decodeRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -124,6 +168,140 @@ const decodeReply = Schema.decodeUnknownOption(
 
 let nextRequestId = 0;
 
+function validateRequest(
+  config: FetchConfiguration,
+  server: DiscoveredServer,
+  convexJwt: Redacted.Redacted<string>,
+  optionsSignal: AbortSignal,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): NoteRequest {
+  const method = init?.method;
+  const body = init?.body;
+  if (
+    input instanceof Request ||
+    String(input) !== `${server.convexUrl}/api/${config.kind}` ||
+    method !== "POST" ||
+    typeof body !== "string"
+  ) {
+    throw fail("invalid_request");
+  }
+  if (byteLength(body) > config.maxRequestBytes) {
+    throw fail("request_too_large");
+  }
+  const request = decodeRequest(body);
+  if (Option.isNone(request) || !config.paths.includes(request.value.path)) {
+    throw fail("invalid_request");
+  }
+  let headers: Headers;
+  try {
+    headers = new Headers(init?.headers);
+  } catch {
+    throw fail("invalid_request");
+  }
+  const authorization = `Bearer ${Redacted.value(convexJwt)}`;
+  const suppliedAuthorization = headers.get("authorization");
+  const version = headers.get("convex-client");
+  if (
+    (suppliedAuthorization !== null &&
+      suppliedAuthorization !== authorization) ||
+    /[\r\n]/.test(authorization) ||
+    authorization === "Bearer " ||
+    !version ||
+    headers.get("content-type") !== "application/json"
+  ) {
+    throw fail("invalid_request");
+  }
+  const signals = new Set([optionsSignal]);
+  if (init?.signal) signals.add(init.signal);
+  return { body, authorization, version, signals };
+}
+
+function interpretReply(
+  config: FetchConfiguration,
+  raw: unknown,
+): Response | NoteFetchError {
+  const reply = decodeReply(raw);
+  if (Option.isNone(reply)) return fail("invalid_response", true);
+  const value = reply.value;
+  const mayHaveDispatched =
+    value.kind === "response" || value.code !== "invalid_request";
+  if (
+    config.kind === "mutation" &&
+    value.mayHaveDispatched !== mayHaveDispatched
+  ) {
+    return fail("invalid_response", true);
+  }
+  if (value.kind === "error") return fail(value.code, mayHaveDispatched);
+  if (byteLength(value.body) > config.maxResponseBytes) {
+    return fail("response_too_large", true);
+  }
+  return new Response(
+    [204, 205, 304].includes(value.status) ? null : value.body,
+    { status: value.status },
+  );
+}
+
+function dispatchRequest(
+  bridge: NoteBridge,
+  config: FetchConfiguration,
+  server: DiscoveredServer,
+  request: NoteRequest,
+  pending: Set<() => void>,
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const requestId = `note-${++nextRequestId}`;
+    let phase: "ready" | "dispatched" | "settled" = "ready";
+    const settle = (result: Response | NoteFetchError) => {
+      if (phase === "settled") return;
+      phase = "settled";
+      pending.delete(abort);
+      for (const signal of request.signals) {
+        signal.removeEventListener("abort", abort);
+      }
+      if (result instanceof NoteFetchError) reject(result);
+      else resolve(result);
+    };
+    const abort = () => {
+      if (phase === "settled") return;
+      const dispatched = phase === "dispatched";
+      settle(fail("cancelled", dispatched));
+      if (dispatched) {
+        try {
+          bridge.cancel(requestId);
+        } catch {}
+      }
+    };
+    pending.add(abort);
+    for (const signal of request.signals) {
+      signal.addEventListener("abort", abort, { once: true });
+    }
+    if ([...request.signals].some((signal) => signal.aborted)) {
+      abort();
+      return;
+    }
+    try {
+      phase = "dispatched";
+      bridge
+        .start(
+          requestId,
+          server.convexUrl,
+          request.authorization,
+          request.version,
+          request.body,
+          config.maxResponseBytes,
+        )
+        .then((raw) => {
+          if (phase === "settled") return;
+          settle(interpretReply(config, raw));
+        })
+        .catch(() => settle(fail("network", true)));
+    } catch {
+      settle(fail("network", true));
+    }
+  });
+}
+
 export const NativeNoteFetchLive = Layer.effect(
   PrivateNoteFetch,
   Effect.gen(function* () {
@@ -141,161 +319,23 @@ export const NativeNoteFetchLive = Layer.effect(
       }),
     );
 
-    const makeFetch = (kind: "mutation" | "query"): PrivateFetchFactory => {
-      const isQuery = kind === "query";
-      const bridge = isQuery
-        ? isNativeNoteQueryModule(native) && {
-            start: native.startNoteQuery.bind(native),
-            cancel: native.cancelRequest.bind(native),
-          }
-        : isNativeNoteModule(native) && {
-            start: native.startNoteMutation.bind(native),
-            cancel: native.cancelRequest.bind(native),
-          };
-      const maxRequestBytes = isQuery
-        ? MAX_NOTE_QUERY_REQUEST_BYTES
-        : MAX_NOTE_MUTATION_REQUEST_BYTES;
-      const maxResponseBytes = isQuery
-        ? MAX_NOTE_QUERY_RESPONSE_BYTES
-        : MAX_IDENTITY_RESPONSE_BYTES;
-      const paths = isQuery
-        ? [
-            "userNotes:listByArticle",
-            "userNotes:getBody",
-            "articleMetadata:headers",
-            "readerBootstrap:get",
-          ]
-        : ["userNotes:create", "userNotes:update", "userNotes:remove"];
+    const makeFetch = (kind: NoteKind): PrivateFetchFactory => {
+      const config = fetchConfigurations[kind];
+      const bridge = config.bridge(native);
       return (server, convexJwt, options) => async (input, init) => {
-        const fail = (
-          reason: NoteFetchError["reason"],
-          mayHaveDispatched = false,
-        ) => new NoteFetchError({ reason, mayHaveDispatched });
-        if (!bridge) throw fail("unavailable");
+        if (bridge === undefined) throw fail("unavailable");
         if (closed || options.signal.aborted || init?.signal?.aborted) {
           throw fail("cancelled");
         }
-        if (
-          input instanceof Request ||
-          String(input) !== `${server.convexUrl}/api/${kind}` ||
-          init?.method !== "POST" ||
-          typeof init.body !== "string"
-        ) {
-          throw fail("invalid_request");
-        }
-        const body = init.body;
-        const encoder = new TextEncoder();
-        if (encoder.encode(body).byteLength > maxRequestBytes) {
-          throw fail("request_too_large");
-        }
-        const request = decodeRequest(body);
-        if (Option.isNone(request) || !paths.includes(request.value.path)) {
-          throw fail("invalid_request");
-        }
-        let headers: Headers;
-        try {
-          headers = new Headers(init.headers);
-        } catch {
-          throw fail("invalid_request");
-        }
-        const authorization = `Bearer ${Redacted.value(convexJwt)}`;
-        const suppliedAuthorization = headers.get("authorization");
-        const version = headers.get("convex-client");
-        if (
-          (suppliedAuthorization !== null &&
-            suppliedAuthorization !== authorization) ||
-          /[\r\n]/.test(authorization) ||
-          authorization === "Bearer " ||
-          !version ||
-          headers.get("content-type") !== "application/json"
-        ) {
-          throw fail("invalid_request");
-        }
-        const signals = new Set([options.signal]);
-        if (init.signal) signals.add(init.signal);
-        return new Promise<Response>((resolve, reject) => {
-          const requestId = `note-${++nextRequestId}`;
-          let settled = false;
-          let dispatched = false;
-          const finish = (result: Response | NoteFetchError) => {
-            if (settled) return;
-            settled = true;
-            pending.delete(abort);
-            for (const signal of signals) {
-              signal.removeEventListener("abort", abort);
-            }
-            if (result instanceof NoteFetchError) reject(result);
-            else resolve(result);
-          };
-          const abort = () => {
-            if (settled) return;
-            finish(fail("cancelled", dispatched));
-            if (dispatched) {
-              try {
-                bridge.cancel(requestId);
-              } catch {}
-            }
-          };
-          pending.add(abort);
-          for (const signal of signals) {
-            signal.addEventListener("abort", abort, { once: true });
-          }
-          if ([...signals].some((signal) => signal.aborted)) {
-            abort();
-            return;
-          }
-          try {
-            dispatched = true;
-            bridge
-              .start(
-                requestId,
-                server.convexUrl,
-                authorization,
-                version,
-                body,
-                maxResponseBytes,
-              )
-              .then((raw) => {
-                if (settled) return;
-                const reply = decodeReply(raw);
-                if (Option.isNone(reply)) {
-                  finish(fail("invalid_response", true));
-                  return;
-                }
-                const mayHaveDispatched =
-                  reply.value.kind === "response" ||
-                  reply.value.code !== "invalid_request";
-                if (
-                  !isQuery &&
-                  reply.value.mayHaveDispatched !== mayHaveDispatched
-                ) {
-                  finish(fail("invalid_response", true));
-                  return;
-                }
-                Match.value(reply.value).pipe(
-                  Match.when({ kind: "response" }, ({ status, body }) => {
-                    if (encoder.encode(body).byteLength > maxResponseBytes) {
-                      finish(fail("response_too_large", true));
-                      return;
-                    }
-                    finish(
-                      new Response(
-                        [204, 205, 304].includes(status) ? null : body,
-                        { status },
-                      ),
-                    );
-                  }),
-                  Match.when({ kind: "error" }, ({ code }) =>
-                    finish(fail(code, mayHaveDispatched)),
-                  ),
-                  Match.exhaustive,
-                );
-              })
-              .catch(() => finish(fail("network", true)));
-          } catch {
-            finish(fail("network", true));
-          }
-        });
+        const request = validateRequest(
+          config,
+          server,
+          convexJwt,
+          options.signal,
+          input,
+          init,
+        );
+        return dispatchRequest(bridge, config, server, request, pending);
       };
     };
     return PrivateNoteFetch.of({

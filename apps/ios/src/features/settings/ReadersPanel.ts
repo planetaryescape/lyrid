@@ -134,7 +134,7 @@ const ReadersView = Native.component({
       $.evolve({ people, failure: null, forbidden: false, busy: false }),
     LoadFailed: ($, { message, forbidden }) =>
       $.evolve({ failure: message, forbidden, busy: false }),
-    Retry: ($) => $.evolve({ failure: null }).run(LoadReaders.make({})),
+    Retry: ($) => $.run(LoadReaders.make({})),
     Enable: ($, { readerId }) =>
       $.model.busy
         ? $
@@ -199,6 +199,7 @@ const ReadersView = Native.component({
                 const name = firstText(person.name?.trim(), person.email);
                 const state = readerState(person.deleting === true, active);
                 return h.view
+                  .key(person._id)
                   .style({
                     paddingVertical: 10,
                     flexDirection: "row",
