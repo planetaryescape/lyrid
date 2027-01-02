@@ -10,6 +10,7 @@ import { StoryId } from "../story/SwiftPrimitives";
 import { securedUrl, parseDeepLink, DeepLink } from "./DeepLinks";
 import { GuestReadingHost } from "./GuestReadingHost";
 import { AppRoute } from "./Routes";
+import { startSpotlight } from "./Spotlight";
 
 const ENTRY_MODULE = "LyridEntrypoints";
 const ENTRY_EVENT = "lyridEntry";
@@ -79,6 +80,7 @@ const readInitial = Effect.gen(function* () {
     if (Option.isSome(entry)) urls.push(entry.value);
   }
   const device = yield* Native.Device;
+  yield* startSpotlight(device);
   const native: unknown =
     device.os === "ios" ? device.module(ENTRY_MODULE) : undefined;
   if (isEntryModule(native)) {
@@ -305,9 +307,18 @@ export class ApplyEntry extends Command.Service<ApplyEntry>()(
               else yield* openGuest(story.id);
               return;
             }
-            case "Article":
-              yield* onDesk(articleFromLink(link));
+            case "Article": {
+              const snapshot = yield* library.list.pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              const local = snapshot?.stories.find(
+                (story) =>
+                  story.id.toLowerCase() === link.articleId.toLowerCase(),
+              );
+              if (local === undefined) yield* onDesk(articleFromLink(link));
+              else yield* openGuest(local.id);
               return;
+            }
           }
         });
 

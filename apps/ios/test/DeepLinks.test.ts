@@ -289,16 +289,23 @@ describe("ApplyEntry", () => {
       }),
   );
 
-  it.effect("opens a saved guest story and starts document imports", () =>
-    Effect.gen(function* () {
-      const saved = yield* apply(
-        link("lyrid-effect://saved?url=http%3A%2F%2Fexample.com%3A80%2Fferry"),
-      );
-      expect(saved.route._tag).toBe("GuestReader");
-      expect(saved.selected).toEqual([FERRY]);
-      const opened = yield* apply({ _tag: "Document" });
-      expect(opened.route._tag).toBe("Runtime");
-      expect(opened.chosen).toBe(1);
-    }),
+  it.effect(
+    "opens a saved guest story, a local article id, and starts document imports",
+    () =>
+      Effect.gen(function* () {
+        const saved = yield* apply(
+          link(
+            "lyrid-effect://saved?url=http%3A%2F%2Fexample.com%3A80%2Fferry",
+          ),
+        );
+        expect(saved.route._tag).toBe("GuestReader");
+        expect(saved.selected).toEqual([FERRY]);
+        const local = yield* apply(link(`lyrid-effect://article/${FERRY}`));
+        expect(local.route._tag).toBe("GuestReader");
+        expect(local.selected).toEqual([FERRY]);
+        const opened = yield* apply({ _tag: "Document" });
+        expect(opened.route._tag).toBe("Runtime");
+        expect(opened.chosen).toBe(1);
+      }),
   );
 });

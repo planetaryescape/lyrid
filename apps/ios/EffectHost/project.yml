@@ -45,6 +45,8 @@ targets:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
     dependencies:
       - target: LyridEffectShare
+      - sdk: AppIntents.framework
+      - sdk: CoreSpotlight.framework
     postBuildScripts:
       - name: Install offline English dictionary
         inputFiles:
@@ -107,6 +109,7 @@ targets:
           NSAllowsLocalNetworking: true
         NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
         NSLocalNetworkUsageDescription: Connect to the Lyrid server you choose on your local network so you can read and sync your library.
+        NSUserActivityTypes: [com.apple.corespotlightitem]
         CFBundleURLTypes:
           - CFBundleURLName: xyz.planetaryescape.lyrid.effectui
             CFBundleURLSchemes: [lyrid-effect]
