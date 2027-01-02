@@ -45,6 +45,18 @@ targets:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
     dependencies:
       - target: LyridEffectShare
+    postBuildScripts:
+      - name: Install offline English dictionary
+        inputFiles:
+          - $(SRCROOT)/../../web/public/dictionary/english-2026.tsv.gz
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/English.sqlite
+        script: |
+          set -eo pipefail
+          /usr/bin/gunzip -c "$SCRIPT_INPUT_FILE_0" | /usr/bin/sqlite3 -bail "$SCRIPT_OUTPUT_FILE_0" \
+            'BEGIN; DROP TABLE IF EXISTS words; CREATE TABLE words (word TEXT, sense INTEGER, part TEXT, sound TEXT, base TEXT, definition TEXT, clues TEXT);' \
+            '.mode ascii' '.separator "\t" "\n"' '.import --skip 1 /dev/stdin words' \
+            'CREATE INDEX by_word ON words(word); COMMIT;'
     preBuildScripts:
       - name: Bundle Effect UI
         basedOnDependencyAnalysis: false

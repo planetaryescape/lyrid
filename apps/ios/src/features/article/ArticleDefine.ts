@@ -1,9 +1,15 @@
 import { Native } from "@effect/ui-native";
 import { Pressable } from "@effect/ui-native/kit";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
+import {
+  DictionarySense,
+  EnglishDictionary,
+  lookupEnglishWord,
+  NativeEnglishDictionaryLive,
+} from "../../dictionary/EnglishDictionary";
 import {
   field,
   hairline,
@@ -24,29 +30,10 @@ import {
 } from "./ArticleDefinition";
 import { uuid } from "./ArticleSource";
 
-const Meaning = Schema.Struct({
-  entries: Schema.Array(
-    Schema.Struct({
-      phonetic: Schema.optionalKey(Schema.String),
-      meanings: Schema.Array(
-        Schema.Struct({
-          partOfSpeech: Schema.String,
-          definitions: Schema.Array(Schema.String),
-        }),
-      ),
-      license: Schema.optionalKey(Schema.Struct({ name: Schema.String })),
-    }),
-  ),
-});
-
-const Sense = Schema.Struct({
-  heading: Schema.String,
-  definition: Schema.String,
-});
-
 const Context = Schema.Struct({
   word: Schema.String,
   sentence: Schema.String,
+  offset: Schema.Finite,
   occurrence: Schema.Finite,
   excerpt: Schema.String,
   contextOccurrence: Schema.Finite,
@@ -57,8 +44,9 @@ const DefineMessage = UiSchema.TaggedEnum({
   Chosen: { word: Schema.String, offset: Schema.Finite },
   Typed: { words: Schema.String },
   Submitted: {},
-  Found: { senses: Schema.Array(Sense), source: Schema.String },
+  Found: { senses: Schema.Array(DictionarySense), source: Schema.String },
   LookupFailed: {},
+  LookupMissing: {},
   Answered: {
     answer: Schema.NullOr(Schema.String),
     problem: Schema.NullOr(Schema.String),
@@ -78,37 +66,36 @@ export const DefineEvents = UiSchema.TaggedEnum({
 });
 
 class LookUp extends Command.Service<LookUp>()("ArticleDefine.lookUp", {
-  args: { word: Schema.String },
+  args: {
+    word: Schema.String,
+    sentence: Schema.String,
+    offset: Schema.Finite,
+  },
   success: Schema.Union([
     DefineMessage.cases.Found,
     DefineMessage.cases.LookupFailed,
+    DefineMessage.cases.LookupMissing,
   ]),
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      AccountApi,
-      (api) =>
-        ({ word }) =>
-          api.action("actions/bible:defineEnglishWord", { word }, Meaning).pipe(
-            Effect.map(({ entries }) =>
-              DefineMessage.Found({
-                source: entries[0]?.license?.name ?? "",
-                senses: entries.flatMap((entry) =>
-                  entry.meanings.flatMap((meaning) =>
-                    meaning.definitions.map((definition) => ({
-                      heading: entry.phonetic
-                        ? `${meaning.partOfSpeech}  ${entry.phonetic}`
-                        : meaning.partOfSpeech,
-                      definition,
-                    })),
-                  ),
-                ),
-              }),
-            ),
-            Effect.orElseSucceed(() => DefineMessage.LookupFailed()),
+    Effect.gen(function* () {
+      const api = yield* AccountApi;
+      const dictionary = yield* EnglishDictionary;
+      return ({ word, sentence, offset }) =>
+        lookupEnglishWord(api, dictionary, { word, sentence, offset }).pipe(
+          Effect.map((result) =>
+            result._tag === "Found"
+              ? DefineMessage.Found({
+                  senses: [...result.senses],
+                  source: result.source,
+                })
+              : result._tag === "Missing"
+                ? DefineMessage.LookupMissing()
+                : DefineMessage.LookupFailed(),
           ),
-    ),
+        );
+    }),
   );
 }
 
@@ -130,31 +117,37 @@ class DefineInContext extends Command.Service<DefineInContext>()(
     Effect.gen(function* () {
       const host = yield* AccountSessionHost;
       return ({ articleId, title, unitIndex, paragraphIndex, context }) =>
-        postSiteEndpoint("/api/companion", {
-          mode: "define",
-          articleId,
-          ...(unitIndex === null ? {} : { unitIndex }),
-          title: clipText(title, 500),
-          selection: context.word,
-          sentence: context.sentence,
-          occurrence: context.occurrence,
-          paragraphIndex,
-          paragraphIndices: [paragraphIndex],
-          paragraphs: [context.excerpt],
-          contextOccurrence: context.contextOccurrence,
-          history: [],
-          web: false,
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.map((reply) =>
-            DefineMessage.Answered({ answer: reply.text, problem: null }),
-          ),
-          Effect.catch(({ message }) =>
-            Effect.succeed(
-              DefineMessage.Answered({ answer: null, problem: message }),
+        Effect.gen(function* () {
+          const binding = yield* host.currentBinding;
+          if (Option.isNone(binding)) {
+            return DefineMessage.Answered({ answer: null, problem: null });
+          }
+          return yield* postSiteEndpoint("/api/companion", {
+            mode: "define",
+            articleId,
+            ...(unitIndex === null ? {} : { unitIndex }),
+            title: clipText(title, 500),
+            selection: context.word,
+            sentence: context.sentence,
+            occurrence: context.occurrence,
+            paragraphIndex,
+            paragraphIndices: [paragraphIndex],
+            paragraphs: [context.excerpt],
+            contextOccurrence: context.contextOccurrence,
+            history: [],
+            web: false,
+          }).pipe(
+            Effect.provideService(AccountSessionHost, host),
+            Effect.map((reply) =>
+              DefineMessage.Answered({ answer: reply.text, problem: null }),
             ),
-          ),
-        );
+            Effect.catch(({ message }) =>
+              Effect.succeed(
+                DefineMessage.Answered({ answer: null, problem: message }),
+              ),
+            ),
+          );
+        });
     }),
   );
 }
@@ -242,7 +235,7 @@ class KeepDefinition extends Command.Service<KeepDefinition>()(
 const Model = Schema.Struct({
   context: Schema.NullOr(Context),
   typed: Schema.String,
-  senses: Schema.NullOr(Schema.Array(Sense)),
+  senses: Schema.NullOr(Schema.Array(DictionarySense)),
   source: Schema.String,
   unavailable: Schema.Boolean,
   answer: Schema.NullOr(Schema.String),
@@ -326,7 +319,13 @@ const View = Native.component({
         working: true,
         round: $.model.round + 1,
       })
-        .run(LookUp.make({ word: context.word }))
+        .run(
+          LookUp.make({
+            word: context.word,
+            sentence: context.sentence,
+            offset: context.offset,
+          }),
+        )
         .run(answerFor($.props, context));
     },
     Typed: ($, { words }) => $.evolve({ typed: words, problem: null }),
@@ -344,14 +343,36 @@ const View = Native.component({
         working: true,
         round: $.model.round + 1,
       })
-        .run(LookUp.make({ word: context.word }))
+        .run(
+          LookUp.make({
+            word: context.word,
+            sentence: context.sentence,
+            offset: context.offset,
+          }),
+        )
         .run(answerFor($.props, context));
     },
-    Found: ($, { senses, source }) => $.evolve({ senses, source }),
+    Found: ($, { senses, source }) =>
+      $.evolve({
+        senses,
+        source,
+        ...(senses.length > 0 &&
+        $.model.answer === null &&
+        $.model.problem !== null
+          ? { problem: null }
+          : {}),
+      }),
     LookupFailed: ($) => $.evolve({ senses: [], unavailable: true }),
+    LookupMissing: ($) => $.evolve({ senses: [], unavailable: false }),
     Answered: ($, { answer, problem }) => {
       const { context } = $.model;
-      const next = $.evolve({ answer, problem, working: false });
+      const locallyAnswered =
+        answer === null && $.model.senses !== null && $.model.senses.length > 0;
+      const next = $.evolve({
+        answer,
+        problem: locallyAnswered ? null : problem,
+        working: false,
+      });
       return answer === null || context === null || !definitionSense(answer)
         ? next
         : next.run(record($.props, context, answer, $.model.round));
@@ -454,7 +475,7 @@ const View = Native.component({
     };
     const shown = shownSenses();
     const rest = senses?.slice(shown.length) ?? [];
-    const meaning = (sense: typeof Sense.Type, at: number) =>
+    const meaning = (sense: DictionarySense, at: number) =>
       h.view
         .key(`sense-${at}`)
         .style({ gap: 6 })
@@ -550,7 +571,7 @@ const View = Native.component({
 export const ArticleDefine = Component.provide(
   View,
   Layer.mergeAll(
-    LookUp.layer,
+    LookUp.layer.pipe(Layer.provide(NativeEnglishDictionaryLive)),
     DefineInContext.layer,
     RecordDefinition.layer,
     KeepDefinition.layer,

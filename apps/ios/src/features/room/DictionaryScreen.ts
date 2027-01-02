@@ -3,6 +3,7 @@ import { Pressable } from "@effect/ui-native/kit";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
+import { DictionaryLookupSheet } from "../../dictionary/DictionaryLookupSheet";
 import { AppRoute } from "../../app/Routes";
 import {
   emptyState,
@@ -40,6 +41,8 @@ const Message = UiSchema.TaggedEnum({
   AccountState: { status: AccountStatus },
   QueryChanged: { text: Schema.String },
   ClearQuery: {},
+  OpenLookup: {},
+  CloseLookup: {},
 });
 
 class StartAccount extends Command.Service<StartAccount>()(
@@ -88,6 +91,7 @@ const DictionaryView = Native.component({
     status: Schema.NullOr(AccountStatus),
     query: Schema.String,
     entries: Schema.Array(DeviceEntry),
+    lookupOpen: Schema.Boolean,
   }),
   message: Message,
   restore: false,
@@ -97,6 +101,7 @@ const DictionaryView = Native.component({
       status: null,
       query: "",
       entries: [],
+      lookupOpen: false,
     }).run(StartAccount.make({})),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
@@ -113,6 +118,8 @@ const DictionaryView = Native.component({
     AccountState: ($, { status }) => $.evolve({ status }),
     QueryChanged: ($, { text: query }) => $.evolve({ query }),
     ClearQuery: ($) => $.evolve({ query: "" }),
+    OpenLookup: ($) => $.evolve({ lookupOpen: true }),
+    CloseLookup: ($) => $.evolve({ lookupOpen: false }),
   },
   view: (h, model) => {
     const entries = matchingEntries(model.entries, model.query);
@@ -150,6 +157,26 @@ const DictionaryView = Native.component({
       topBar(h, {
         title: "Device dictionary",
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        trailing: [
+          {
+            id: "dictionary-menu",
+            symbol: "ellipsis",
+            label: "More",
+            menu: [
+              {
+                items: [
+                  {
+                    id: "lookup",
+                    title: "Look up a word",
+                    symbol: "magnifyingglass",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        onSelect: (item) =>
+          item === "lookup" ? Message.OpenLookup() : undefined,
       }),
       h.view.style({ paddingHorizontal: 16, paddingBottom: 8 }).children(
         h.view
@@ -290,6 +317,12 @@ const DictionaryView = Native.component({
                 ),
             ),
           ),
+      model.lookupOpen &&
+        DictionaryLookupSheet(h, {
+          key: "device-dictionary-lookup",
+          props: { canSave: false },
+          onEmit: () => Message.CloseLookup(),
+        }),
     );
   },
 });
