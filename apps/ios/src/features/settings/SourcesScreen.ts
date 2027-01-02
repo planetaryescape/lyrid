@@ -360,7 +360,7 @@ const SourcesView = Native.component({
         LoadTokens.make({ account: $.model.account }),
       ),
     RetryTokens: ($) =>
-      $.evolve({ tokensFailure: null }).run(
+      $.evolve({ tokensFailure: null, tokens: null }).run(
         LoadTokens.make({ account: $.model.account }),
       ),
     TokensLoaded: ($, { account, tokens }) =>
