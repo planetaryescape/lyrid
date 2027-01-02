@@ -3,7 +3,11 @@ import { Effect, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
-import { Downloads, DownloadShelf } from "../../downloads/Downloads";
+import {
+  Downloads,
+  DownloadShelf,
+  DownloadStatus,
+} from "../../downloads/Downloads";
 import {
   emptyState,
   filledButton,
@@ -12,17 +16,21 @@ import {
   quietButton,
   screenScroll,
   tabBarClearance,
+  text,
   textButton,
   topBar,
   edgeScreen,
 } from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
 import { articleRow, pillSearch } from "../library/libraryPieces";
 
 const Message = UiSchema.TaggedEnum({
   Back: {},
   Retry: {},
   Unlock: {},
-  Loaded: { shelf: DownloadShelf },
+  SyncNow: {},
+  Loaded: { shelf: DownloadShelf, status: DownloadStatus },
   Failed: { message: Schema.String },
   Open: { articleId: Schema.String },
   Remove: { articleId: Schema.String },
@@ -35,6 +43,7 @@ const outcomes = Schema.Union([Message.cases.Loaded, Message.cases.Failed]);
 const Change = Schema.Union([
   Schema.TaggedStruct("Load", {}),
   Schema.TaggedStruct("Unlock", {}),
+  Schema.TaggedStruct("Sync", {}),
   Schema.TaggedStruct("Remove", { articleId: Schema.String }),
 ]);
 
@@ -51,9 +60,13 @@ class Run extends Command.Service<Run>()("Downloads.run", {
           Effect.gen(function* () {
             if (change._tag === "Load") yield* api.start;
             if (change._tag === "Unlock") yield* downloads.unlock;
+            if (change._tag === "Sync") yield* downloads.sync(true);
+            if (change._tag === "Load") yield* downloads.sync(false);
             if (change._tag === "Remove")
               yield* downloads.remove(change.articleId);
-            return Message.Loaded({ shelf: yield* downloads.shelf });
+            const shelf = yield* downloads.shelf;
+            const status = yield* downloads.status;
+            return Message.Loaded({ shelf, status });
           }).pipe(
             Effect.catch(({ message }) =>
               Effect.succeed(Message.Failed({ message })),
@@ -65,6 +78,7 @@ class Run extends Command.Service<Run>()("Downloads.run", {
 
 const Model = Schema.Struct({
   shelf: Schema.NullOr(DownloadShelf),
+  status: Schema.NullOr(DownloadStatus),
   busy: Schema.Boolean,
   problem: Schema.NullOr(Schema.String),
   search: Schema.String,
@@ -81,6 +95,7 @@ const View = Native.component({
   init: ($) =>
     $.set({
       shelf: null,
+      status: null,
       busy: true,
       problem: null,
       search: "",
@@ -98,6 +113,12 @@ const View = Native.component({
         : $.evolve({ busy: true }).run(
             Run.make({ change: { _tag: "Unlock" } }),
           ),
+    SyncNow: ($) =>
+      $.model.busy
+        ? $
+        : $.evolve({ busy: true }).run(
+            Run.make({ change: { _tag: "Sync" } }),
+          ),
     Remove: ($, { articleId }) =>
       $.model.busy
         ? $
@@ -106,7 +127,13 @@ const View = Native.component({
           ),
     Search: ($, { text }) => $.evolve({ search: text }),
     Choose: ($, { articleId }) => $.evolve({ chosen: articleId }),
-    Loaded: ($, { shelf }) => $.evolve({ shelf, busy: false, problem: null }),
+    Loaded: ($, { shelf, status }) =>
+      $.evolve({
+        shelf,
+        status,
+        busy: false,
+        problem: status.problem,
+      }),
     Failed: ($, { message }) => $.evolve({ problem: message, busy: false }),
     Open: ($, { articleId }) =>
       $.run(
@@ -116,7 +143,7 @@ const View = Native.component({
       ),
   },
   view: (h, model) => {
-    const { shelf } = model;
+    const { shelf, status } = model;
     const items = shelf?._tag === "Ready" ? shelf.items : [];
     const term = model.search.trim().toLocaleLowerCase();
     const shown = items.filter((item) =>
@@ -127,6 +154,21 @@ const View = Native.component({
         title: "Downloads",
         large: true,
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        ...(status !== null && status.enabled
+          ? {
+              trailing: [
+                {
+                  id: "sync",
+                  symbol: "arrow.triangle.2.circlepath",
+                  label: status.syncing ? "Syncing" : "Sync now",
+                  disabled: status.syncing || !status.online || model.busy,
+                },
+              ],
+            }
+          : {}),
+        ...(status !== null && status.enabled
+          ? { onPress: (id: string) => (id === "sync" ? Message.SyncNow() : undefined) }
+          : {}),
       }),
       screenScroll(h, { gap: 12 })
         .prop("contentContainerStyle", {
@@ -136,6 +178,9 @@ const View = Native.component({
           gap: 12,
         })
         .children(
+          status !== null &&
+            status.activity !== null &&
+            text(h, status.activity, type.subheadline, theme.muted),
           (items.length > 0 || model.search !== "") &&
             pillSearch(h, {
               id: "downloads-search",

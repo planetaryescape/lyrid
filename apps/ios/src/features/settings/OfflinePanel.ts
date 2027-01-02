@@ -3,31 +3,40 @@ import { Alert } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router } from "effect/ui";
 import { AppRoute } from "../../app/Routes";
-import { Downloads } from "../../downloads/Downloads";
+import { Downloads, DownloadStatus } from "../../downloads/Downloads";
 import { problem, text } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 import { pressCell, section, switchCell } from "./rows";
+import { formatDay } from "./settingsUi";
 
 const Shelf = Schema.Literals(["Ready", "Locked", "NoAccount"]);
 
 const Message = Schema.Union([
-  Schema.TaggedStruct("Loaded", { shelf: Shelf, count: Schema.Finite }),
+  Schema.TaggedStruct("Loaded", {
+    shelf: Shelf,
+    count: Schema.Finite,
+    status: DownloadStatus,
+  }),
   Schema.TaggedStruct("Failed", { message: Schema.String }),
   Schema.TaggedStruct("Open", {}),
   Schema.TaggedStruct("AskClear", {}),
   Schema.TaggedStruct("ClearAnswered", { confirmed: Schema.Boolean }),
-  Schema.TaggedStruct("KeepUnread", {}),
+  Schema.TaggedStruct("KeepUnread", { enabled: Schema.Boolean }),
+  Schema.TaggedStruct("SyncNow", {}),
 ]);
 
-const count = (downloads: typeof Downloads.Service) =>
-  downloads.shelf.pipe(
-    Effect.map((shelf) => ({
+const snapshot = (downloads: typeof Downloads.Service) =>
+  Effect.gen(function* () {
+    const shelf = yield* downloads.shelf;
+    const status = yield* downloads.status;
+    return {
       _tag: "Loaded" as const,
       shelf: shelf._tag,
       count: shelf._tag === "Ready" ? shelf.items.length : 0,
-    })),
-  );
+      status,
+    };
+  });
 
 const failed = ({ message }: { message: string }) => ({
   _tag: "Failed" as const,
@@ -42,9 +51,10 @@ class CountDownloads extends Command.Service<CountDownloads>()(
     Effect.map(
       Downloads,
       (downloads) => () =>
-        count(downloads).pipe(
-          Effect.catch((error) => Effect.succeed(failed(error))),
-        ),
+        Effect.gen(function* () {
+          yield* downloads.sync(false);
+          return yield* snapshot(downloads);
+        }).pipe(Effect.catch((error) => Effect.succeed(failed(error)))),
     ),
   );
 }
@@ -58,24 +68,57 @@ class ClearDownloads extends Command.Service<ClearDownloads>()(
       Downloads,
       (downloads) => () =>
         Effect.gen(function* () {
-          const shelf = yield* downloads.shelf;
-          if (shelf._tag === "Ready") {
-            yield* Effect.forEach(shelf.items, ({ articleId }) =>
-              downloads.remove(articleId),
-            );
-          }
-          return yield* count(downloads);
+          yield* downloads.clear;
+          return yield* snapshot(downloads);
         }).pipe(Effect.catch((error) => Effect.succeed(failed(error)))),
     ),
   );
 }
 
-const summary = (shelf: typeof Shelf.Type, items: number) => {
-  if (shelf === "Locked") return "Your account downloads are locked.";
-  if (shelf === "NoAccount" || items === 0) return "Nothing is downloaded yet.";
-  return items === 1
-    ? "1 item is on this device."
-    : `${items} items are on this device.`;
+class ToggleDownloads extends Command.Service<ToggleDownloads>()(
+  "Offline.toggle",
+  {
+    args: { enabled: Schema.Boolean },
+    success: Message,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) =>
+        ({ enabled }) =>
+          Effect.gen(function* () {
+            yield* downloads.turn(enabled);
+            return yield* snapshot(downloads);
+          }).pipe(Effect.catch((error) => Effect.succeed(failed(error)))),
+    ),
+  );
+}
+
+class SyncDownloads extends Command.Service<SyncDownloads>()(
+  "Offline.sync",
+  { success: Message, mode: "queue" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) => () =>
+        Effect.gen(function* () {
+          yield* downloads.sync(true);
+          return yield* snapshot(downloads);
+        }).pipe(Effect.catch((error) => Effect.succeed(failed(error)))),
+    ),
+  );
+}
+
+const syncedLabel = (ms: number) => {
+  const date = new Date(ms);
+  const hours = date.getHours();
+  const hour = hours % 12 === 0 ? 12 : hours % 12;
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const suffix = hours >= 12 ? "PM" : "AM";
+  return `Last synced ${formatDay(ms)} at ${hour}:${minutes} ${suffix}.`;
 };
 
 const OfflineView = Native.component({
@@ -84,6 +127,7 @@ const OfflineView = Native.component({
   model: Schema.Struct({
     shelf: Schema.NullOr(Shelf),
     count: Schema.Finite,
+    status: Schema.NullOr(DownloadStatus),
     problem: Schema.NullOr(Schema.String),
     clearing: Schema.Boolean,
   }),
@@ -91,12 +135,22 @@ const OfflineView = Native.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ shelf: null, count: 0, problem: null, clearing: false }).run(
-      CountDownloads.make({}),
-    ),
+    $.set({
+      shelf: null,
+      count: 0,
+      status: null,
+      problem: null,
+      clearing: false,
+    }).run(CountDownloads.make({})),
   update: {
-    Loaded: ($, { shelf, count }) =>
-      $.evolve({ shelf, count, problem: null, clearing: false }),
+    Loaded: ($, { shelf, count, status }) =>
+      $.evolve({
+        shelf,
+        count,
+        status,
+        problem: status.problem,
+        clearing: false,
+      }),
     Failed: ($, { message }) => $.evolve({ problem: message, clearing: false }),
     Open: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Downloads()).pipe(Command.asNoop)),
@@ -105,7 +159,10 @@ const OfflineView = Native.component({
         Alert.Alert.make({
           title: "Clear the local copy?",
           message:
-            "This removes your account’s articles and books from this device. They stay in your account. Articles you keep only on this device stay here, and so does anything with changes your account doesn’t have yet.",
+            "This removes your account’s articles and books from this device. They stay in your account. Articles you keep only on this device stay here, and so does anything with changes your account doesn’t have yet." +
+            ($.model.status?.enabled === true
+              ? " Unread items download again the next time you open Lyrid."
+              : ""),
           buttons: [
             { id: "cancel", text: "Cancel", style: "cancel" },
             { id: "confirm", text: "Clear local copy", style: "destructive" },
@@ -121,10 +178,19 @@ const OfflineView = Native.component({
       !confirmed || $.model.clearing
         ? $
         : $.evolve({ clearing: true }).run(ClearDownloads.make({})),
-    KeepUnread: ($) => $,
+    KeepUnread: ($, { enabled }) =>
+      $.run(ToggleDownloads.make({ enabled })),
+    SyncNow: ($) => $.run(SyncDownloads.make({})),
   },
-  view: (h, model) =>
-    h.view.style({ gap: 22 }).children(
+  view: (h, model) => {
+    const status = model.status;
+    const summaryLine =
+      status === null
+        ? null
+        : model.shelf === "Locked"
+          ? "Your account downloads are locked."
+          : status.summary;
+    return h.view.style({ gap: 22 }).children(
       section(
         h,
         {
@@ -133,7 +199,7 @@ const OfflineView = Native.component({
           ...(h.props.signedIn
             ? {
                 footer:
-                  "Download an article or book to read its text on this device without a connection. Keeping unread items automatically isn’t available yet. Licensed Bible editions need a connection.",
+                  "Lyrid keeps the text of your unread articles and unfinished books on this device. Finished items leave this device. If you turn this off, the automatic copies leave too. Articles you downloaded yourself and unsent changes stay. Licensed Bible editions need a connection.",
               }
             : {}),
         },
@@ -141,25 +207,60 @@ const OfflineView = Native.component({
           h.props.signedIn &&
             switchCell(h, {
               label: "Keep unread items on this device",
-              checked: false,
-              disabled: true,
-              onToggle: () => ({ _tag: "KeepUnread" }),
+              checked: status?.enabled ?? true,
+              disabled: status === null,
+              onToggle: (enabled) => ({ _tag: "KeepUnread", enabled }),
             }),
           h.view
             .style({
               paddingVertical: 14,
               minHeight: 48,
               justifyContent: "center",
+              gap: 4,
             })
             .children(
-              model.shelf !== null &&
+              summaryLine !== null &&
+                text(h, summaryLine, type.subheadline, theme.muted),
+              status !== null &&
+                status.activity !== null &&
+                text(h, status.activity, type.subheadline, theme.muted),
+              status !== null &&
+                status.enabled &&
+                status.syncedAt !== null &&
                 text(
                   h,
-                  summary(model.shelf, model.count),
+                  syncedLabel(status.syncedAt),
                   type.subheadline,
                   theme.muted,
                 ),
+              status !== null &&
+                status.waiting > 0 &&
+                text(
+                  h,
+                  status.waiting === 1
+                    ? "1 item has changes waiting to sync."
+                    : `${status.waiting} items have changes waiting to sync.`,
+                  type.subheadline,
+                  theme.muted,
+                ),
+              model.shelf === "Locked" &&
+                text(
+                  h,
+                  "Unlock your offline downloads to clear the local copy.",
+                  type.footnote,
+                  theme.muted,
+                ),
             ),
+          h.props.signedIn &&
+            status !== null &&
+            status.enabled &&
+            pressCell(h, {
+              id: "sync",
+              title: status.syncing ? "Syncing…" : "Sync now",
+              symbol: "arrow.triangle.2.circlepath",
+              disabled: status.syncing || !status.online,
+              onPress: { _tag: "SyncNow" },
+            }),
           pressCell(h, {
             id: "downloads",
             title: "Downloads",
@@ -178,10 +279,16 @@ const OfflineView = Native.component({
         ],
       ),
       model.problem !== null && problem(h, model.problem),
-    ),
+    );
+  },
 });
 
 export const OfflinePanel = Component.provide(
   OfflineView,
-  Layer.mergeAll(CountDownloads.layer, ClearDownloads.layer),
+  Layer.mergeAll(
+    CountDownloads.layer,
+    ClearDownloads.layer,
+    ToggleDownloads.layer,
+    SyncDownloads.layer,
+  ),
 );
