@@ -2,12 +2,9 @@ import { Native } from "@effect/ui-native";
 import {
   AccessibilityInfo,
   ActivityIndicator,
-  Button,
   Pressable,
   Progress,
   RefreshControl,
-  SafeArea,
-  Segmented,
 } from "@effect/ui-native/kit";
 import { Effect, Match, Redacted, Schema, Stream } from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
@@ -17,6 +14,20 @@ import {
   StoreRevision,
 } from "../library/LibraryPersistence";
 import { ReadingLibrary } from "../library/ReadingLibrary";
+import { nativeButtons } from "../ui/native";
+import {
+  emptyState,
+  filledButton,
+  problem,
+  screen,
+  screenScroll,
+  tabBarClearance,
+  text,
+  textButton,
+  title as heading,
+} from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { serif, type } from "../ui/type";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
 import {
   GUEST_LIBRARY_SHELVES,
@@ -171,10 +182,10 @@ function renderStoryRow(
     .prop("accessibilityLabel", accessibilityLabel)
     .prop("accessibilityHint", "Opens this article for reading")
     .style({
-      paddingVertical: 14,
+      paddingVertical: 20,
       gap: 8,
       borderBottomWidth: 1,
-      borderColor: "#d8d2c5",
+      borderColor: theme.separator,
     })
     .children(
       h.view
@@ -188,8 +199,8 @@ function renderStoryRow(
           h.text
             .prop("numberOfLines", 1)
             .style({
-              color: options.resume ? "#252b22" : "#5e6659",
-              fontSize: 14,
+              color: options.resume ? theme.ink : theme.muted,
+              fontSize: 15,
               flexShrink: 1,
             })
             .children(
@@ -204,36 +215,37 @@ function renderStoryRow(
             .children(
               story.favorite &&
                 h.text
-                  .style({ color: "#8c2d19", fontSize: 13 })
+                  .style({ color: theme.pencil, fontSize: 13 })
                   .children("Loved"),
               story.noteCount > 0 &&
                 h.text
-                  .style({ color: "#5e6659", fontSize: 13 })
+                  .style({ color: theme.muted, fontSize: 13 })
                   .children(
                     story.noteCount === 1
                       ? "1 note"
                       : `${story.noteCount} notes`,
                   ),
               h.text
-                .style({ color: "#5e6659", fontSize: 13 })
+                .style({ color: theme.muted, fontSize: 13 })
                 .children(statusLabel),
             ),
         ),
       h.text
         .style({
-          color: "#252b22",
-          fontSize: options.resume ? 26 : 21,
+          color: theme.ink,
+          fontFamily: serif,
+          fontSize: options.resume ? 34 : 22,
           fontWeight: "600",
         })
         .children(title),
       summary.length > 0 &&
         h.text
           .prop("numberOfLines", 2)
-          .style({ color: "#5e6659", fontSize: 16, lineHeight: 22 })
+          .style({ color: theme.muted, fontSize: 17, lineHeight: 22 })
           .children(summary),
       progress !== undefined &&
         Progress(h, {
-          props: { value: progress, tint: "#252b22" },
+          props: { value: progress, tint: theme.ink },
         }).prop("testID", `guest-library-progress-${story.id}`),
     );
 }
@@ -451,201 +463,204 @@ export const GuestLibraryScreen = Native.component({
   },
   subscriptions: () => [watchReadingLibrary],
   view: (h, model) =>
-    SafeArea(h)
-      .style({ flex: 1, backgroundColor: "#f6f3ec" })
-      .children(
-        h.scroll.style({ flex: 1 }).children(
+    screen(h).children(
+      screenScroll(h)
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 6,
+          paddingBottom: tabBarClearance,
+          gap: 12,
+        })
+        .children(
           model.loadState._tag === "Loaded" &&
             RefreshControl(h)
               .refreshing(model.loadState.refreshing)
               .on("refresh", Message.Refresh())
               .prop("testID", "guest-library-refresh-control"),
-          h.view.style({ padding: 28, gap: 20 }).children(
-            h.text
-              .prop("testID", "guest-library-heading")
-              .prop("role", "heading")
-              .style({ color: "#252b22", fontSize: 32, fontWeight: "600" })
-              .children("Downloads"),
-            LoadState.match(model.loadState, {
-              Loading: () =>
+          heading(h, "Downloads", type.largeTitle).prop(
+            "testID",
+            "guest-library-heading",
+          ),
+          LoadState.match(model.loadState, {
+            Loading: () =>
+              h.view
+                .style({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingVertical: 16,
+                })
+                .children(
+                  ActivityIndicator(h, {
+                    props: { animating: true, color: theme.muted },
+                  }).prop("testID", "guest-library-loading-indicator"),
+                  text(
+                    h,
+                    "Opening your downloads…",
+                    type.subheadline,
+                    theme.muted,
+                  )
+                    .prop("testID", "guest-library-status")
+                    .prop("role", "status")
+                    .prop("accessibilityLiveRegion", "polite"),
+                ),
+            Failed: ({ reason, retrying }) =>
+              h.view.style({ gap: 14, paddingVertical: 12 }).children(
+                heading(h, "Your downloads didn’t open", type.title2).prop(
+                  "testID",
+                  "guest-library-error-title",
+                ),
                 h.view
                   .style({
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 12,
-                    paddingVertical: 16,
+                    gap: 10,
                   })
                   .children(
-                    ActivityIndicator(h, {
-                      props: { animating: true, color: "#252b22" },
-                    }).prop("testID", "guest-library-loading-indicator"),
-                    h.text
-                      .prop("testID", "guest-library-status")
-                      .prop("role", "status")
-                      .prop("accessibilityLiveRegion", "polite")
-                      .style({ color: "#5e6659", fontSize: 16, flexShrink: 1 })
-                      .children("Opening your downloads…"),
-                  ),
-              Failed: ({ reason, retrying }) =>
-                h.view.style({ gap: 14, paddingVertical: 12 }).children(
-                  h.text
-                    .prop("testID", "guest-library-error-title")
-                    .prop("role", "heading")
-                    .style({
-                      color: "#252b22",
-                      fontSize: 22,
-                      fontWeight: "600",
-                    })
-                    .children("Your downloads didn’t open"),
-                  h.view
-                    .style({
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                    })
-                    .children(
+                    h.view.style({ width: 20, alignItems: "center" }).children(
                       retrying &&
                         ActivityIndicator(h, {
-                          props: { animating: true, color: "#252b22" },
+                          props: { animating: true, color: theme.muted },
                         }).prop("testID", "guest-library-retrying-indicator"),
-                      h.text
-                        .prop("testID", "guest-library-status")
-                        .prop("role", "alert")
-                        .prop("accessibilityLiveRegion", "polite")
-                        .style({
-                          color: "#8c2d19",
-                          fontSize: 16,
-                          lineHeight: 24,
-                          flexShrink: 1,
-                        })
-                        .children(guestLibraryFailureText[reason]),
                     ),
-                  Button(h, {
-                    props: {
-                      label: retrying ? "Trying again…" : "Try again",
-                      disabled: retrying,
-                    },
-                    onActivate: Message.Refresh(),
-                  }).prop("testID", "guest-library-retry"),
-                ),
-              Loaded: ({ stories: redactedStories }) => {
-                const allStories = Redacted.value(redactedStories);
-                const visibleStories = visibleGuestStories(
-                  allStories,
-                  model.shelf,
-                  h.props.lastReadStoryId,
-                );
-                const lastReadStoryId = h.props.lastReadStoryId;
-                const openingStoryId = model.openingStoryId;
-                const isSyncing = model.activeLoadAttemptId !== null;
-
-                return h.view.style({ gap: 16 }).children(
-                  model.notice === "story_missing" &&
-                    h.text
-                      .prop("testID", "guest-library-notice")
+                    text(
+                      h,
+                      guestLibraryFailureText[reason],
+                      { ...type.subheadline, flexShrink: 1 },
+                      theme.loud,
+                    )
+                      .prop("testID", "guest-library-status")
                       .prop("role", "alert")
-                      .prop("accessibilityLiveRegion", "polite")
-                      .style({
-                        color: "#8c2d19",
-                        fontSize: 15,
-                        lineHeight: 22,
-                      })
-                      .children(STORY_MISSING_TEXT),
-                  allStories.length > 0 &&
-                    Segmented(h, {
-                      props: {
-                        segments: GUEST_LIBRARY_SHELVES.map(
-                          (entry) => entry.label,
-                        ),
-                        selected: GUEST_LIBRARY_SHELVES.findIndex(
-                          (entry) => entry.id === model.shelf,
-                        ),
-                        disabled: isSyncing,
-                      },
-                      onChange: ({ index }) => {
-                        const selected = GUEST_LIBRARY_SHELVES[index];
-                        return selected === undefined
-                          ? undefined
-                          : Message.SelectShelf({ shelf: selected.id });
-                      },
+                      .prop("accessibilityLiveRegion", "polite"),
+                  ),
+                filledButton(h, {
+                  label: retrying ? "Trying again…" : "Try again",
+                  disabled: retrying,
+                  onPress: Message.Refresh(),
+                })
+                  .prop("testID", "guest-library-retry")
+                  .style({ minWidth: 150 }),
+              ),
+            Loaded: ({ stories: redactedStories }) => {
+              const allStories = Redacted.value(redactedStories);
+              const visibleStories = visibleGuestStories(
+                allStories,
+                model.shelf,
+                h.props.lastReadStoryId,
+              );
+              const lastReadStoryId = h.props.lastReadStoryId;
+              const openingStoryId = model.openingStoryId;
+              const isSyncing = model.activeLoadAttemptId !== null;
+              const shelfName =
+                GUEST_LIBRARY_SHELVES.find((entry) => entry.id === model.shelf)
+                  ?.label ?? "";
+
+              return h.view.style({ gap: 12 }).children(
+                model.notice === "story_missing" &&
+                  h.view
+                    .prop("testID", "guest-library-notice")
+                    .children(problem(h, STORY_MISSING_TEXT)),
+                allStories.length > 0 &&
+                  h.view
+                    .style({
+                      minHeight: 52,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
                     })
-                      .prop("testID", "guest-library-shelf")
-                      .prop("accessibilityLabel", "Shelf"),
-                  allStories.length === 0 &&
-                    h.view.style({ gap: 12, paddingVertical: 12 }).children(
-                      h.text
-                        .prop("testID", "guest-library-empty-title")
-                        .prop("role", "heading")
-                        .style({
-                          color: "#252b22",
-                          fontSize: 22,
-                          fontWeight: "600",
-                        })
-                        .children("A place to read"),
-                      h.text
-                        .prop("testID", "guest-library-empty-description")
-                        .style({
-                          color: "#5e6659",
-                          fontSize: 16,
-                          lineHeight: 24,
-                        })
-                        .children(
-                          "Articles saved on this device appear here. You can read on this device without an account.",
-                        ),
-                      Button(h, {
-                        props: {
-                          label: isSyncing ? "Refreshing…" : "Refresh",
-                          bezel: "plain",
-                          disabled: isSyncing,
+                    .children(
+                      text(h, "Shelf"),
+                      nativeButtons(h, {
+                        id: "guest-library-shelf",
+                        look: "text",
+                        items: [
+                          {
+                            id: "shelf",
+                            title: shelfName,
+                            label: "Shelf",
+                            disabled: isSyncing,
+                            menu: [
+                              {
+                                items: GUEST_LIBRARY_SHELVES.map((entry) => ({
+                                  id: entry.id,
+                                  title: entry.label,
+                                  checked: entry.id === model.shelf,
+                                })),
+                              },
+                            ],
+                          },
+                        ],
+                        onSelect: (id) => {
+                          const selected = GUEST_LIBRARY_SHELVES.find(
+                            (entry) => entry.id === id,
+                          );
+                          return selected === undefined
+                            ? undefined
+                            : Message.SelectShelf({ shelf: selected.id });
                         },
-                        onActivate: Message.Refresh(),
-                      }).prop("testID", "guest-library-refresh"),
+                      }),
                     ),
-                  allStories.length > 0 &&
-                    visibleStories.length === 0 &&
-                    h.view.style({ gap: 10, paddingVertical: 12 }).children(
-                      h.text
-                        .prop("testID", "guest-library-empty-title")
-                        .prop("role", "heading")
-                        .style({
-                          color: "#252b22",
-                          fontSize: 22,
-                          fontWeight: "600",
-                        })
-                        .children("Nothing here yet"),
-                      h.text
-                        .prop("testID", "guest-library-empty-description")
-                        .style({
-                          color: "#5e6659",
-                          fontSize: 16,
-                          lineHeight: 24,
-                        })
-                        .children("Try another shelf."),
+                allStories.length === 0 &&
+                  h.view.style({ alignItems: "center", gap: 12 }).children(
+                    h.view.prop("testID", "guest-library-empty-title").children(
+                      emptyState(h, {
+                        symbol: "book.pages",
+                        title: "A place to read",
+                      }),
                     ),
-                  visibleStories.length > 0 &&
-                    h.view
-                      .prop("testID", "guest-library-list")
-                      .prop("role", "list")
-                      .children(
-                        ...visibleStories.map((story) => {
-                          const isOpening =
-                            openingStoryId !== null &&
-                            sameStoryId(story.id, openingStoryId);
-                          const resume =
-                            lastReadStoryId !== undefined &&
-                            sameStoryId(story.id, lastReadStoryId) &&
-                            !story.finished;
-                          return renderStoryRow(h, story, {
-                            resume,
-                            isOpening,
-                            disabled: isOpening || isSyncing,
-                          });
-                        }),
-                      ),
-                );
-              },
-            }),
-          ),
+                    text(
+                      h,
+                      "Articles saved on this device appear here. You can read on this device without an account.",
+                      { ...type.subheadline, textAlign: "center" },
+                      theme.muted,
+                    ).prop("testID", "guest-library-empty-description"),
+                    textButton(h, {
+                      label: isSyncing ? "Refreshing…" : "Refresh",
+                      disabled: isSyncing,
+                      onPress: Message.Refresh(),
+                    })
+                      .prop("testID", "guest-library-refresh")
+                      .style({ minWidth: 120 }),
+                  ),
+                allStories.length > 0 &&
+                  visibleStories.length === 0 &&
+                  h.view.style({ alignItems: "center", gap: 12 }).children(
+                    h.view.prop("testID", "guest-library-empty-title").children(
+                      emptyState(h, {
+                        symbol: "book.pages",
+                        title: "Nothing here yet",
+                      }),
+                    ),
+                    text(
+                      h,
+                      "Try another shelf.",
+                      type.subheadline,
+                      theme.muted,
+                    ).prop("testID", "guest-library-empty-description"),
+                  ),
+                visibleStories.length > 0 &&
+                  h.view
+                    .prop("testID", "guest-library-list")
+                    .prop("role", "list")
+                    .children(
+                      ...visibleStories.map((story) => {
+                        const isOpening =
+                          openingStoryId !== null &&
+                          sameStoryId(story.id, openingStoryId);
+                        const resume =
+                          lastReadStoryId !== undefined &&
+                          sameStoryId(story.id, lastReadStoryId) &&
+                          !story.finished;
+                        return renderStoryRow(h, story, {
+                          resume,
+                          isOpening,
+                          disabled: isOpening || isSyncing,
+                        });
+                      }),
+                    ),
+              );
+            },
+          }),
         ),
-      ),
+    ),
 });

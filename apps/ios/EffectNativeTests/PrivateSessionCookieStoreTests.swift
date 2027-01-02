@@ -80,17 +80,24 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
     try await jar.clear()
   }
 
-  func testBetterAuthNonSecureWireConfigurationIsNotAdmitted() async throws {
+  func testHttpOnlyCookiesWithoutSecureFromHttpsAreStoredAndSentAsSecure() async throws {
     let jar = try store(UUID().uuidString)
     do {
-      let unsupported = responseCookies([
+      let received = responseCookies([
         "better-auth.session_token=synthetic-session; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax",
         "better-auth.two_factor=synthetic-challenge; Max-Age=600; Path=/; HttpOnly; SameSite=Lax",
       ])
-      XCTAssertTrue(unsupported.allSatisfy { !$0.isSecure && $0.isHTTPOnly })
-      try await jar.receive(unsupported, from: request, now: Date())
+      XCTAssertTrue(received.allSatisfy { !$0.isSecure && $0.isHTTPOnly })
+      try await jar.receive(received, from: request, now: Date())
       let selected = try await jar.cookies(for: request, now: Date())
-      XCTAssertTrue(selected.isEmpty)
+      XCTAssertEqual(
+        selected.map(\.name).sorted(), ["better-auth.session_token", "better-auth.two_factor"])
+      XCTAssertTrue(selected.allSatisfy { $0.isSecure && $0.isHTTPOnly })
+      var staged = try StagedCookieJar(authOrigin: backend)
+      try staged.receive(received, from: request, now: Date())
+      let stagedSelected = try staged.cookies(for: request, now: Date())
+      XCTAssertEqual(stagedSelected.count, 2)
+      XCTAssertTrue(stagedSelected.allSatisfy { $0.isSecure && $0.isHTTPOnly })
     } catch {
       try? await jar.clear()
       throw error
@@ -145,7 +152,6 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
         cookie(expires: now.addingTimeInterval(60)),
         cookie(name: "auth-path", path: "/api/auth"),
         cookie(name: "wrong-domain", domain: "evil.example.test"),
-        cookie(name: "insecure", secure: false),
         cookie(name: "script-readable", httpOnly: false),
         cookie(name: "expired", expires: now.addingTimeInterval(-1)),
       ], from: request, now: now)
@@ -316,7 +322,6 @@ final class PrivateSessionCookieStoreTests: XCTestCase {
       cookie(expires: now.addingTimeInterval(60)),
       cookie(name: "auth-path", path: "/api/auth"),
       cookie(name: "wrong-domain", domain: "evil.example.test"),
-      cookie(name: "insecure", secure: false),
       cookie(name: "script-readable", httpOnly: false),
       cookie(name: "expired", expires: now.addingTimeInterval(-1)),
     ], from: request, now: now)

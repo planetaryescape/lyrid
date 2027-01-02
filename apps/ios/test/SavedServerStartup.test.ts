@@ -16,6 +16,11 @@ import {
 } from "../src/discovery/NativeSelectedServerStore";
 import { PersistedServerOrigin } from "../src/discovery/PersistedServerOrigin";
 import { DEFAULT_SERVER_ORIGIN } from "../src/discovery/ServerOrigin";
+import {
+  noServerAccountLayer,
+  accountMenu,
+  openServer,
+} from "./AccountApiFixture";
 import { emptyGuestHostLayer } from "./GuestHostFixture";
 import { savedServerLayer } from "./SavedServerFixture";
 
@@ -24,6 +29,7 @@ const origin = PersistedServerOrigin.make("https://saved.example.test:8443");
 const platform = (read: SelectedServerStore["Service"]["read"]) =>
   Layer.mergeAll(
     TestHost.layer(),
+    noServerAccountLayer,
     TestDevice.layer("ios"),
     savedServerLayer(read),
     emptyGuestHostLayer,
@@ -51,7 +57,7 @@ it.effect(
       );
       yield* play
         .expect(Locator.testId("server-status"))
-        .toHaveText(/Ready to check/);
+        .toHaveText(/without a server/);
       yield* play.expect(Locator.testId("continue-to-sign-in")).toBeAbsent();
       const router = yield* Router.Router;
       expect(router.location().url).toBe("/");
@@ -69,7 +75,7 @@ it.effect("distinguishes no saved selection from a checked hosted server", () =>
     const play = yield* Play.make(ServerScreen, {});
     yield* play
       .expect(Locator.testId("saved-server-status"))
-      .toHaveText(/No saved server/);
+      .toHaveText(/No server chosen yet/);
     expect(play.root.get(Locator.testId("server-address")).props?.value).toBe(
       DEFAULT_SERVER_ORIGIN,
     );
@@ -145,11 +151,7 @@ for (const [reason, text] of [
           device.setAppState("active");
           yield* TestHost.settle;
           expect(yield* Ref.get(reads)).toBe(1);
-          yield* play.fire(
-            Locator.testId("retry-saved-server"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("retry-saved-server"), "press");
           yield* play
             .expect(Locator.testId("saved-server-status"))
             .toHaveText(/Check it before signing in/);
@@ -176,7 +178,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(Locator.testId("open-guest-library"), "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play
           .expect(Locator.testId("guest-library-empty-title"))
           .toExist();
@@ -189,12 +191,12 @@ it.effect(
           .expect(Locator.testId("guest-library-empty-title"))
           .toExist();
         yield* play.fire(Locator.testId("guest-library-back"), "activate", {});
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("saved-server-status"))
           .toHaveText(/Unlock your device/);
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.fire(Locator.testId("open-guest-library"), "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play
           .expect(Locator.testId("guest-library-empty-title"))
           .toExist();
@@ -224,18 +226,18 @@ it.effect(
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("saved-server-status"))
           .toHaveText(/Unlock your device/);
-        yield* play.fire(Locator.testId("retry-saved-server"), "activate", {});
+        yield* play.fire(Locator.testId("retry-saved-server"), "press");
         yield* Deferred.await(started);
         yield* play
           .expect(Locator.testId("saved-server-status"))
           .toHaveText(/Reading the saved server/);
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.expect(Locator.testId("open-guest-library")).toExist();
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.expect(accountMenu).toExist();
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("saved-server-status"))
           .toHaveText(/Reading the saved server/);

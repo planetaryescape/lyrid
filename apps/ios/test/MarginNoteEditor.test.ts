@@ -28,6 +28,7 @@ import {
   MarginNoteEvents,
   MarginNoteTarget,
   SaveMarginNote,
+  SetParagraphHighlight,
   SaveMarginNoteResult,
 } from "../src/reader/MarginNoteCommand";
 import { MarginNoteEditor } from "../src/reader/MarginNoteEditor";
@@ -144,6 +145,7 @@ function makeFixtureHarness() {
       libraryLayer,
       LoadMarginNote.layer.pipe(Layer.provide(libraryLayer)),
       SaveMarginNote.layer.pipe(Layer.provide(libraryLayer)),
+      SetParagraphHighlight.layer.pipe(Layer.provide(libraryLayer)),
     );
 
     return {
@@ -371,6 +373,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               generation: StoryGeneration.make(1),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Initial note"),
+              highlighted: false,
             }),
           )
           .expect(Locator.testId("margin-note-status"))
@@ -511,6 +514,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               generation: StoryGeneration.make(1),
               passage: Redacted.make("Stale passage"),
               note: Redacted.make("Stale note"),
+              highlighted: false,
             }),
           );
         expect(story.model.phase._tag).toBe("Loading");
@@ -525,6 +529,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               generation: StoryGeneration.make(1),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Initial note"),
+              highlighted: false,
             }),
           )
           .send({
@@ -619,6 +624,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               generation: StoryGeneration.make(1),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Initial note"),
+              highlighted: false,
             }),
           )
           .send({
@@ -671,6 +677,7 @@ describe("MarginNoteEditor (Scene & Story)", () => {
               generation: StoryGeneration.make(2),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Initial note"),
+              highlighted: false,
             }),
           )
           .expectExact(
@@ -2259,6 +2266,7 @@ describe("MarginNoteEditor (Play)", () => {
               generation: StoryGeneration.make(1),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Initial note"),
+              highlighted: false,
             }),
           );
         expect(
@@ -2320,6 +2328,7 @@ describe("MarginNoteEditor (Play)", () => {
               generation: StoryGeneration.make(2),
               passage: Redacted.make("𝄞 Tea tea tea"),
               note: Redacted.make("Other device edit"),
+              highlighted: false,
             }),
           )
           .resolve(AccessibilityInfo.Announce, undefined);

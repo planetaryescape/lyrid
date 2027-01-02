@@ -5,7 +5,6 @@ import {
   AppState,
   Button,
   Keyboard,
-  SafeArea,
 } from "@effect/ui-native/kit";
 import { Effect, Match, Redacted, Schema, Stream } from "effect";
 import { Command, type Component, Subscription, UiSchema } from "effect/ui";
@@ -13,6 +12,7 @@ import { StoryGeneration } from "../library/LibraryModels";
 import { StoreRevision } from "../library/LibraryPersistence";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
 import {
+  highlightResultFields,
   LoadMarginNote,
   loadMarginNoteResultFields,
   MARGIN_NOTE_AUTOSAVE_DELAY,
@@ -24,7 +24,9 @@ import {
   MarginNoteTarget,
   SaveMarginNote,
   saveMarginNoteResultFields,
+  SetParagraphHighlight,
 } from "./MarginNoteCommand";
+import { SheetSafeArea } from "../ui/safeArea";
 
 const PAPER_INK = "#252b22";
 
@@ -119,6 +121,8 @@ const EditorPhase = UiSchema.TaggedEnum({
     draftRevision: NonNegativeInt,
     writeState: NoteWriteState,
     hasSaved: Schema.Boolean,
+    highlighted: Schema.Boolean,
+    highlightWrite: Schema.Literals(["idle", "saving", "failed"]),
   },
 });
 type EditorPhase = typeof EditorPhase.Type;
@@ -141,6 +145,8 @@ const Message = UiSchema.TaggedEnum({
   SaveRequested: {},
   UseSavedVersion: {},
   CloseRequested: {},
+  HighlightToggled: {},
+  ...highlightResultFields,
   KeepEditing: {},
   ConfirmDiscardAndClose: {},
   AppActivated: {},
@@ -615,6 +621,30 @@ const renderLoadedView = EditorDefinition.fragment(
         .prop("ellipsizeMode", "tail")
         .style({ color: "#5e6659", fontSize: 15, lineHeight: 22 })
         .children(Redacted.value(phase.passage)),
+      h.view.style(BUTTON_ROW_STYLE).children(
+        Button(h, {
+          props: {
+            label: phase.highlighted
+              ? "Remove highlight"
+              : "Highlight paragraph",
+            tint: PAPER_INK,
+            disabled: isBusy || phase.highlightWrite === "saving",
+          },
+          onActivate: Message.HighlightToggled(),
+        })
+          .prop("testID", "margin-note-highlight")
+          .style({ minWidth: 176 }),
+      ),
+      h.view
+        .style({ minHeight: 21, justifyContent: "center" })
+        .children(
+          phase.highlightWrite === "failed" &&
+            h.text
+              .prop("testID", "margin-note-highlight-failed")
+              .prop("role", "alert")
+              .style({ color: "#8c2d19", fontSize: 15, lineHeight: 21 })
+              .children("Couldn't save the highlight. Try again."),
+        ),
       h.text.style({ color: "#252b22", fontSize: 14 }).children("Your note"),
       h.input
         .prop("testID", "margin-note-input")
@@ -640,10 +670,12 @@ const renderLoadedView = EditorDefinition.fragment(
       h.view
         .style({ flexDirection: "row", alignItems: "center", gap: 10 })
         .children(
-          isBusy &&
-            ActivityIndicator(h, {
-              props: { animating: true, color: "#252b22" },
-            }).prop("testID", "margin-note-busy"),
+          h.view.style({ width: 20, alignItems: "center" }).children(
+            isBusy &&
+              ActivityIndicator(h, {
+                props: { animating: true, color: "#252b22" },
+              }).prop("testID", "margin-note-busy"),
+          ),
           h.text
             .prop("testID", "margin-note-status")
             .prop("role", isAlert ? "alert" : "status")
@@ -697,11 +729,15 @@ const renderLoadedView = EditorDefinition.fragment(
                   tint: PAPER_INK,
                 },
                 onActivate: Message.KeepEditing(),
-              }).prop("testID", "margin-note-keep-editing"),
+              })
+                .prop("testID", "margin-note-keep-editing")
+                .style({ minWidth: 120 }),
               Button(h, {
                 props: { label: "Leave without saving", tint: "#8c2d19" },
                 onActivate: Message.ConfirmDiscardAndClose(),
-              }).prop("testID", "margin-note-discard-close"),
+              })
+                .prop("testID", "margin-note-discard-close")
+                .style({ minWidth: 168 }),
             ),
           ),
       h.view.style(BUTTON_ROW_STYLE).children(
@@ -713,7 +749,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Save my draft over the saved note",
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-keep-draft"),
+          })
+            .prop("testID", "margin-note-keep-draft")
+            .style({ minWidth: 128 }),
         isConflict &&
           Button(h, {
             props: {
@@ -723,7 +761,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Use saved version on device",
             },
             onActivate: Message.UseSavedVersion(),
-          }).prop("testID", "margin-note-use-saved"),
+          })
+            .prop("testID", "margin-note-use-saved")
+            .style({ minWidth: 150 }),
         isFailed &&
           Button(h, {
             props: {
@@ -732,7 +772,9 @@ const renderLoadedView = EditorDefinition.fragment(
               accessibilityLabel: "Retry saving margin note",
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-retry"),
+          })
+            .prop("testID", "margin-note-retry")
+            .style({ minWidth: 128 }),
         !isFailed &&
           !isConflict &&
           Button(h, {
@@ -743,7 +785,9 @@ const renderLoadedView = EditorDefinition.fragment(
               disabled: !canSaveNow,
             },
             onActivate: Message.SaveRequested(),
-          }).prop("testID", "margin-note-save"),
+          })
+            .prop("testID", "margin-note-save")
+            .style({ minWidth: 128 }),
         Button(h, {
           props: {
             label: isClosing ? "Saving…" : "Close",
@@ -755,7 +799,9 @@ const renderLoadedView = EditorDefinition.fragment(
             disabled: isClosing,
           },
           onActivate: Message.CloseRequested(),
-        }).prop("testID", "margin-note-close"),
+        })
+          .prop("testID", "margin-note-close")
+          .style({ minWidth: 84 }),
       ),
     );
   },
@@ -913,6 +959,8 @@ export const MarginNoteEditor = EditorDefinition.make({
               draftRevision: 0,
               writeState: NoteWriteState.Editing(),
               hasSaved: false,
+              highlighted: loaded.highlighted,
+              highlightWrite: "idle",
             }),
           );
         },
@@ -933,6 +981,7 @@ export const MarginNoteEditor = EditorDefinition.make({
             passage: loaded.passage,
             committedText: loaded.note,
             committedGeneration: loaded.generation,
+            highlighted: loaded.highlighted,
           });
           if (currentDraft === diskText) {
             return completeCleanExit(
@@ -1004,6 +1053,44 @@ export const MarginNoteEditor = EditorDefinition.make({
           );
         },
       }),
+    HighlightToggled: ($) => {
+      const phase = $.model.phase;
+      if (phase._tag !== "Loaded" || phase.highlightWrite === "saving") {
+        return $;
+      }
+      return $.evolve({
+        phase: EditorPhase.Loaded({ ...phase, highlightWrite: "saving" }),
+      }).run(
+        SetParagraphHighlight.make({
+          storyId: phase.storyId,
+          paragraphIndex: phase.paragraphIndex,
+          expectedGeneration: phase.committedGeneration,
+          on: !phase.highlighted,
+        }),
+      );
+    },
+    HighlightSaved: ($, { storyId, paragraphIndex, highlighted }) => {
+      const phase = $.model.phase;
+      return phase._tag === "Loaded" &&
+        sameTarget(phase, { storyId, paragraphIndex })
+        ? $.evolve({
+            phase: EditorPhase.Loaded({
+              ...phase,
+              highlighted,
+              highlightWrite: "idle",
+            }),
+          })
+        : $;
+    },
+    HighlightFailed: ($, { storyId, paragraphIndex }) => {
+      const phase = $.model.phase;
+      return phase._tag === "Loaded" &&
+        sameTarget(phase, { storyId, paragraphIndex })
+        ? $.evolve({
+            phase: EditorPhase.Loaded({ ...phase, highlightWrite: "failed" }),
+          }).run(announce("Couldn't save the highlight. Try again."))
+        : $;
+    },
     DraftChanged: ($, { text }) => {
       if ($.model.phase._tag !== "Loaded") return $;
       const phase = $.model.phase;
@@ -1348,7 +1435,7 @@ export const MarginNoteEditor = EditorDefinition.make({
     ];
   },
   view: (h, model) =>
-    SafeArea(h)
+    SheetSafeArea(h)
       .style({ flex: 1, backgroundColor: "#f6f3ec" })
       .children(
         h.scroll

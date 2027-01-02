@@ -132,7 +132,7 @@ public struct StagedCookieJar: Sendable {
     let domain = cookie.domain.lowercased()
     let bareDomain = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
     guard let host = authOrigin.host?.lowercased() else { return false }
-    return cookie.isSecure && cookie.isHTTPOnly && cookie.path.hasPrefix("/")
+    return cookie.isHTTPOnly && cookie.path.hasPrefix("/")
       && (host == bareDomain || host.hasSuffix("." + bareDomain))
   }
 }

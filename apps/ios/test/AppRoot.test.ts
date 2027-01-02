@@ -1,3 +1,4 @@
+import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
@@ -12,6 +13,7 @@ import {
   Option,
   Ref,
   Schema,
+  Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
 import { Router, RouterStack } from "effect/ui";
@@ -20,7 +22,9 @@ import {
   AccountSessionHost,
   AccountSessionHostLive,
 } from "../src/app/AccountSessionHost";
-import { AppRoot } from "../src/app/AppRoot";
+import { AppRoot, Message } from "../src/app/AppRoot";
+import { Downloads, type DownloadListing } from "../src/downloads/Downloads";
+import { DocumentUpload, UploadStage } from "../src/library/DocumentUpload";
 import { AppRoute } from "../src/app/Routes";
 import { CheckServer, SelectServer } from "../src/app/ServerSelection";
 import { AuthScopeChanged } from "../src/auth/AuthModels";
@@ -43,6 +47,12 @@ import {
 } from "../src/discovery/ServerDiscovery";
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { NATIVE_IDENTITY_MODULE_NAME } from "../src/identity/NativeIdentityTransport";
+import {
+  desk,
+  noServerAccountLayer,
+  accountMenu,
+  openServer,
+} from "./AccountApiFixture";
 import { emptyGuestHostLayer } from "./GuestHostFixture";
 import { emptySavedServerLayer } from "./SavedServerFixture";
 
@@ -302,6 +312,7 @@ function makeAppTestPlatform(options?: {
 
   const layer = Layer.mergeAll(
     TestHost.layer(),
+    noServerAccountLayer,
     emptyGuestHostLayer,
     emptySavedServerLayer,
     accountLayer,
@@ -321,7 +332,7 @@ function makeAppTestPlatform(options?: {
 }
 
 it.effect(
-  "navigates guest screens without losing runtime state or creating an account scope",
+  "navigates guest screens from the desk without creating an account scope",
   () =>
     Effect.gen(function* () {
       const platform = makeAppTestPlatform({
@@ -329,20 +340,20 @@ it.effect(
       });
       yield* Effect.gen(function* () {
         const host = yield* AccountSessionHost;
+        const router = yield* Router.Router;
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(Locator.testId("check-runtime"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 1")).toExist();
-        yield* play.fire(Locator.testId("open-build"), "activate", {});
+        yield* play.expect(desk).toExist();
+        yield* router.navigate("/build");
         yield* play
           .expect(Locator.text("Effect UI · Fabric · Hermes"))
           .toExist();
         yield* play.fire(Locator.testId("back-to-runtime"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 1")).toExist();
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.expect(desk).toExist();
+        yield* play.fire(openServer, "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 1")).toExist();
+        yield* play.expect(desk).toExist();
         expect(yield* host.currentBinding).toEqual(Option.none());
         expect(platform.events).toEqual([]);
       }).pipe(Effect.provide(platform.layer));
@@ -362,23 +373,24 @@ it.effect(
       yield* Effect.gen(function* () {
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(openServer, "press");
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText("Checking server…");
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 0")).toExist();
+        yield* play.expect(desk).toExist();
         expect(yield* Ref.get(cancellations)).toBe(1);
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         expect(yield* Ref.get(cancellations)).toBe(1);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             TestHost.layer(),
+            noServerAccountLayer,
             emptyGuestHostLayer,
             emptySavedServerLayer,
             accountLayer,
@@ -414,21 +426,21 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${serverA.serverOrigin}.`);
         expect(platform.authRequests).toEqual([]);
 
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         expect(router.location().url).toBe("/sign-in");
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverA.serverOrigin}`);
+          .toHaveText(`${serverA.serverOrigin}`);
         expect(platform.authRequests).toEqual([]);
 
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
@@ -437,7 +449,7 @@ it.effect(
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -448,36 +460,29 @@ it.effect(
         const session = yield* host.sessionFor(bindingId);
         expect((yield* session.currentState)._tag).toBe("Authenticated");
 
-        // Navigate back through Server, Runtime, and Build while keeping the authenticated session alive.
+        // Navigate back to the desk and through Build while keeping the authenticated session alive.
         yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
-        yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.fire(Locator.testId("check-runtime"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 1")).toExist();
-        yield* play.fire(Locator.testId("open-build"), "activate", {});
+        yield* router.navigate("/build");
         yield* play
           .expect(Locator.text("Effect UI · Fabric · Hermes"))
           .toExist();
         yield* play.fire(Locator.testId("back-to-runtime"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 1")).toExist();
+        yield* play.expect(desk).toExist();
         expect((yield* session.currentState)._tag).toBe("Authenticated");
 
         // Returning to sign-in reuses the same authenticated AuthSession without submitting credentials.
         const requestsBeforeReopen = platform.authRequests.length;
-        yield* play.fire(Locator.testId("open-guest-library"), "activate", {});
+        yield* play.fire(accountMenu, "select", { id: "device" });
         yield* play
           .expect(Locator.testId("guest-library-empty-title"))
           .toHaveText("A place to read");
         yield* play.fire(Locator.testId("guest-library-back"), "activate", {});
         expect(yield* host.sessionFor(bindingId)).toBe(session);
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play
           .expect(Locator.testId("active-server"))
           .toHaveText(`Current server: ${serverA.serverOrigin}`);
-        yield* play.fire(
-          Locator.testId("open-current-sign-in"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("open-current-sign-in"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -530,15 +535,15 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverA.serverOrigin}`);
+          .toHaveText(`${serverA.serverOrigin}`);
 
         const firstBinding = yield* host.currentBinding;
         expect(Option.isSome(firstBinding)).toBe(true);
@@ -546,8 +551,9 @@ it.effect(
           Option.isSome(firstBinding) ? firstBinding.value.id : -1,
         );
 
-        // Leave SignInScreen back to ServerScreen, start an in-flight call on Server A, then switch to Server B.
+        // Leave SignInScreen back to the desk, reopen ServerScreen, start an in-flight call on Server A, then switch to Server B.
         yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
+        yield* play.fire(openServer, "press");
         stallServerARestore = true;
         const restoreFiber = yield* sessionA.restore.pipe(Effect.forkChild);
         const stalledId = yield* Deferred.await(stalledRequest);
@@ -555,7 +561,7 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverB.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${serverB.serverOrigin}.`);
@@ -563,7 +569,7 @@ it.effect(
         expect(platform.events).not.toContain(`cancelAuth:${stalledId}`);
 
         const eventsBeforeSwitch = platform.events.length;
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
 
         const switchEvents = platform.events.slice(eventsBeforeSwitch);
         const cancelIdx = switchEvents.indexOf(`cancelAuth:${stalledId}`);
@@ -584,14 +590,14 @@ it.effect(
 
         yield* play
           .expect(Locator.testId("sign-in-server"))
-          .toHaveText(`Selected server: ${serverB.serverOrigin}`);
+          .toHaveText(`${serverB.serverOrigin}`);
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
           value: SYNTHETIC_EMAIL,
         });
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -624,20 +630,16 @@ it.effect(
           .toHaveText("Choose a server first");
         expect(platform.events).toEqual([]);
 
-        yield* play.fire(
-          Locator.testId("sign-in-choose-server"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-choose-server"), "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 0")).toExist();
+        yield* play.expect(desk).toExist();
       }).pipe(Effect.provide(platform.layer));
     }).pipe(Effect.scoped),
 );
 
 it.effect(
-  "routes Back and Back to runtime cleanly to RuntimeScreen after a cold deep-link launch to /sign-in",
+  "routes Back and Back to runtime cleanly to the desk after a cold deep-link launch to /sign-in",
   () =>
     Effect.gen(function* () {
       const firstPlatform = makeAppTestPlatform({
@@ -656,7 +658,7 @@ it.effect(
           "activate",
           {},
         );
-        yield* play.expect(Locator.text("Checks: 0")).toExist();
+        yield* play.expect(desk).toExist();
       }).pipe(Effect.provide(firstPlatform.layer));
 
       const secondPlatform = makeAppTestPlatform({
@@ -669,14 +671,10 @@ it.effect(
         yield* play
           .expect(Locator.testId("sign-in-unavailable-heading"))
           .toHaveText("Choose a server first");
-        yield* play.fire(
-          Locator.testId("sign-in-choose-server"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-choose-server"), "press");
         yield* play.expect(Locator.text("Choose a server")).toExist();
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
-        yield* play.expect(Locator.text("Checks: 0")).toExist();
+        yield* play.expect(desk).toExist();
       }).pipe(Effect.provide(secondPlatform.layer));
     }).pipe(Effect.scoped),
 );
@@ -697,12 +695,12 @@ it.effect(
         const props = yield* RouterStack.props(AppRoute);
         const play = yield* Play.make(AppRoot, props);
 
-        yield* play.fire(Locator.testId("open-server"), "activate", {});
+        yield* play.fire(openServer, "press");
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: serverA.serverOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
 
         const binding = yield* host.currentBinding;
         expect(Option.isSome(binding)).toBe(true);
@@ -718,17 +716,13 @@ it.effect(
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
         expect((yield* session.currentState)._tag).toBe("Authenticating");
 
-        yield* play.fire(
-          Locator.testId("sign-in-back-to-password"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-back-to-password"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("Your reading desk");
@@ -738,20 +732,20 @@ it.effect(
           platform.authRequests.some((r) => r.url.endsWith("/sign-out")),
         ).toBe(false);
 
-        // 2) Idle 2FA -> "Back" (Leave) also cancels locally without /sign-out and returns to ServerScreen.
+        // 2) Idle 2FA -> "Back" (Leave) also cancels locally without /sign-out and returns to the desk.
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
           value: SYNTHETIC_EMAIL,
         });
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
 
         yield* play.fire(Locator.testId("sign-in-back"), "activate", {});
-        yield* play.expect(Locator.text("Choose a server")).toExist();
+        yield* play.expect(desk).toExist();
         expect((yield* session.currentState)._tag).toBe("SignedOut");
         expect(platform.clearedHandles).toHaveLength(2);
         expect(
@@ -759,26 +753,23 @@ it.effect(
         ).toBe(false);
 
         // 3) Re-opening sign-in and completing with a recovery code still succeeds.
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(openServer, "press");
+        yield* play.fire(Locator.testId("open-current-sign-in"), "press");
         yield* play.fire(Locator.testId("sign-in-email"), "input", {
           value: SYNTHETIC_EMAIL,
         });
         yield* play.fire(Locator.testId("sign-in-password"), "input", {
           value: SYNTHETIC_PASSWORD,
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-heading"))
           .toHaveText("One more check");
-        yield* play.fire(
-          Locator.testId("sign-in-use-recovery"),
-          "activate",
-          {},
-        );
+        yield* play.fire(Locator.testId("sign-in-use-recovery"), "press");
         yield* play.fire(Locator.testId("sign-in-code"), "input", {
           value: "SYNTH-RECOV-7777",
         });
-        yield* play.fire(Locator.testId("sign-in-submit"), "activate", {});
+        yield* play.fire(Locator.testId("sign-in-submit"), "press");
         yield* play
           .expect(Locator.testId("sign-in-status"))
           .toHaveText("Signed in.");
@@ -786,3 +777,210 @@ it.effect(
       }).pipe(Effect.provide(platform.layer));
     }).pipe(Effect.scoped),
 );
+
+const margin = (saved: Array<unknown>): typeof AccountApi.Service => ({
+  start: Effect.succeed("signed_in"),
+  account: Effect.succeed("reader"),
+  signOut: Effect.void,
+  origin: Effect.succeed("https://server.example.test"),
+  query: (path, args, result) =>
+    Effect.sync(() => {
+      if (path.endsWith(":listByArticle")) saved.push(args.unitIndex);
+    }).pipe(Effect.andThen(Schema.decodeEffect(result)([])), Effect.orDie),
+  mutation: (_path, args, result) =>
+    Effect.sync(() => saved.push(args.unitIndex)).pipe(
+      Effect.andThen(Schema.decodeEffect(result)("note")),
+      Effect.orDie,
+    ),
+  action: () => Effect.die("Unexpected action"),
+});
+
+it.effect("keeps a chapter's margin to that chapter", () => {
+  const units: Array<unknown> = [];
+  const platform = makeAppTestPlatform({
+    initialURL: "lyrid-effect://article/book/margin?unit=3",
+  });
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    yield* play.fire(Locator.testId("bar-trailing"), "select", { id: "new" });
+    yield* play.fire(
+      Locator.make("new note text", (root) =>
+        Locator.elements(root).filter(
+          (node) => node.props?.accessibilityLabel === "New note text",
+        ),
+      ),
+      "input",
+      { value: "In this chapter" },
+    );
+    yield* play.fire(Locator.testId("sheet-save"), "activate", { id: "save" });
+    yield* TestHost.settle;
+    expect(units.length).toBeGreaterThan(3);
+    expect(new Set(units)).toEqual(new Set([3]));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(platform.layer, Layer.succeed(AccountApi, margin(units))),
+    ),
+    Effect.scoped,
+  );
+});
+
+it.effect("leaves no old screen behind a tab", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const router = yield* Router.Router;
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* router.navigate("/bible");
+    yield* router.navigate("/settings");
+    yield* TestHost.settle;
+    expect(play.root.model()?.stack).toHaveLength(3);
+    const tabBars = Locator.make("tab bar", (root) =>
+      Locator.elements(root)
+        .filter((node) => node.props?.selected === "Runtime")
+        .slice(-1),
+    );
+    yield* play.fire(tabBars, "select", { id: "Notes" });
+    yield* TestHost.settle;
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Notes",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        Layer.succeed(AccountApi, {
+          ...margin([]),
+          start: Effect.succeed<"signed_out">("signed_out"),
+          query: () =>
+            Effect.fail(
+              new AccountApiError({
+                reason: "signed_out",
+                message: "Sign in.",
+              }),
+            ),
+        }),
+      ),
+    ),
+    Effect.scoped,
+  );
+});
+
+const signedOutAccount = (): typeof AccountApi.Service => ({
+  ...margin([]),
+  start: Effect.succeed<"signed_out">("signed_out"),
+  account: Effect.succeed(null),
+  signOut: Effect.void,
+  origin: Effect.fail(
+    new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+  ),
+  query: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+  mutation: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+  action: () =>
+    Effect.fail(
+      new AccountApiError({ reason: "signed_out", message: "Sign in." }),
+    ),
+});
+
+const accountLayers = Layer.mergeAll(
+  Layer.mock(Downloads, {
+    listing: Effect.succeed<DownloadListing>({ _tag: "NoAccount" }),
+    drafts: () => Effect.succeed({}),
+    remove: () => Effect.void,
+  }),
+  Layer.succeed(DocumentUpload, {
+    changes: Stream.make(UploadStage.Idle()),
+    choose: Effect.void,
+    cancel: Effect.void,
+  }),
+);
+
+const tabBar = (selected: string) =>
+  Locator.make("tab bar", (root) =>
+    Locator.elements(root)
+      .filter((node) => node.props?.selected === selected)
+      .slice(-1),
+  );
+
+const deskSearch = Locator.make("desk search", (root) =>
+  Locator.elements(root).filter(
+    (node) => node.props?.placeholder === "A topic, or paste a link",
+  ),
+);
+
+it.effect("keeps visited tab screens and their state across switches", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    yield* play.fire(deskSearch, "input", { value: "compilers" });
+    yield* TestHost.settle;
+    yield* play.fire(tabBar("Runtime"), "select", { id: "Shelves" });
+    yield* TestHost.settle;
+    expect(play.root.model()?.visited).toEqual(["Runtime", "Shelves"]);
+    expect(play.root.text()).toContain("You’re signed out.");
+    expect(play.root.get(deskSearch).props?.value).toBe("compilers");
+    yield* play.fire(tabBar("Shelves"), "select", { id: "Runtime" });
+    yield* TestHost.settle;
+    expect(play.root.get(deskSearch).props?.value).toBe("compilers");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        accountLayers,
+        Layer.succeed(AccountApi, signedOutAccount()),
+      ),
+    ),
+    Effect.scoped,
+  );
+});
+
+it.effect("drops kept tabs when the account changes", () => {
+  const platform = makeAppTestPlatform();
+  return Effect.gen(function* () {
+    const play = yield* Play.make(AppRoot, yield* RouterStack.props(AppRoute));
+    yield* TestHost.settle;
+    play.root.send(Message.AccountChanged({ account: "first", bound: true }));
+    yield* TestHost.settle;
+    yield* play.fire(deskSearch, "input", { value: "draft" });
+    yield* TestHost.settle;
+    yield* play.fire(tabBar("Runtime"), "select", { id: "Shelves" });
+    yield* TestHost.settle;
+    const router = yield* Router.Router;
+    yield* router.navigate("/bible");
+    yield* TestHost.settle;
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Shelves",
+      "Bible",
+    ]);
+    expect(play.root.model()?.visited).toEqual(["Runtime", "Shelves"]);
+    expect(play.root.text()).toContain("You’re signed out.");
+    play.root.send(Message.AccountChanged({ account: "second", bound: true }));
+    yield* TestHost.settle;
+    expect(play.root.model()?.visited).toEqual(["Shelves"]);
+    expect(play.root.model()?.stack.map((entry) => entry.route._tag)).toEqual([
+      "Shelves",
+    ]);
+    expect(play.root.text()).not.toContain("You’re signed out.");
+    expect(play.root.query(deskSearch)).toBeUndefined();
+    const before = play.root.model()?.incarnation ?? 0;
+    play.root.send(Message.AccountChanged({ account: null, bound: false }));
+    yield* TestHost.settle;
+    expect(play.root.model()?.account).toBeNull();
+    expect(play.root.model()?.incarnation).toBe(before + 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        platform.layer,
+        accountLayers,
+        Layer.succeed(AccountApi, signedOutAccount()),
+      ),
+    ),
+    Effect.scoped,
+  );
+});

@@ -46,7 +46,9 @@ enum ParagraphTheme: String, Equatable, Hashable, Sendable {
 
 enum ParagraphTypeface: String, Equatable, Hashable, Sendable {
   case serif
+  case book
   case sans
+  case legible
 }
 
 struct ParagraphRenderConfig: Equatable, Hashable, Sendable {
@@ -61,6 +63,15 @@ struct ParagraphRenderConfig: Equatable, Hashable, Sendable {
   let lineSpacing: CGFloat
   let justified: Bool
   let indented: Bool
+  var dropCap = "off"
+  var dropLines = 3
+
+  var initial: Character? {
+    guard dropCap != "off", block == .body, text.utf16.count > 40, let first = text.first,
+      first.isLetter
+    else { return nil }
+    return first
+  }
 
   static let empty = ParagraphRenderConfig(
     text: "",
@@ -257,7 +268,31 @@ public enum ParagraphTypesetter {
       }
     }
 
+    if let initial = config.initial {
+      body.addAttributes(
+        [.font: UIFont.systemFont(ofSize: 0.1), .foregroundColor: UIColor.clear],
+        range: NSRange(location: 0, length: String(initial).utf16.count))
+    }
+
     return body
+  }
+
+  static func initialFont(for config: ParagraphRenderConfig, size: CGFloat) -> UIFont {
+    let named: String? =
+      switch config.dropCap {
+      case "ornate": "CinzelDecorative-Bold"
+      case "gothic": "UnifrakturMaguntia"
+      default: nil
+      }
+    if let named, let font = UIFont(name: named, size: size) { return font }
+    return resolveFont(
+      typeface: config.typeface, block: .body, size: size, scale: 1,
+      bold: config.dropCap == "ornate", italic: false, code: false, raisedOrLowered: false,
+      legibilityWeight: .regular)
+  }
+
+  static func inkColor(for theme: ParagraphTheme) -> UIColor {
+    color(for: theme, \.ink)
   }
 
   private static func scale(for block: ParagraphBlock) -> CGFloat {
@@ -330,11 +365,24 @@ public enum ParagraphTypesetter {
       ofSize: height,
       weight: fontWeight
     ).fontDescriptor
-    let designDescriptor: UIFontDescriptor =
-      switch typeface {
-      case .serif: baseDescriptor.withDesign(.serif) ?? baseDescriptor
-      case .sans: baseDescriptor
+    let heavy = resolvedBold || prefersBold
+    let name: String? =
+      switch (typeface, resolvedItalic) {
+      case (.serif, _), (.sans, _): nil
+      case (.book, false): heavy ? "Literata-Regular_Bold" : "Literata-Regular"
+      case (.book, true): heavy ? "Literata-Italic_Bold-Italic" : "Literata-Italic"
+      case (.legible, false):
+        heavy ? "AtkinsonHyperlegible-Bold" : "AtkinsonHyperlegible-Regular"
+      case (.legible, true):
+        heavy ? "AtkinsonHyperlegible-BoldItalic" : "AtkinsonHyperlegible-Italic"
       }
+    if let name {
+      return UIFont(descriptor: UIFontDescriptor(name: name, size: height), size: height)
+    }
+    let designDescriptor =
+      typeface == .serif
+      ? baseDescriptor.withDesign(.serif) ?? baseDescriptor
+      : baseDescriptor
     guard resolvedItalic else {
       return UIFont(descriptor: designDescriptor, size: height)
     }
@@ -356,7 +404,7 @@ public enum ParagraphTypesetter {
     case .body:
       style.alignment = config.justified ? .justified : .natural
       style.hyphenationFactor = config.justified ? 0.7 : 0
-      if config.indented {
+      if config.indented && config.initial == nil {
         style.firstLineHeadIndent = scaledSize * 1.6
       }
     case .heading, .quote, .item, .code, .caption, .cell:
@@ -434,6 +482,8 @@ public final class EffectParagraphTextPool {
       view.resignFirstResponder()
     }
     view.delegate = nil
+    view.viewWithTag(LyridParagraphView.initialTag)?.removeFromSuperview()
+    view.textContainer.exclusionPaths = []
     view.selectedRange = NSRange(location: 0, length: 0)
     view.attributedText = nil
     view.isSelectable = true

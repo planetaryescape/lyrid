@@ -67,6 +67,7 @@ export const Story = Schema.Struct({
   pdfPages: swiftOptionalKey(Schema.Array(NonNegativeInt)),
   pdfDigest: swiftOptionalKey(Schema.String),
   notes: Schema.Record(ParagraphIndexKey, Schema.String),
+  noteKeys: swiftOptionalKey(Schema.Record(ParagraphIndexKey, Schema.String)),
   summary: Schema.String,
   saved: swiftOptionalKey(Schema.Boolean),
   keptAnswers: swiftOptionalKey(

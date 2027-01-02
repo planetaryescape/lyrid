@@ -5,11 +5,18 @@ import { AppState } from "@effect/ui-native/kit";
 import { Layer } from "effect";
 import { RouterStack } from "effect/ui";
 import { AccountSessionHostLive } from "./app/AccountSessionHost";
+import { AccountApiLive } from "./account/AccountApi";
+import { NativeOfflineReaderStoreLive } from "./auth/NativeOfflineReaderStore";
+import { DownloadsLive } from "./downloads/Downloads";
+import { AccountCleanupLive } from "./app/AccountCleanup";
+import { DocumentUploadLive } from "./library/DocumentUpload";
 import { AppRoot } from "./app/AppRoot";
 import { AppRoute } from "./app/Routes";
 import { GuestReadingHostLive, SelectGuestStory } from "./app/GuestReadingHost";
 import { NativeLibraryStoreLive } from "./library/NativeLibraryStore";
 import { ReadingLibraryLive } from "./library/ReadingLibrary";
+import { SaveGuestText } from "./intake/AddTextCommand";
+import { NativeGuestTextPreparationLive } from "./intake/NativeGuestTextPreparation";
 import { GuestLibraryCommandsLive } from "./reader/GuestLibraryCommand";
 import { GuestReaderCommandsLive } from "./reader/GuestReaderCommand";
 import { CheckServer, SelectServer } from "./app/ServerSelection";
@@ -20,9 +27,23 @@ import { NativeDiscoveryTransportLive } from "./discovery/NativeDiscoveryTranspo
 import { ServerDiscoveryLive } from "./discovery/ServerDiscovery";
 import { telemetryLayer } from "./telemetry/Telemetry";
 
-const accountSessionLayer = SelectServer.layer.pipe(
+const discoveryLayer = ServerDiscoveryLive.pipe(
+  Layer.provide(NativeDiscoveryTransportLive),
+);
+const accountSessionLayer = Layer.merge(
+  SelectServer.layer,
+  AccountCleanupLive.pipe(
+    Layer.provideMerge(DocumentUploadLive),
+    Layer.provideMerge(AccountApiLive),
+  ),
+).pipe(
   Layer.provideMerge(AccountSessionHostLive),
-  Layer.provide(NativeDeviceOwnerAuthenticationLive),
+  Layer.provide([
+    NativeDeviceOwnerAuthenticationLive,
+    NativeSelectedServerStoreLive,
+    NativeOfflineReaderStoreLive,
+    discoveryLayer,
+  ]),
 );
 const savedServerLayer = RetrySavedServer.layer.pipe(
   Layer.provideMerge(SavedServerHostLive),
@@ -31,10 +52,20 @@ const savedServerLayer = RetrySavedServer.layer.pipe(
 const readingLibraryLayer = ReadingLibraryLive.pipe(
   Layer.provide(NativeLibraryStoreLive),
 );
+const downloadsLayer = DownloadsLive.pipe(
+  Layer.provide([
+    accountSessionLayer,
+    readingLibraryLayer,
+    NativeDeviceOwnerAuthenticationLive,
+    NativeSelectedServerStoreLive,
+    NativeOfflineReaderStoreLive,
+  ]),
+);
 const guestReadingLayer = Layer.mergeAll(
   SelectGuestStory.layer.pipe(Layer.provideMerge(GuestReadingHostLive)),
   GuestLibraryCommandsLive,
   GuestReaderCommandsLive,
+  SaveGuestText.layer.pipe(Layer.provide(NativeGuestTextPreparationLive)),
 ).pipe(Layer.provideMerge(readingLibraryLayer));
 
 NativeApp.register(
@@ -43,11 +74,9 @@ NativeApp.register(
       Layer.mergeAll(
         AppState.layerVisibility,
         telemetryLayer,
-        CheckServer.layer.pipe(
-          Layer.provide(ServerDiscoveryLive),
-          Layer.provide(NativeDiscoveryTransportLive),
-        ),
+        CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
         accountSessionLayer,
+        downloadsLayer,
         savedServerLayer,
         guestReadingLayer,
         NativeRouter.layer({

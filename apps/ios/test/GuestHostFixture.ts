@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Native } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Redacted } from "effect";
 import { Base64 } from "effect/encoding";
 import {
   type GuestReadingHost,
   GuestReadingHostLive,
   SelectGuestStory,
 } from "../src/app/GuestReadingHost";
+import { SaveGuestText } from "../src/intake/AddTextCommand";
+import { GuestTextPreparation } from "../src/intake/GuestTextPreparation";
 import {
   LibraryPersistence,
   type LibraryPersistenceFailureReason,
@@ -28,6 +30,13 @@ import {
   encodeStoredStoryRow,
 } from "../src/story/StoryCodec";
 
+const plainTextPreparation = Layer.succeed(GuestTextPreparation, {
+  prepare: (draft) => {
+    const { title, text } = Redacted.value(draft);
+    return Effect.succeed(Redacted.make({ title, paragraphs: [text] }));
+  },
+});
+
 export function guestHostLayer<R = never>(
   persistence: Layer.Layer<LibraryPersistence, never, R>,
   hostLayer: Layer.Layer<GuestReadingHost> = GuestReadingHostLive,
@@ -37,6 +46,7 @@ export function guestHostLayer<R = never>(
     SelectGuestStory.layer.pipe(Layer.provideMerge(hostLayer)),
     GuestLibraryCommandsLive,
     GuestReaderCommandsLive,
+    SaveGuestText.layer.pipe(Layer.provide(plainTextPreparation)),
   ).pipe(Layer.provideMerge(library));
 }
 

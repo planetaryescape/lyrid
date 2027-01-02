@@ -1,0 +1,1228 @@
+import { Native } from "@effect/ui-native";
+import { Alert, VirtualList } from "@effect/ui-native/kit";
+import {
+  Effect,
+  Layer,
+  Result,
+  Schema,
+  Stream,
+  Struct,
+  SubscriptionRef,
+} from "effect";
+import { Command, Component, Router, Subscription } from "effect/ui";
+import { AccountStatus } from "../../account/AccountApi";
+import { AppRoute, passageSearch } from "../../app/Routes";
+import {
+  DEFAULT_READING_APPEARANCE,
+  ReadingAppearance,
+} from "../../reader/appearance/ReadingAppearance";
+import { ReadingAppearancePanel } from "../../reader/appearance/ReadingAppearancePanel";
+import { ReadingAppearanceSession } from "../../reader/appearance/ReadingAppearanceSession";
+import {
+  emptyState,
+  loading,
+  problem,
+  quietButton,
+  screenScroll,
+  textButton,
+  topBar,
+  edgeScreen,
+} from "../../ui/pieces";
+import { currentTheme, themeChanges } from "../../ui/theme";
+import { articleBar } from "./ArticleBar";
+import {
+  ClosingState,
+  LoadClosing,
+  noClosing,
+  SaveAnswer,
+  SaveRating,
+  SuggestPrompts,
+} from "./ArticleClosing";
+import { ArticleDeletion } from "./ArticleDeletion";
+import { confirmReplaceNotes, MoreNotes, ReplaceNotes } from "./ArticleWriting";
+import {
+  AskPassage,
+  ChangeArticle,
+  CopyLink,
+  CopyText,
+  RestoreAppearance,
+  KeepDownload,
+  KeepDraft,
+  UnlockDownloads,
+  LoadArticle,
+  OpenLink,
+  ReloadMarks,
+  SavePlace,
+  ShareText,
+} from "./ArticleCommands";
+import type { TextBlock } from "./ArticleContent";
+import { Answer, type Change, LoadedArticle } from "./ArticleData";
+import { articleFoot, articleHead } from "./ArticleEnds";
+import { chaptersPanel, mapPanel } from "./ArticleMapPanel";
+import { ArticlePanelName, Message } from "./ArticleMessage";
+import { panel } from "./ArticlePanel";
+import {
+  highlightsOn,
+  markedPassages,
+  paragraphPlace,
+  findArrival,
+  textBlocks,
+  underlinesOn,
+} from "./ArticlePlace";
+import { blockRow } from "./ArticleRows";
+import { passageSheet } from "./ArticleSheet";
+import { uuid } from "./ArticleSource";
+
+const IDLE_LIMIT_MS = 60_000;
+
+const FadeArrival = Command.make("ArticleScreen.fadeArrival", {}, () =>
+  Effect.sleep("2 seconds").pipe(Effect.as(Message.ArrivalFaded())),
+);
+
+const Model = Schema.Struct({
+  arrived: Schema.Boolean,
+  arrival: Schema.NullOr(Schema.Finite),
+  article: Schema.NullOr(LoadedArticle),
+  loading: Schema.Boolean,
+  turning: Schema.NullOr(Schema.Finite),
+  unavailable: Schema.NullOr(AccountStatus),
+  missing: Schema.Boolean,
+  problem: Schema.NullOr(Schema.String),
+  percent: Schema.Finite,
+  paragraph: Schema.Finite,
+  line: Schema.Finite,
+  top: Schema.Finite,
+  jump: Schema.NullOr(Schema.Struct({ row: Schema.Finite, id: Schema.String })),
+  moved: Schema.Boolean,
+  activeMs: Schema.Finite,
+  movedAt: Schema.Finite,
+  unsaved: Schema.Boolean,
+  open: Schema.NullOr(Schema.Finite),
+  through: Schema.NullOr(Schema.Finite),
+  drafts: Schema.Record(Schema.String, Schema.String),
+  noteKeys: Schema.Record(Schema.String, Schema.String),
+  question: Schema.String,
+  answers: Schema.Record(Schema.String, Schema.Array(Answer)),
+  asking: Schema.NullOr(Schema.String),
+  busy: Schema.Boolean,
+  panel: ArticlePanelName,
+  query: Schema.String,
+  marked: Schema.Boolean,
+  locked: Schema.Boolean,
+  downloaded: Schema.Boolean,
+  downloading: Schema.Boolean,
+  downloadProblem: Schema.NullOr(Schema.String),
+  appearance: ReadingAppearance,
+  closing: ClosingState,
+  trail: Schema.NullOr(Schema.Finite),
+  defining: Schema.Boolean,
+  writing: Schema.Boolean,
+  notice: Schema.NullOr(Schema.String),
+});
+type Model = typeof Model.Type;
+
+const Props = Schema.Struct({
+  articleId: Schema.String,
+  canGoBack: Schema.Boolean,
+  active: Schema.Boolean,
+  ...passageSearch,
+});
+
+const fresh = {
+  arrival: null,
+  article: null,
+  loading: true,
+  turning: null,
+  unavailable: null,
+  missing: false,
+  problem: null,
+  percent: 0,
+  paragraph: 0,
+  line: 0,
+  top: 0,
+  jump: null,
+  moved: false,
+  activeMs: 0,
+  movedAt: 0,
+  unsaved: false,
+  open: null,
+  through: null,
+  question: "",
+  asking: null,
+  busy: false,
+  panel: "none" as const,
+  query: "",
+  marked: false,
+  locked: false,
+  downloaded: false,
+  downloading: false,
+  downloadProblem: null,
+  closing: noClosing,
+  trail: null,
+  defining: false,
+  writing: false,
+  notice: null,
+};
+
+const SAVE_DELAY_MS = 700;
+
+const saveWords = (articleId: string, closing: ClosingState, delay: number) =>
+  SaveRating.make({
+    articleId,
+    rating: closing.rating,
+    tags: closing.tags,
+    note: closing.note,
+    delay,
+  });
+
+const backTitle = (paragraph: number | null) => {
+  if (paragraph === null) return null;
+  return paragraph === 0
+    ? "Back to the beginning"
+    : `Back to ¶${paragraph + 1}`;
+};
+
+const openBlocks = (model: Model): ReadonlyArray<TextBlock> => {
+  const { article, open, through } = model;
+  if (article === null || open === null) return [];
+  return textBlocks(article).filter(
+    (block) => block.index >= open && block.index <= (through ?? open),
+  );
+};
+
+const draftKey = (model: Model) =>
+  `${model.article?.unitIndex ?? 0}:${model.open}`;
+
+const OFFLINE_HIGHLIGHT = "You are offline. Highlights need a connection.";
+const OFFLINE_NOTE =
+  "You are offline. Notes need a connection. Your words stay here.";
+const DRAFT_NOT_KEPT =
+  "Your words could not be saved on this device. Copy them before you leave.";
+
+const keepDraft = (
+  articleId: string,
+  article: LoadedArticle,
+  paragraphIndex: number,
+  words: string,
+  clientKey = "",
+) =>
+  KeepDraft.make({
+    articleId,
+    unitIndex: article.unitIndex,
+    paragraphIndex,
+    words,
+    clientKey,
+  });
+
+const place = (articleId: string, article: LoadedArticle, model: Model) => ({
+  visit: {
+    articleId,
+    visitId: article.visitId,
+    startedAt: article.startedAt,
+  },
+  unitIndex: article.unitIndex,
+  unitKey: article.unitKey,
+  percent: model.percent,
+  paragraphIndex: model.paragraph,
+  activeMs: model.activeMs,
+});
+
+const watchAppearance = Subscription.make(
+  "article-appearance",
+  Stream.unwrap(
+    Effect.map(ReadingAppearanceSession, (ref) =>
+      SubscriptionRef.changes(ref).pipe(
+        Stream.map((appearance) => Message.AppearanceObserved({ appearance })),
+      ),
+    ),
+  ),
+);
+
+function changeCommand(articleId: string, model: Model, next: Change) {
+  if (model.article === null || model.busy) return undefined;
+  return ChangeArticle.make({
+    ...place(articleId, model.article, model),
+    change: next,
+  });
+}
+
+const saving = { busy: true, problem: null };
+
+const confirmBookArchive = () =>
+  Alert.Alert.make({
+    title: "Archive the whole book?",
+    buttons: [
+      { id: "cancel", text: "Cancel", style: "cancel" },
+      { id: "archive", text: "Archive book" },
+    ],
+  }).pipe(
+    Command.map((pressed) =>
+      Message.ArchiveConfirmed({
+        confirmed: Result.getOrUndefined(pressed) === "archive",
+      }),
+    ),
+  );
+
+function finishedAfter(action: string, finished: boolean): boolean {
+  if (action === "Finish" || action === "Archive") return true;
+  return action === "Restore" ? false : finished;
+}
+
+const View = Native.component({
+  name: "ArticleScreen",
+  props: Props,
+  model: Model,
+  message: Message,
+  restore: false,
+}).make({
+  init: ($) =>
+    $.set({
+      ...fresh,
+      arrived: false,
+      drafts: {},
+      noteKeys: {},
+      answers: {},
+      appearance: Struct.assign(DEFAULT_READING_APPEARANCE, {
+        theme: currentTheme(),
+      }),
+    })
+      .run(RestoreAppearance.make({}))
+      .run(
+        LoadArticle.make({
+          articleId: $.props.articleId,
+          unitIndex: $.props.unit ?? null,
+        }),
+      ),
+  onPropsChange: (props, previous) => {
+    if (props.articleId !== previous.articleId) return Message.Replaced();
+    return props.active && !previous.active ? Message.Returned() : undefined;
+  },
+  update: {
+    Retry: ($) =>
+      $.evolve({ ...fresh, turning: $.model.turning }).run(
+        LoadArticle.make({
+          articleId: $.props.articleId,
+          unitIndex:
+            $.model.turning ??
+            $.model.article?.unitIndex ??
+            $.props.unit ??
+            null,
+        }),
+      ),
+    Replaced: ($) =>
+      $.evolve({
+        ...fresh,
+        arrived: false,
+        drafts: {},
+        noteKeys: {},
+        answers: {},
+      }).run(
+        LoadArticle.make({
+          articleId: $.props.articleId,
+          unitIndex: $.props.unit ?? null,
+        }),
+      ),
+    Answered: ($, { outcome }) => {
+      switch (outcome._tag) {
+        case "Loaded": {
+          const loaded = $.evolve({
+            loading: false,
+            turning: null,
+            article: outcome.article,
+            downloaded: outcome.downloaded,
+            drafts: { ...outcome.drafts, ...$.model.drafts },
+            noteKeys: { ...outcome.noteKeys, ...$.model.noteKeys },
+            percent: outcome.article.percent,
+            paragraph: outcome.article.resumeAt,
+            line: outcome.article.resumeAt,
+            top: outcome.article.resumeAt > 0 ? 1 : 0,
+          });
+          const opened = outcome.article.offline
+            ? loaded
+            : loaded.run(LoadClosing.make({ articleId: $.props.articleId }));
+          if ($.model.arrived) return opened;
+          const found = findArrival(outcome.article, $.props);
+          return found === null
+            ? opened.evolve({ arrived: true })
+            : opened
+                .evolve({
+                  arrived: true,
+                  arrival: found.index,
+                  jump: { row: found.row, id: uuid() },
+                  top: found.row,
+                  line: found.index,
+                  open: found.note ? found.index : null,
+                })
+                .run(FadeArrival.make({}));
+        }
+        case "Locked":
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            locked: true,
+          });
+        case "Missing":
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            missing: true,
+          });
+        case "Unavailable":
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            unavailable: outcome.status,
+          });
+        case "Failed":
+          return $.evolve({
+            ...fresh,
+            turning: $.model.turning,
+            loading: false,
+            problem: outcome.message,
+          });
+      }
+    },
+    ArrivalFaded: ($) => $.evolve({ arrival: null }),
+    Scrolled: ($, { first, last, atEnd, scrolling }) => {
+      const { article, movedAt, moved } = $.model;
+      if (article === null) return $;
+      const { closing } = $.model;
+      const ask =
+        !article.offline &&
+        closing.loaded &&
+        closing.prompts === null &&
+        !closing.asked &&
+        last > article.blocks.length;
+      const suggest = SuggestPrompts.make({
+        articleId: $.props.articleId,
+        title: article.title,
+        unitIndex: article.unitIndex,
+        paragraphs: textBlocks(article).map((part) => part.text),
+      });
+      const asking = { ...closing, asked: true, thinking: true };
+      if (!scrolling && !moved)
+        return ask ? $.evolve({ closing: asking }).run(suggest) : $;
+      const top = article.blocks
+        .slice(Math.max(0, first - 1))
+        .find((block) => block.kind === "text");
+      const line = top?.kind === "text" ? top.index : $.model.line;
+      if (article.offline) return $.evolve({ line, top: first });
+      const thought = ask ? { closing: asking } : {};
+      const now = Date.now();
+      const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
+      const count = article.blocks.length;
+      const percent = atEnd
+        ? 100
+        : Math.min(99, Math.round((Math.min(last, count) / count) * 100));
+      const newDay =
+        new Date(article.startedAt).toDateString() !==
+        new Date(now).toDateString();
+      const visited = newDay
+        ? { ...article, visitId: uuid(), startedAt: now }
+        : article;
+      const activeMs = newDay ? 0 : $.model.activeMs + spent;
+      const further = percent >= $.model.percent;
+      const next = $.evolve({
+        line,
+        top: first,
+        moved: true,
+        movedAt: now,
+        article: visited,
+        activeMs,
+        percent: further ? percent : $.model.percent,
+        paragraph:
+          further && top?.kind === "text" ? top.index : $.model.paragraph,
+        unsaved: scrolling || $.model.unsaved,
+        ...thought,
+      });
+      const thinking = ask ? next.run(suggest) : next;
+      if (scrolling) return thinking;
+      return thinking.run(
+        SavePlace.make(place($.props.articleId, visited, next.model)),
+      );
+    },
+    Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
+    Returned: ($) =>
+      $.model.article === null || $.model.article.offline
+        ? $
+        : $.run(
+            ReloadMarks.make({
+              articleId: $.props.articleId,
+              unitIndex: $.model.article.unitIndex,
+            }),
+          ),
+    Reloaded: ($, { unitIndex, marks, notes, threads }) => {
+      const { article } = $.model;
+      if (article === null || article.unitIndex !== unitIndex) return $;
+      return $.evolve({
+        article: {
+          ...article,
+          marks: marks ?? article.marks,
+          notes: notes ?? article.notes,
+          threads: threads ?? article.threads,
+        },
+      });
+    },
+    Back: ($) => {
+      const { article, unsaved, closing } = $.model;
+      const leave = Router.Back.make().pipe(Command.asNoop);
+      const held =
+        article !== null && unsaved
+          ? $.run(SavePlace.make(place($.props.articleId, article, $.model)))
+          : $;
+      const reflectionId = closing.prompts?.reflectionId;
+      const answered =
+        closing.answerUnsaved && reflectionId
+          ? held.run(
+              SaveAnswer.make({
+                reflectionId,
+                userResponse: closing.response,
+                delay: 0,
+              }),
+            )
+          : held;
+      return closing.ratingUnsaved
+        ? answered.run(saveWords($.props.articleId, closing, 0)).run(leave)
+        : answered.run(leave);
+    },
+    Go: ($, { to }) => {
+      const params = { articleId: $.props.articleId };
+      const route = {
+        ask: () => AppRoute.ArticleAsk({ params }),
+        margin: () => {
+          const unit = $.model.article?.unitIndex ?? null;
+          return AppRoute.ArticleMargin({
+            params,
+            search: unit === null ? {} : { unit },
+          });
+        },
+        share: () => AppRoute.ArticleShare({ params }),
+        listen: () => AppRoute.ArticleListen({ params }),
+        "sign-in": () => AppRoute.SignIn(),
+        downloads: () => AppRoute.Downloads(),
+      }[to]();
+      return $.evolve({ open: null, panel: "none" }).run(
+        Router.push(AppRoute, route).pipe(Command.asNoop),
+      );
+    },
+    Turned: ($, { unitIndex }) =>
+      $.model.busy
+        ? $
+        : $.evolve({
+            ...fresh,
+            article: $.model.article,
+            turning: unitIndex,
+          }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex })),
+    Opened: ($, { index }) =>
+      $.evolve({
+        open: index,
+        through: null,
+        defining: false,
+        question: "",
+        problem: null,
+      }),
+    Extend: ($, { through }) => $.evolve({ through }),
+    Closed: ($) => {
+      const { article, open } = $.model;
+      const next = $.evolve({
+        open: null,
+        through: null,
+        defining: false,
+        problem: null,
+      });
+      const words = $.model.drafts[draftKey($.model)];
+      if (article === null || open === null) return next;
+      const reread = article.offline
+        ? next
+        : next.run(
+            ReloadMarks.make({
+              articleId: $.props.articleId,
+              unitIndex: article.unitIndex,
+            }),
+          );
+      return words === undefined
+        ? reread
+        : reread.run(
+            keepDraft(
+              $.props.articleId,
+              article,
+              open,
+              words,
+              $.model.noteKeys[draftKey($.model)],
+            ),
+          );
+    },
+    DraftKept: ($, { ok }) => (ok ? $ : $.evolve({ problem: DRAFT_NOT_KEPT })),
+    Unlock: ($) =>
+      $.evolve({ locked: false, loading: true }).run(UnlockDownloads.make({})),
+    Download: ($, { keep }) =>
+      $.model.downloading
+        ? $
+        : $.evolve({ downloading: true, downloadProblem: null }).run(
+            KeepDownload.make({ articleId: $.props.articleId, keep }),
+          ),
+    Downloaded: ($, { keep, problem }) =>
+      $.evolve({
+        downloading: false,
+        downloadProblem: problem,
+        downloaded: problem === null ? keep : $.model.downloaded,
+      }),
+    Typed: ($, { words }) =>
+      $.evolve({
+        drafts: { ...$.model.drafts, [draftKey($.model)]: words },
+        noteKeys: { ...$.model.noteKeys, [draftKey($.model)]: "" },
+      }),
+    Highlight: ($, { on }) => {
+      const blocks = openBlocks($.model);
+      const { article } = $.model;
+      if (!article || blocks.length === 0) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      const command = changeCommand(
+        $.props.articleId,
+        $.model,
+        on
+          ? {
+              _tag: "Mark",
+              kind: "highlight",
+              passages: blocks
+                .filter(
+                  (block) => highlightsOn(block, article.marks).length === 0,
+                )
+                .map((block) => ({
+                  text: block.text,
+                  paragraphIndex: block.index,
+                })),
+            }
+          : {
+              _tag: "Clear",
+              highlightIds: blocks.flatMap((block) =>
+                highlightsOn(block, article.marks).map((mark) => mark._id),
+              ),
+            },
+      );
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    Underline: ($) => {
+      const blocks = openBlocks($.model);
+      const { article } = $.model;
+      if (!article || blocks.length === 0) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      if (
+        blocks.some((block) => underlinesOn(block, article.marks).length > 0)
+      ) {
+        return $.run(
+          Alert.Alert.make({
+            title: "Remove underline from this paragraph?",
+            message: "This removes your underlines in this paragraph.",
+            buttons: [
+              { id: "cancel", text: "Cancel", style: "cancel" },
+              { id: "remove", text: "Remove", style: "destructive" },
+            ],
+          }).pipe(
+            Command.map((pressed) =>
+              Message.RemoveUnderlineConfirmed({
+                confirmed: Result.getOrUndefined(pressed) === "remove",
+              }),
+            ),
+          ),
+        );
+      }
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Mark",
+        kind: "underline",
+        passages: blocks.map((block) => ({
+          text: block.text,
+          paragraphIndex: block.index,
+        })),
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    RemoveUnderlineConfirmed: ($, { confirmed }) => {
+      const { article } = $.model;
+      if (!confirmed || !article) return $;
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Clear",
+        highlightIds: openBlocks($.model).flatMap((block) =>
+          underlinesOn(block, article.marks).map((mark) => mark._id),
+        ),
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    SaveNote: ($) => {
+      const blocks = openBlocks($.model);
+      const block = blocks[0];
+      const words = ($.model.drafts[draftKey($.model)] ?? "").trim();
+      const { article } = $.model;
+      if (!block || !words || !article) return $;
+      const key = draftKey($.model);
+      const held = $.model.noteKeys[key] ?? "";
+      const clientKey = held === "" ? uuid() : held;
+      const keep = keepDraft(
+        $.props.articleId,
+        article,
+        block.index,
+        words,
+        article.offline ? held : clientKey,
+      );
+      if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Note",
+        selectedText: blocks.map((part) => part.text).join("\n"),
+        words,
+        paragraphIndex: block.index,
+        clientKey,
+      });
+      return command
+        ? $.evolve({
+            ...saving,
+            noteKeys: { ...$.model.noteKeys, [key]: clientKey },
+          })
+            .run(keep)
+            .run(command)
+        : $;
+    },
+    ToggleLove: ($) => {
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Love",
+        loved: !$.model.article?.loved,
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    ToggleSaved: ($) => {
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Save",
+        saved: !$.model.article?.saved,
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    ToggleDone: ($) => {
+      const { article } = $.model;
+      if (article && article.unitIndex !== null && !article.finished)
+        return $.run(confirmBookArchive());
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: article?.finished ? "Restore" : "Finish",
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    ToggleArchive: ($) => {
+      const { article } = $.model;
+      if (article && article.unitIndex !== null && !article.finished)
+        return $.run(confirmBookArchive());
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: article?.finished ? "Restore" : "Archive",
+      });
+      return command ? $.evolve(saving).run(command) : $;
+    },
+    ArchiveConfirmed: ($, { confirmed }) => {
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Archive",
+      });
+      return confirmed && command ? $.evolve(saving).run(command) : $;
+    },
+    Changed: ($, { result }) => {
+      const { article, drafts } = $.model;
+      if (article === null) return $.evolve({ busy: false });
+      if (result.problem !== null)
+        return $.evolve({ busy: false, problem: result.problem });
+      const done = result.change;
+      const key =
+        done._tag === "Note"
+          ? `${article.unitIndex ?? 0}:${done.paragraphIndex}`
+          : null;
+      const sent =
+        done._tag === "Note" &&
+        key !== null &&
+        drafts[key]?.trim() === done.words;
+      const next = $.evolve({
+        busy: false,
+        noteKeys:
+          key !== null ? { ...$.model.noteKeys, [key]: "" } : $.model.noteKeys,
+        drafts: sent ? { ...drafts, [key]: "" } : drafts,
+        article: {
+          ...article,
+          marks: result.marks ?? article.marks,
+          notes: result.notes ?? article.notes,
+          loved: done._tag === "Love" ? done.loved : article.loved,
+          saved: done._tag === "Save" ? done.saved : article.saved,
+          finished: finishedAfter(done._tag, article.finished),
+        },
+      });
+      return done._tag === "Note" && key !== null
+        ? next.run(
+            keepDraft(
+              $.props.articleId,
+              article,
+              done.paragraphIndex,
+              sent ? "" : (drafts[key] ?? ""),
+            ),
+          )
+        : next;
+    },
+    Asking: ($, { question }) => $.evolve({ question }),
+    Ask: ($, { mode }) => {
+      const blocks = openBlocks($.model);
+      const block = blocks[0];
+      const { article, asking } = $.model;
+      const question = mode === "ask" ? $.model.question.trim() : null;
+      if (!article || !block || asking !== null || question === "") return $;
+      const key = draftKey($.model);
+      return $.evolve({ asking: key, problem: null }).run(
+        AskPassage.make({
+          key,
+          articleId: $.props.articleId,
+          title: article.title,
+          unitIndex: article.unitIndex,
+          paragraphs: textBlocks(article).map((part) => part.text),
+          paragraphIndex: block.index,
+          selection: blocks.map((part) => part.text).join("\n\n"),
+          mode,
+          question,
+          length: $.model.appearance.length,
+          level: $.model.appearance.level,
+          depth: $.model.appearance.depth,
+          web: $.model.appearance.web,
+        }),
+      );
+    },
+    Asked: ($, { key, answer, problem }) =>
+      $.evolve({
+        asking: null,
+        problem,
+        question: answer?.mode === "ask" ? "" : $.model.question,
+        answers:
+          answer === null
+            ? $.model.answers
+            : {
+                ...$.model.answers,
+                [key]: [...($.model.answers[key] ?? []), answer],
+              },
+      }),
+    Show: ($, { panel }) => $.evolve({ panel, query: "", marked: false }),
+    Jumped: ($, { row }) => {
+      const block = $.model.article?.blocks[Math.max(0, row - 1)];
+      const line = block?.kind === "text" ? block.index : $.model.line;
+      return $.evolve({
+        panel: "none",
+        jump: { row, id: uuid() },
+        top: row,
+        line,
+        trail: line === $.model.line ? $.model.trail : $.model.line,
+      });
+    },
+    WentBack: ($) => {
+      const { article, trail } = $.model;
+      if (article === null || trail === null) return $;
+      const at = article.blocks.findIndex(
+        (block) => block.kind === "text" && block.index === trail,
+      );
+      const row = trail === 0 ? 0 : at + 1;
+      return $.evolve({
+        jump: { row, id: uuid() },
+        top: row,
+        line: trail,
+        trail: null,
+      });
+    },
+    Define: ($) => $.evolve({ defining: true }),
+    FollowUp: ($) => $.evolve({ defining: false }),
+    Deleted: ($) =>
+      $.evolve({ panel: "none" }).run(Router.Back.make().pipe(Command.asNoop)),
+    MoreNotes: ($) => {
+      const { article, line, writing } = $.model;
+      if (!article || writing) return $;
+      const parts = textBlocks(article);
+      const total = parts.reduce((sum, part) => sum + part.text.length, 0);
+      const before = parts
+        .filter((part) => part.index < line)
+        .reduce((sum, part) => sum + part.text.length, 0);
+      return $.evolve({ writing: true, notice: null }).run(
+        MoreNotes.make({
+          articleId: $.props.articleId,
+          unitIndex: article.unitIndex,
+          progress: total === 0 ? 0 : before / total,
+        }),
+      );
+    },
+    ReplaceNotes: ($) => $.run(confirmReplaceNotes()),
+    ReplaceAnswered: ($, { confirmed }) => {
+      const { article, writing } = $.model;
+      return !confirmed || !article || writing
+        ? $
+        : $.evolve({ writing: true, notice: null }).run(
+            ReplaceNotes.make({
+              articleId: $.props.articleId,
+              known: article.remarks.map((remark) => remark._id),
+            }),
+          );
+    },
+    NotesWritten: ($, { remarks, notice }) => {
+      const { article } = $.model;
+      return $.evolve({
+        writing: false,
+        notice,
+        article: article && remarks ? { ...article, remarks } : $.model.article,
+      });
+    },
+    NoticeDismissed: ($) => $.evolve({ notice: null }),
+    ClosingLoaded: ($, { loaded }) =>
+      $.evolve({
+        closing:
+          loaded === null
+            ? { ...$.model.closing, failed: true }
+            : { ...$.model.closing, ...loaded, loaded: true, failed: false },
+      }),
+    ReloadClosing: ($) =>
+      $.evolve({ closing: { ...$.model.closing, failed: false } }).run(
+        LoadClosing.make({ articleId: $.props.articleId }),
+      ),
+    PromptsSuggested: ($, { prompts }) =>
+      $.evolve({
+        closing: {
+          ...$.model.closing,
+          thinking: false,
+          prompts: $.model.closing.prompts ?? prompts,
+        },
+      }),
+    AnswerWritten: ($, { words }) => {
+      const reflectionId = $.model.closing.prompts?.reflectionId;
+      return reflectionId
+        ? $.evolve({
+            closing: {
+              ...$.model.closing,
+              response: words,
+              answerUnsaved: true,
+            },
+          }).run(
+            SaveAnswer.make({
+              reflectionId,
+              userResponse: words,
+              delay: SAVE_DELAY_MS,
+            }),
+          )
+        : $;
+    },
+    NoteWritten: ($, { words }) => {
+      const closing = {
+        ...$.model.closing,
+        note: words,
+        ratingUnsaved: true,
+      };
+      return $.evolve({ closing }).run(
+        saveWords($.props.articleId, closing, SAVE_DELAY_MS),
+      );
+    },
+    Rated: ($, { value }) => {
+      const closing = {
+        ...$.model.closing,
+        rating: $.model.closing.rating === value ? null : value,
+        ratingUnsaved: true,
+      };
+      return $.evolve({ closing }).run(
+        saveWords($.props.articleId, closing, 0),
+      );
+    },
+    Tagged: ($, { tag }) => {
+      const { tags } = $.model.closing;
+      const closing = {
+        ...$.model.closing,
+        ratingUnsaved: true,
+        tags: tags.includes(tag)
+          ? tags.filter((chosen) => chosen !== tag)
+          : [...tags, tag],
+      };
+      return $.evolve({ closing }).run(
+        saveWords($.props.articleId, closing, 0),
+      );
+    },
+    ClosingSaved: ($, { target, problem }) =>
+      $.evolve({
+        closing: {
+          ...$.model.closing,
+          [`${target}Problem`]: problem,
+          ...(problem === null ? { [`${target}Unsaved`]: false } : {}),
+        },
+      }),
+    MapSearched: ($, { query }) => $.evolve({ query }),
+    MapFiltered: ($, { marked }) => $.evolve({ marked }),
+    Copy: ($, { text }) => $.run(CopyText.make({ text })),
+    CopyLink: ($) => $.run(CopyLink.make({ articleId: $.props.articleId })),
+    SharePassage: ($, { text }) => $.run(ShareText(text)),
+    ShareArticle: ($) => {
+      const { article } = $.model;
+      if (!article) return $;
+      return $.run(
+        ShareText(
+          article.url ??
+            textBlocks(article)
+              .map((block) => block.text)
+              .join("\n\n"),
+        ),
+      );
+    },
+    Sent: ($, { problem }) => $.evolve({ problem }),
+    AppearancePicked: ($, { appearance }) => $.evolve({ appearance }),
+    AppearanceObserved: ($, { appearance }) =>
+      $.evolve({
+        appearance: { ...appearance, theme: currentTheme() },
+      }),
+    Themed: ($, { theme }) =>
+      $.evolve({ appearance: { ...$.model.appearance, theme } }),
+    Link: ($, { url }) => $.run(OpenLink(url)),
+  },
+  subscriptions: () => [
+    watchAppearance,
+    themeChanges((theme) => Message.Themed({ theme })),
+  ],
+  view: (h, model) => {
+    const { article, appearance } = model;
+
+    if (article === null) {
+      return edgeScreen(h).children(
+        topBar(h, {
+          ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        }),
+        screenScroll(h, { gap: 12 }).children(
+          model.loading && loading(h, "Opening the article…"),
+          model.missing &&
+            emptyState(h, {
+              symbol: "doc.text",
+              title: "This article is gone",
+            }),
+          model.unavailable === "signed_out" &&
+            quietButton(h, {
+              label: "Sign in",
+              onPress: Message.Go({ to: "sign-in" }),
+            }),
+          model.unavailable === "no_server" &&
+            problem(h, "Connect your account to read this."),
+          model.unavailable === "offline" &&
+            problem(h, "Could not reach your server."),
+          model.problem !== null && problem(h, model.problem),
+          model.locked &&
+            problem(h, "Your downloads are locked while you are offline."),
+          model.locked &&
+            quietButton(h, {
+              label: "Unlock my downloads",
+              onPress: Message.Unlock(),
+            }),
+          model.unavailable === "offline" &&
+            quietButton(h, {
+              label: "Downloaded articles",
+              onPress: Message.Go({ to: "downloads" }),
+            }),
+          (model.unavailable !== null || model.problem !== null) &&
+            quietButton(h, { label: "Try again", onPress: Message.Retry() }),
+        ),
+      );
+    }
+
+    const unit = article.unitIndex;
+    const keys = [
+      "head",
+      ...article.blocks.map((_, at) => `block-${unit ?? 0}-${at}`),
+      "foot",
+    ];
+    const resume = article.blocks.findIndex(
+      (block) => block.kind === "text" && block.index === article.resumeAt,
+    );
+    const scrollTarget = () => {
+      if (model.jump) return { row: model.jump.row, id: model.jump.id };
+      return resume > 0 ? { row: resume + 1, id: article.visitId } : null;
+    };
+    const scrollTo = scrollTarget();
+    const position = paragraphPlace(article, model.line);
+    const opened = openBlocks(model);
+    const lastOpened = opened.at(-1);
+
+    const opening = textBlocks(article).find(
+      (block) => block.look.block._tag === "body",
+    );
+
+    const row = (at: number) => {
+      if (at === 0) return articleHead(h, article, model.downloadProblem);
+      const block = article.blocks[at - 1];
+      if (block) {
+        return blockRow(h, {
+          articleId: h.props.articleId,
+          unitIndex: unit,
+          block,
+          marks: article.marks,
+          notes: article.notes,
+          remarks: article.remarks,
+          appearance,
+          line: model.line,
+          opening: block === opening,
+          arrived: block.kind === "text" && block.index === model.arrival,
+        });
+      }
+      return articleFoot(h, {
+        article,
+        closing: model.closing,
+        busy: model.busy,
+        problem: model.open === null ? model.problem : null,
+      });
+    };
+
+    const covered = opened.length > 0 || model.panel !== "none";
+
+    return edgeScreen(h).children(
+      h.view
+        .style({ flex: 1 })
+        .prop("accessibilityElementsHidden", covered)
+        .prop(
+          "importantForAccessibility",
+          covered ? "no-hide-descendants" : "auto",
+        )
+        .children(
+          articleBar(h, {
+            article,
+            downloaded: model.downloaded,
+            downloading: model.downloading,
+            busy: model.busy,
+            canGoBack: h.props.canGoBack,
+            showTitle: model.top > 0,
+            number: position.number,
+            count: position.count,
+            share: position.share,
+            endRow: article.blocks.length + 1,
+            writing: model.writing,
+            back: backTitle(model.trail),
+            landmarks: markedPassages(article),
+          }),
+          model.notice !== null &&
+            h.view
+              .style({ paddingHorizontal: 23, paddingVertical: 4 })
+              .children(
+                textButton(h, {
+                  label: model.notice,
+                  onPress: Message.NoticeDismissed(),
+                }),
+              ),
+          VirtualList(h, {
+            key: `article-list-${unit ?? 0}`,
+            props: {
+              keys,
+              itemSize: 90,
+              initialCount: 16,
+              overscan: 4,
+              ...(scrollTo
+                ? {
+                    scrollTo: {
+                      target: { _tag: "Index", index: scrollTo.row },
+                      align: "start",
+                      id: scrollTo.id,
+                    },
+                  }
+                : {}),
+            },
+            onEmit: ({ first, last, atEnd, scrolling }) =>
+              Message.Scrolled({ first, last, atEnd, scrolling }),
+            view: (list) =>
+              list
+                .list(
+                  h.scroll
+                    .prop("contentContainerStyle", { paddingBottom: 34 })
+                    .style({ flex: 1 }),
+                )
+                .children(
+                  ...list.items.map((at) =>
+                    list
+                      .item({
+                        element: h.view.key(keys[at] ?? "foot").style({
+                          paddingHorizontal: 23,
+                          width: "100%",
+                          maxWidth: appearance.width,
+                          alignSelf: "center",
+                        }),
+                        index: at,
+                      })
+                      .children(row(at)),
+                  ),
+                ),
+          }),
+        ),
+      opened.length > 0 &&
+        passageSheet(h, {
+          articleId: h.props.articleId,
+          defining: model.defining,
+          article,
+          blocks: opened,
+          canExtend:
+            lastOpened !== undefined &&
+            textBlocks(article).some(
+              (block) => block.index === lastOpened.index + 1,
+            ),
+          selection: opened.map((block) => block.text).join("\n\n"),
+          draft: model.drafts[draftKey(model)] ?? "",
+          question: model.question,
+          answers: model.answers[draftKey(model)] ?? [],
+          asking: model.asking !== null,
+          busy: model.busy,
+          problem: model.problem,
+        }),
+      model.panel === "map" &&
+        mapPanel(h, {
+          article,
+          line: model.line,
+          query: model.query,
+          marked: model.marked,
+        }),
+      model.panel === "chapters" && chaptersPanel(h, article),
+      model.panel === "style" &&
+        panel(h, {
+          title: "Reading style",
+          size: "half",
+          close: "Done",
+          onClose: Message.Show({ panel: "none" }),
+          children: [
+            ReadingAppearancePanel(h, {
+              key: "article-appearance",
+              props: { appearance },
+              onEmit: ({ appearance }) =>
+                Message.AppearancePicked({ appearance }),
+            }),
+          ],
+        }),
+      model.panel === "delete" &&
+        ArticleDeletion(h, {
+          key: "article-deletion",
+          props: {
+            articleId: h.props.articleId,
+            title: article.title,
+            kind: article.unitIndex === null ? "article" : "book",
+            unsent: Object.values(model.drafts).filter(
+              (words) => words.trim() !== "",
+            ).length,
+          },
+          onEmit: (event) =>
+            event._tag === "Deleted"
+              ? Message.Deleted()
+              : Message.Show({ panel: "none" }),
+        }),
+    );
+  },
+});
+
+export const ArticleScreen = Component.provide(
+  View,
+  Layer.mergeAll(
+    LoadArticle.layer,
+    ChangeArticle.layer,
+    ReloadMarks.layer,
+    SavePlace.layer,
+    UnlockDownloads.layer,
+    KeepDownload.layer,
+    KeepDraft.layer,
+    AskPassage.layer,
+    LoadClosing.layer,
+    SuggestPrompts.layer,
+    SaveAnswer.layer,
+    SaveRating.layer,
+    MoreNotes.layer,
+    ReplaceNotes.layer,
+    CopyLink.layer,
+  ),
+);

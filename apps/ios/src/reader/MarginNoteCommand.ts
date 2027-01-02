@@ -108,6 +108,7 @@ export const loadMarginNoteResultFields = {
     generation: StoryGeneration,
     passage: Schema.Redacted(Schema.String),
     note: Schema.Redacted(Schema.String),
+    highlighted: Schema.Boolean,
   },
   LoadFailed: {
     loadAttemptId: NonNegativeInt,
@@ -188,6 +189,7 @@ export class LoadMarginNote extends Command.Service<LoadMarginNote>()(
                 generation: document.generation,
                 passage: Redacted.make(passage),
                 note: Redacted.make(note),
+                highlighted: document.marks.has(paragraphIndex),
               });
             },
             onFailure: (error) =>
@@ -249,6 +251,56 @@ export class SaveMarginNote extends Command.Service<SaveMarginNote>()(
                 }),
             }),
           );
+    }),
+  );
+}
+
+export const highlightResultFields = {
+  HighlightSaved: {
+    storyId: StoryId,
+    paragraphIndex: NonNegativeInt,
+    highlighted: Schema.Boolean,
+  },
+  HighlightFailed: {
+    storyId: StoryId,
+    paragraphIndex: NonNegativeInt,
+  },
+};
+
+const HighlightResult = UiSchema.TaggedEnum(highlightResultFields);
+
+export class SetParagraphHighlight extends Command.Service<SetParagraphHighlight>()(
+  "Library.setHighlight",
+  {
+    args: {
+      storyId: StoryId,
+      paragraphIndex: NonNegativeInt,
+      expectedGeneration: StoryGeneration,
+      on: Schema.Boolean,
+    },
+    success: HighlightResult,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const library = yield* ReadingLibrary;
+      return (input) =>
+        library.setHighlight(input).pipe(
+          Effect.match({
+            onSuccess: () =>
+              HighlightResult.HighlightSaved({
+                storyId: input.storyId,
+                paragraphIndex: input.paragraphIndex,
+                highlighted: input.on,
+              }),
+            onFailure: () =>
+              HighlightResult.HighlightFailed({
+                storyId: input.storyId,
+                paragraphIndex: input.paragraphIndex,
+              }),
+          }),
+        );
     }),
   );
 }

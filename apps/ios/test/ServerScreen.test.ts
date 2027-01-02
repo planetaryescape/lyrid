@@ -110,15 +110,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* Play.make(ServerScreen, {});
-      yield* play.fire(Locator.testId("use-hosted-server"), "activate", {});
+      yield* play.fire(Locator.testId("use-hosted-server"), "press");
       yield* play
         .expect(Locator.testId("server-status"))
-        .toHaveText(/Ready to check/);
+        .toHaveText(/without a server/);
       yield* play.fire(Locator.testId("server-address"), "input", {
         value:
           "https://reader:synthetic-secret@example.com/private?key=synthetic-token",
       });
-      yield* play.fire(Locator.testId("check-server"), "activate", {});
+      yield* play.fire(Locator.testId("check-server"), "press");
       yield* play
         .expect(Locator.testId("server-status"))
         .toHaveText(/without a path, password or query/);
@@ -149,7 +149,7 @@ it.effect(
           value: "  HTTPS://READER.EXAMPLE.COM:8443/  ",
         });
         expect(yield* Ref.get(origins)).toEqual([]);
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         expect(yield* Ref.get(origins)).toEqual([origin]);
         yield* play
           .expect(Locator.testId("server-status"))
@@ -157,7 +157,7 @@ it.effect(
         expect(yield* host.currentBinding).toEqual(Option.none());
         expect(router.location().url).toBe("/");
 
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         const binding = yield* host.currentBinding;
         expect(Option.isSome(binding)).toBe(true);
         if (Option.isSome(binding)) {
@@ -194,11 +194,11 @@ it.effect(
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: localOrigin,
         });
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${localOrigin}.`);
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(/requires an HTTPS server/);
@@ -254,13 +254,14 @@ for (const { error, text } of failures) {
         const discovered = yield* server();
         yield* Effect.gen(function* () {
           const play = yield* Play.make(ServerScreen, {});
-          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.fire(Locator.testId("check-server"), "press");
           yield* play.expect(Locator.testId("server-status")).toHaveText(text);
           expect(
-            play.root.get(Locator.testId("check-server")).props?.label,
+            play.root.get(Locator.testId("check-server")).props
+              ?.accessibilityLabel,
           ).toBe("Retry");
           expect(yield* Ref.get(attempts)).toBe(1);
-          yield* play.fire(Locator.testId("check-server"), "activate", {});
+          yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
             .toHaveText(/Server ready/);
@@ -290,7 +291,7 @@ it.effect(
       const attempts = yield* Ref.make(0);
       yield* Effect.gen(function* () {
         const play = yield* Play.make(ServerScreen, {});
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText("Checking server…");
@@ -299,14 +300,14 @@ it.effect(
         });
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         yield* Deferred.succeed(completed, undefined);
         yield* Deferred.await(cancelled);
         yield* TestHost.settle;
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+          .toHaveText(/without a server/);
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(/Server ready/);
@@ -341,13 +342,13 @@ it.effect(
       yield* Effect.gen(function* () {
         const play = yield* Play.make(ServerScreen, {});
         const device = yield* TestDevice.TestDevice;
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("cancel-server-check"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("cancel-server-check"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(/Check cancelled/);
         expect(yield* Ref.get(cancellations)).toBe(1);
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         device.setAppState("background");
         yield* TestHost.settle;
         yield* play
@@ -449,7 +450,7 @@ it.effect(
         const router = yield* Router.Router;
         const play = yield* Play.make(ServerScreen, {});
 
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${origin}.`);
@@ -458,11 +459,12 @@ it.effect(
         );
 
         // 1) Explicit Cancel while Activating shows "Cancel" label and ignores late completion.
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         expect(
-          play.root.get(Locator.testId("cancel-server-check")).props?.label,
+          play.root.get(Locator.testId("cancel-server-check")).props
+            ?.accessibilityLabel,
         ).toBe("Cancel");
-        yield* play.fire(Locator.testId("cancel-server-check"), "activate", {});
+        yield* play.fire(Locator.testId("cancel-server-check"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(`Server ready: ${origin}.`);
@@ -473,7 +475,7 @@ it.effect(
 
         // 2) Backgrounding while Activating interrupts SelectServer and stays on ServerScreen.
         yield* Ref.set(mode, "hang");
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         device.setAppState("background");
         yield* TestHost.settle;
         yield* play
@@ -485,29 +487,30 @@ it.effect(
         expect(yield* Ref.get(cancellations)).toBe(2);
 
         // 3) While Activating, Use hosted server is disabled, and editing address interrupts SelectServer.
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         expect(
-          play.root.get(Locator.testId("use-hosted-server")).props?.disabled,
-        ).toBe(true);
+          play.root.get(Locator.testId("use-hosted-server")).props
+            ?.accessibilityState,
+        ).toMatchObject({ disabled: true });
         yield* play.fire(Locator.testId("server-address"), "input", {
           value: "https://other.example.test",
         });
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(/Ready to check/);
+          .toHaveText(/without a server/);
         expect(yield* Ref.get(cancellations)).toBe(3);
 
         // 4) Leaving interrupts SelectServer.
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play.fire(Locator.testId("back-from-server"), "activate", {});
         expect(yield* Ref.get(cancellations)).toBe(4);
         expect(router.location().url).toBe("/");
 
         // 5) Retrying Continue to sign in after ActivationFailed succeeds and pushes /sign-in.
         yield* Ref.set(mode, "fail");
-        yield* play.fire(Locator.testId("check-server"), "activate", {});
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("check-server"), "press");
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
           .toHaveText(/secure sign-in storage/);
@@ -517,7 +520,7 @@ it.effect(
         expect(router.location().url).toBe("/");
 
         yield* Ref.set(mode, "succeed");
-        yield* play.fire(Locator.testId("continue-to-sign-in"), "activate", {});
+        yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         expect(router.location().url).toBe("/sign-in");
         expect(yield* Ref.get(attempts)).toBe(6);
       }).pipe(Effect.provide(activationLayer));

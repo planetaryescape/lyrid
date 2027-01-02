@@ -8,6 +8,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
 {
   public static let viewName = "LyridParagraphView"
   public static let eventVersion = 1
+  static let initialTag = 77
 
   public static let registeredProps: [String] = [
     "storyId",
@@ -24,6 +25,8 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     "lineSpacing",
     "justified",
     "indented",
+    "dropCap",
+    "dropLines",
     "selectable",
     "accessibilityLabel",
     "accessibilityHint",
@@ -131,7 +134,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     textVersion = nextTextVersion
     paragraphIndex = nextParagraphIndex
 
-    let nextConfig = ParagraphRenderConfig(
+    var nextConfig = ParagraphRenderConfig(
       text: props["text"] as? String ?? "",
       block: Self.parseBlock(props["block"]),
       spans: Self.parseSpans(props["spans"]),
@@ -144,17 +147,38 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       justified: Self.parseBool(props["justified"]) ?? false,
       indented: Self.parseBool(props["indented"]) ?? false
     )
+    nextConfig.dropCap = props["dropCap"] as? String ?? "off"
+    nextConfig.dropLines = min(5, max(2, Self.parseInt(props["dropLines"]) ?? 3))
 
     let nextSelectable = Self.parseBool(props["selectable"]) ?? true
     let nextAccessibilityLabel = props["accessibilityLabel"] as? String
     let nextAccessibilityHint = props["accessibilityHint"] as? String
 
-    let visualChanged = nextConfig != config
+    let textChanged = !nextConfig.text.utf16.elementsEqual(config.text.utf16)
+    var contentChanged =
+      textChanged || nextConfig.block != config.block || nextConfig.wash != config.wash
+      || !nextConfig.spans.elementsEqual(
+        config.spans,
+        by: {
+          $0 == $1 && ($0.link ?? "").utf16.elementsEqual(($1.link ?? "").utf16)
+        }
+      )
+      || !nextConfig.marks.elementsEqual(
+        config.marks,
+        by: { $0 == $1 && $0.color.utf16.elementsEqual($1.color.utf16) }
+      )
+    if case let (.item(nextMarker, _), .item(marker, _)) = (nextConfig.block, config.block) {
+      contentChanged = contentChanged || !nextMarker.utf16.elementsEqual(marker.utf16)
+    }
+    let preserveSelection =
+      !identityChanged && !contentChanged && isSelectableEnabled && nextSelectable
+      && (textView?.selectedRange.length ?? 0) > 0
+    let visualChanged = nextConfig != config || contentChanged
     let accessibilityChanged =
       nextAccessibilityLabel != customAccessibilityLabel
       || nextAccessibilityHint != customAccessibilityHint
       || nextConfig.block != config.block
-      || nextConfig.text != config.text
+      || textChanged
 
     config = nextConfig
     isSelectableEnabled = nextSelectable
@@ -173,12 +197,12 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       }
     }
 
-    if identityChanged || visualChanged {
+    if identityChanged || (visualChanged && !preserveSelection) {
       lastEmittedSelection = nil
     }
 
     if visualChanged || textView?.attributedText == nil {
-      applyRenderedContent()
+      applyRenderedContent(preserveSelection: preserveSelection)
       needsHeightRemeasure = true
       updateMeasuredHeight(notifyHostIfChanged: false)
     } else if identityChanged, let textView, textView.selectedRange.length > 0 {
@@ -325,6 +349,34 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       traitCollection: traitCollection
     )
     textView.selectedRange = previousSelection
+    placeInitial(in: textView)
+  }
+
+  private func placeInitial(in view: UITextView) {
+    let badge = view.viewWithTag(Self.initialTag) as? UILabel
+    guard let initial = config.initial else {
+      badge?.removeFromSuperview()
+      view.textContainer.exclusionPaths = []
+      return
+    }
+    let size = UIFontMetrics(forTextStyle: .body).scaledValue(
+      for: config.fontSize, compatibleWith: traitCollection)
+    let height = size * (1.2 + config.lineSpacing) * CGFloat(config.dropLines)
+    let label = badge ?? UILabel()
+    label.tag = Self.initialTag
+    label.isAccessibilityElement = false
+    label.text = String(initial)
+    label.textColor = ParagraphTypesetter.inkColor(for: config.theme)
+    label.font = ParagraphTypesetter.initialFont(for: config, size: height * 0.98)
+    label.sizeToFit()
+    label.frame = CGRect(x: 0, y: 0, width: label.bounds.width, height: height)
+    label.baselineAdjustment = .alignCenters
+    if badge == nil { view.addSubview(label) }
+    view.textContainer.exclusionPaths = [
+      UIBezierPath(
+        rect: CGRect(
+          x: 0, y: 0, width: label.bounds.width + size * 0.3, height: height - size * 0.3))
+    ]
   }
 
   private func applyAccessibility() {
@@ -381,8 +433,14 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       return cached
     }
     guard let textView else { return measuredHeight }
-    let fitted = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-    let height = ceil(max(0, fitted.height))
+    let limit = CGSize(width: width, height: .greatestFiniteMagnitude)
+    var height = ceil(max(0, textView.sizeThatFits(limit).height))
+    if let letter = textView.viewWithTag(Self.initialTag) {
+      textView.textContainer.size = limit
+      textView.layoutManager.ensureLayout(for: textView.textContainer)
+      let used = textView.layoutManager.usedRect(for: textView.textContainer)
+      height = ceil(max(letter.frame.maxY, used.maxY))
+    }
     EffectParagraphLayoutCache.shared.store(height, for: key)
     return height
   }

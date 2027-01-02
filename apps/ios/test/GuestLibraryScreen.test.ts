@@ -345,8 +345,8 @@ describe("GuestLibraryScreen", () => {
           ).toContain("Continue reading");
 
           // Loved shelf preserves rank DESC without promotion, while still showing Continue reading for unfinished lastRead.
-          yield* play.fire(Locator.testId("guest-library-shelf"), "change", {
-            index: 1,
+          yield* play.fire(Locator.testId("guest-library-shelf"), "select", {
+            id: "loved",
           });
           expect(
             rowTestIds(play.root.get(Locator.testId("guest-library-list"))),
@@ -361,8 +361,8 @@ describe("GuestLibraryScreen", () => {
           ).toContain("Continue reading");
 
           // Finished shelf shows only finished stories.
-          yield* play.fire(Locator.testId("guest-library-shelf"), "change", {
-            index: 2,
+          yield* play.fire(Locator.testId("guest-library-shelf"), "select", {
+            id: "finished",
           });
           expect(
             rowTestIds(play.root.get(Locator.testId("guest-library-list"))),
@@ -420,7 +420,7 @@ describe("GuestLibraryScreen", () => {
           store.setRows([accountRow, ferryRow]);
           yield* play.fire(
             Locator.testId("guest-library-refresh"),
-            "activate",
+            "press",
             {},
           );
           yield* play
@@ -468,22 +468,14 @@ describe("GuestLibraryScreen", () => {
           // Unsupported newer SQLite revision reports the App Store update guidance.
           store.setRows(rows);
           store.setUserVersion(2);
-          yield* play.fire(
-            Locator.testId("guest-library-retry"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("guest-library-retry"), "press", {});
           yield* play
             .expect(Locator.testId("guest-library-status"))
             .toHaveText(/newer version of Lyrid/);
 
           // Once storage is readable again, Try again recovers cleanly and announces recovery.
           store.setUserVersion(1);
-          yield* play.fire(
-            Locator.testId("guest-library-retry"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("guest-library-retry"), "press", {});
           yield* play
             .expect(Locator.testId(`guest-library-row-${FERRY_GUEST_ID}`))
             .toExist();
@@ -877,11 +869,7 @@ describe("GuestLibraryScreen", () => {
           // Fix storage, gate the retry reload, and click Try again.
           store.setReadFailure(undefined);
           store.setNextReadGate(retryGate);
-          yield* play.fire(
-            Locator.testId("guest-library-retry"),
-            "activate",
-            {},
-          );
+          yield* play.fire(Locator.testId("guest-library-retry"), "press", {});
           yield* Deferred.await(retryGate.entered);
 
           // Delayed SnapshotFailed from the earlier attempt must not abort the active retry.
@@ -1129,15 +1117,15 @@ describe("GuestLibraryScreen", () => {
           .expect(Locator.testId("guest-library-error-title"))
           .toHaveText("Your downloads didn’t open")
           .resolve(AccessibilityInfo.Announce, undefined)
-          .fire(Locator.testId("guest-library-retry"), "activate", {})
+          .fire(Locator.testId("guest-library-retry"), "press", {})
           .expectExact(LoadGuestLibrary.make({ attemptId: 2, reload: true }))
           .expect(Locator.testId("guest-library-retrying-indicator"))
           .toExist();
 
         // Disabled retry button detaches its activate handler while a reload is in flight.
         expect(() =>
-          scene.fire(Locator.testId("guest-library-retry"), "activate", {}),
-        ).toThrow(/nothing handles "activate"/);
+          scene.fire(Locator.testId("guest-library-retry"), "press", {}),
+        ).toThrow(/nothing handles "press"/);
 
         scene
           .expectExact(LoadGuestLibrary.make({ attemptId: 2, reload: true }))
@@ -1190,7 +1178,7 @@ describe("GuestLibraryScreen", () => {
 
         // Recover again, start OpenGuestStory, and verify OpenFailed clears opening state and shows recovery UI.
         scene
-          .fire(Locator.testId("guest-library-retry"), "activate", {})
+          .fire(Locator.testId("guest-library-retry"), "press", {})
           .expectExact(LoadGuestLibrary.make({ attemptId: 4, reload: true }))
           .resolve(
             LoadGuestLibrary,
