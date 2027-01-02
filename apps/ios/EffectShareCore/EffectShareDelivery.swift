@@ -17,8 +17,10 @@ public struct EffectShareDelivery: Sendable {
     guard outbox.claim(item.id) else {
       return ShareDeliveryReport(itemId: item.id, kind: item.kind, outcome: .queued)
     }
+    let fileURL = try? outbox.materializeFile(for: item)
+    defer { outbox.discardMaterializedFile(at: fileURL) }
     let report = await client.deliver(
-      item: item, snapshot: snapshot, fileURL: outbox.fileURL(for: item))
+      item: item, snapshot: snapshot, fileURL: fileURL)
     switch report.outcome {
     case .saved, .importing, .rejected:
       outbox.remove(item.id)

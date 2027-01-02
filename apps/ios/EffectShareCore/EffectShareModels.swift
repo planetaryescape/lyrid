@@ -1,7 +1,6 @@
 import Foundation
 
 public enum EffectShareConstants {
-  public static let appGroup = "group.xyz.planetaryescape.lyrid.effectui"
   public static let accountService = "xyz.planetaryescape.lyrid.effectui.share.account"
   public static let accountName = "active"
   public static let cookieService = "xyz.planetaryescape.lyrid.effectui.private-session-cookies.v1"
@@ -164,14 +163,14 @@ public struct ShareOutboxItem: Codable, Equatable, Sendable, Identifiable {
   public let title: String?
   public let fileName: String?
   public let format: String?
-  public let relativePath: String?
+  public let chunkCount: Int?
   public var leaseUntil: Date?
   public var problem: String?
 
   public init(
     id: UUID = UUID(), kind: Kind, accountKey: String, createdAt: Date = Date(),
     url: String? = nil, title: String? = nil, fileName: String? = nil,
-    format: String? = nil, relativePath: String? = nil,
+    format: String? = nil, chunkCount: Int? = nil,
     leaseUntil: Date? = nil, problem: String? = nil
   ) {
     self.id = id
@@ -182,7 +181,7 @@ public struct ShareOutboxItem: Codable, Equatable, Sendable, Identifiable {
     self.title = title
     self.fileName = fileName
     self.format = format
-    self.relativePath = relativePath
+    self.chunkCount = chunkCount
     self.leaseUntil = leaseUntil
     self.problem = problem
   }

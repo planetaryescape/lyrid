@@ -88,6 +88,15 @@ final class EffectShareTests: XCTestCase {
     return "\(header).\(encoded).signature"
   }
 
+  private func makeOutbox() -> EffectShareOutbox {
+    EffectShareOutbox(
+      servicePrefix: "xyz.planetaryescape.lyrid.effectui.share.test-\(UUID().uuidString)")
+  }
+
+  private func clean(_ outbox: EffectShareOutbox) {
+    for item in outbox.items() { outbox.remove(item.id) }
+  }
+
   private func makeDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("EffectShareTests-\(UUID().uuidString)", isDirectory: true)
@@ -110,17 +119,21 @@ final class EffectShareTests: XCTestCase {
   func testOutboxKeepsAndReleasesQueuedItems() throws {
     let dir = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
-    let outbox = EffectShareOutbox(directory: dir)
+    let outbox = makeOutbox()
+    defer { clean(outbox) }
     let link = try outbox.enqueueLink(
       url: "https://example.test/story", title: "  Story title  ", accountKey: "acct")
     XCTAssertEqual(link.title, "Story title")
     XCTAssertEqual(outbox.count(), 1)
     let source = dir.appendingPathComponent("source.pdf")
-    try Data("%PDF-1.4 synthetic".utf8).write(to: source)
+    let pdfBytes = Data("%PDF-1.4 synthetic".utf8)
+    try pdfBytes.write(to: source)
     let document = try outbox.enqueueDocument(
       fileURL: source, fileName: "Paper.pdf", format: "pdf", accountKey: "acct")
     XCTAssertEqual(document.fileName, "Paper.pdf")
-    XCTAssertNotNil(outbox.fileURL(for: document))
+    let materialized = try XCTUnwrap(outbox.materializeFile(for: document))
+    XCTAssertEqual(try Data(contentsOf: materialized), pdfBytes)
+    XCTAssertNil(try outbox.materializeFile(for: link))
     XCTAssertEqual(outbox.count(), 2)
 
     XCTAssertTrue(outbox.claim(link.id))
@@ -129,11 +142,9 @@ final class EffectShareTests: XCTestCase {
     XCTAssertTrue(outbox.claim(link.id))
     outbox.remove(link.id)
     XCTAssertEqual(outbox.count(), 1)
-    XCTAssertNil(outbox.fileURL(for: link))
 
     outbox.remove(document.id)
     XCTAssertEqual(outbox.count(), 0)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("files").path))
   }
 
   func testSnapshotAndTokenValidation() throws {
@@ -159,9 +170,8 @@ final class EffectShareTests: XCTestCase {
   }
 
   func testLinkSavesThroughConvexActionAndMutation() async throws {
-    let dir = try makeDirectory()
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let outbox = EffectShareOutbox(directory: dir)
+    let outbox = makeOutbox()
+    defer { clean(outbox) }
     let client = makeClient { request, body in
       let json = try! JSONSerialization.jsonObject(with: body) as! [String: Any]
       let path = json["path"] as! String
@@ -194,7 +204,8 @@ final class EffectShareTests: XCTestCase {
   func testDocumentUploadsThroughImportPipeline() async throws {
     let dir = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
-    let outbox = EffectShareOutbox(directory: dir)
+    let outbox = makeOutbox()
+    defer { clean(outbox) }
     let pdfBytes = Data("%PDF-1.4 synthetic document".utf8)
     let source = dir.appendingPathComponent("Paper.pdf")
     try pdfBytes.write(to: source)

@@ -40,8 +40,6 @@ targets:
     entitlements:
       path: ../Effect/LyridEffect.entitlements
       properties:
-        com.apple.security.application-groups:
-          - group.xyz.planetaryescape.lyrid.effectui
         keychain-access-groups:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
@@ -96,8 +94,6 @@ targets:
     entitlements:
       path: ../EffectShare/EffectShare.entitlements
       properties:
-        com.apple.security.application-groups:
-          - group.xyz.planetaryescape.lyrid.effectui
         keychain-access-groups:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
     info:

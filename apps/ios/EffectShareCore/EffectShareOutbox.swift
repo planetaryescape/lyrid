@@ -1,37 +1,23 @@
-import Darwin
 import Foundation
+import Security
 
 public final class EffectShareOutbox: @unchecked Sendable {
   public static let shared = EffectShareOutbox()
 
-  private let directory: URL
-  private let lockURL: URL
-  private let manifestURL: URL
-  private let available: Bool
+  private let servicePrefix: String
+  private let manifestService: String
   private let maxBytesPDF = 60 * 1024 * 1024
   private let maxBytesEPUB = 32 * 1024 * 1024
+  private let chunkSize = 512 * 1024
 
-  public init(directory: URL? = nil) {
-    let resolved: URL
-    if let directory {
-      resolved = directory
-      self.available = true
-    } else if let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: EffectShareConstants.appGroup
-    ) {
-      resolved = container.appendingPathComponent("ShareInbox", isDirectory: true)
-      self.available = true
-    } else {
-      resolved = FileManager.default.temporaryDirectory
-        .appendingPathComponent("LyridEffectShareUnavailable", isDirectory: true)
-      self.available = false
-    }
-    self.directory = resolved
-    self.lockURL = resolved.appendingPathComponent("outbox.lock")
-    self.manifestURL = resolved.appendingPathComponent("items.json")
+  public init(servicePrefix: String = "xyz.planetaryescape.lyrid.effectui.share.outbox") {
+    self.servicePrefix = servicePrefix
+    self.manifestService = servicePrefix + ".manifest"
   }
 
-  public var isAvailable: Bool { available }
+  public var isAvailable: Bool {
+    EffectShareConstants.keychainGroup != nil
+  }
 
   public func enqueueLink(
     url: String, title: String?, accountKey: String
@@ -54,6 +40,7 @@ public final class EffectShareOutbox: @unchecked Sendable {
     guard format == "pdf" || format == "epub" else {
       throw EffectShareError.invalidFile
     }
+    guard isAvailable else { throw EffectShareError.unavailable }
     let scoped = fileURL.startAccessingSecurityScopedResource()
     defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
     let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey])
@@ -66,37 +53,41 @@ public final class EffectShareOutbox: @unchecked Sendable {
     }
     let cleanName = Self.safeFileName(fileName, format: format)
     let id = UUID()
-    let relativePath = "files/\(id.uuidString)/\(cleanName)"
-    let destination = directory.appendingPathComponent(relativePath)
-    let folder = destination.deletingLastPathComponent()
+    var chunkCount = 0
     do {
-      try FileManager.default.createDirectory(
-        at: folder, withIntermediateDirectories: true,
-        attributes: [.protectionKey: FileProtectionType.complete])
-      try FileManager.default.copyItem(at: fileURL, to: destination)
-      try? FileManager.default.setAttributes(
-        [.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
+      let handle = try FileHandle(forReadingFrom: fileURL)
+      defer { try? handle.close() }
+      while true {
+        let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+        if chunk.isEmpty { break }
+        try writeFileChunk(chunk, id: id, index: chunkCount)
+        chunkCount += 1
+        guard chunkCount <= Int(ceil(Double(limit) / Double(chunkSize))) else {
+          throw EffectShareError.fileTooLarge(limit / 1024 / 1024)
+        }
+      }
     } catch {
-      try? FileManager.default.removeItem(at: folder)
+      deleteFileChunks(id: id, count: chunkCount)
+      if let share = error as? EffectShareError { throw share }
       throw EffectShareError.unreadable
     }
     let item = ShareOutboxItem(
       id: id, kind: .document, accountKey: accountKey, title: Self.cleanTitle(fileName),
-      fileName: cleanName, format: format, relativePath: relativePath)
+      fileName: cleanName, format: format, chunkCount: chunkCount)
     do {
       try mutate { items in
         items.append(item)
       }
     } catch {
-      try? FileManager.default.removeItem(at: folder)
+      deleteFileChunks(id: id, count: chunkCount)
       throw error
     }
     return item
   }
 
   public func items() -> [ShareOutboxItem] {
-    guard available else { return [] }
-    return (try? readItems()) ?? []
+    guard isAvailable else { return [] }
+    return readItems()
   }
 
   public func count() -> Int {
@@ -124,73 +115,130 @@ public final class EffectShareOutbox: @unchecked Sendable {
   }
 
   public func remove(_ id: UUID) {
-    var removedPath: String?
+    var removed: ShareOutboxItem?
     _ = try? mutate { items in
       guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-      removedPath = items[index].relativePath
+      removed = items[index]
       items.remove(at: index)
     }
-    if let removedPath {
-      let folder = directory.appendingPathComponent(removedPath)
-        .deletingLastPathComponent()
-      try? FileManager.default.removeItem(at: folder)
-      let files = directory.appendingPathComponent("files", isDirectory: true)
-      if let contents = try? FileManager.default.contentsOfDirectory(atPath: files.path),
-        contents.isEmpty
-      {
-        try? FileManager.default.removeItem(at: files)
-      }
+    if let removed, let count = removed.chunkCount {
+      deleteFileChunks(id: removed.id, count: count)
     }
   }
 
-  public func fileURL(for item: ShareOutboxItem) -> URL? {
-    guard let relativePath = item.relativePath else { return nil }
-    let url = directory.appendingPathComponent(relativePath)
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return url
+  public func materializeFile(for item: ShareOutboxItem) throws -> URL? {
+    guard item.kind == .document else { return nil }
+    guard let count = item.chunkCount, count > 0, let fileName = item.fileName else {
+      throw EffectShareError.unreadable
+    }
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ShareDelivery", isDirectory: true)
+      .appendingPathComponent(item.id.uuidString, isDirectory: true)
+    let destination = folder.appendingPathComponent(fileName)
+    do {
+      try? FileManager.default.removeItem(at: folder)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      FileManager.default.createFile(atPath: destination.path, contents: nil)
+      let handle = try FileHandle(forWritingTo: destination)
+      defer { try? handle.close() }
+      for index in 0..<count {
+        guard let chunk = readFileChunk(id: item.id, index: index) else {
+          throw EffectShareError.unreadable
+        }
+        try handle.write(contentsOf: chunk)
+      }
+      return destination
+    } catch {
+      try? FileManager.default.removeItem(at: folder)
+      if let share = error as? EffectShareError { throw share }
+      throw EffectShareError.unreadable
+    }
   }
 
-  private func readItems() throws -> [ShareOutboxItem] {
-    guard FileManager.default.fileExists(atPath: manifestURL.path) else { return [] }
-    let data = try Data(contentsOf: manifestURL)
-    guard !data.isEmpty else { return [] }
-    return try JSONDecoder().decode([ShareOutboxItem].self, from: data)
+  public func discardMaterializedFile(at url: URL?) {
+    guard let url else { return }
+    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+  }
+
+  private func readItems() -> [ShareOutboxItem] {
+    guard let data = readData(service: manifestService, account: "items"),
+      !data.isEmpty
+    else { return [] }
+    return (try? JSONDecoder().decode([ShareOutboxItem].self, from: data)) ?? []
   }
 
   private func mutate(_ body: (inout [ShareOutboxItem]) throws -> Void) throws {
-    guard available else { throw EffectShareError.unavailable }
-    return try withLock {
-      try prepareDirectory()
-      var items = try readItems()
-      try body(&items)
-      let data = try JSONEncoder().encode(items)
-      try data.write(
-        to: manifestURL, options: [.atomic, .completeFileProtection])
+    guard isAvailable else { throw EffectShareError.unavailable }
+    var items = readItems()
+    try body(&items)
+    let data = try JSONEncoder().encode(items)
+    try writeData(data, service: manifestService, account: "items")
+  }
+
+  private func fileService(_ id: UUID) -> String {
+    "\(servicePrefix).file.\(id.uuidString)"
+  }
+
+  private func writeFileChunk(_ data: Data, id: UUID, index: Int) throws {
+    try writeData(data, service: fileService(id), account: "chunk.\(index)")
+  }
+
+  private func readFileChunk(id: UUID, index: Int) -> Data? {
+    readData(service: fileService(id), account: "chunk.\(index)")
+  }
+
+  private func deleteFileChunks(id: UUID, count: Int) {
+    for index in 0..<count {
+      deleteData(service: fileService(id), account: "chunk.\(index)")
     }
   }
 
-  private func prepareDirectory() throws {
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: true,
-      attributes: [.protectionKey: FileProtectionType.complete])
-    var excluded = URLResourceValues()
-    excluded.isExcludedFromBackup = true
-    var folder = directory
-    try? folder.setResourceValues(excluded)
+  private func query(service: String, account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecAttrSynchronizable as String: false,
+    ]
   }
 
-  private func withLock<T>(_ body: () throws -> T) throws -> T {
-    try prepareDirectory()
-    let descriptor = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
-    guard descriptor >= 0 else { throw EffectShareError.unavailable }
-    defer {
-      flock(descriptor, LOCK_UN)
-      close(descriptor)
-    }
-    guard flock(descriptor, LOCK_EX) == 0 else {
+  private var client: SharedKeychainClient? {
+    guard let group = EffectShareConstants.keychainGroup else { return nil }
+    return SharedKeychainClient(accessGroup: group)
+  }
+
+  private func readData(service: String, account: String) -> Data? {
+    guard let client else { return nil }
+    var request = query(service: service, account: account)
+    request[kSecReturnData as String] = true
+    request[kSecMatchLimit as String] = kSecMatchLimitOne
+    let (status, data) = client.copyMatching(request)
+    guard status == errSecSuccess else { return nil }
+    return data
+  }
+
+  private func writeData(_ data: Data, service: String, account: String) throws {
+    guard let client else { throw EffectShareError.unavailable }
+    let base = query(service: service, account: account)
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let status = client.update(base, attributes: attributes)
+    if status == errSecItemNotFound {
+      var addition = base
+      addition.merge(attributes) { _, value in value }
+      guard client.add(addition) == errSecSuccess else {
+        throw EffectShareError.unavailable
+      }
+    } else if status != errSecSuccess {
       throw EffectShareError.unavailable
     }
-    return try body()
+  }
+
+  private func deleteData(service: String, account: String) {
+    guard let client else { return }
+    _ = client.delete(query(service: service, account: account))
   }
 
   private static func cleanTitle(_ value: String?) -> String? {
