@@ -20,18 +20,25 @@ public final class EffectShareOutbox: @unchecked Sendable {
   }
 
   public func enqueueLink(
-    url: String, title: String?, accountKey: String
+    url: String, title: String?, html: String? = nil, text: String? = nil,
+    accountKey: String
   ) throws -> ShareOutboxItem {
     guard EffectShareValidation.articleURL(url) != nil else {
       throw EffectShareError.invalidLink
     }
     let item = ShareOutboxItem(
       kind: .link, accountKey: accountKey, url: url,
-      title: Self.cleanTitle(title))
+      title: Self.cleanTitle(title), html: Self.capped(html, limit: 2_000_000),
+      text: Self.capped(text, limit: 250_000))
     try mutate { items in
       items.append(item)
     }
     return item
+  }
+
+  private static func capped(_ value: String?, limit: Int) -> String? {
+    guard let value, !value.isEmpty, value.utf8.count <= limit else { return nil }
+    return value
   }
 
   public func enqueueDocument(

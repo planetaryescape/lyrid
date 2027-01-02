@@ -14,12 +14,14 @@ final class EffectShareRedirectBlocker: NSObject, URLSessionTaskDelegate {
 public final class EffectShareClient: @unchecked Sendable {
   public typealias TokenProvider = @Sendable (ShareAccountSnapshot) async throws -> String
   private let session: URLSession
+  private let pageSession: URLSession
   private let redirectBlocker: EffectShareRedirectBlocker?
   private let now: @Sendable () -> Date
   private let tokenProvider: TokenProvider?
 
   public init(
-    session: URLSession? = nil, now: @escaping @Sendable () -> Date = Date.init,
+    session: URLSession? = nil, pageSession: URLSession? = nil,
+    now: @escaping @Sendable () -> Date = Date.init,
     tokenProvider: TokenProvider? = nil
   ) {
     if let session {
@@ -37,6 +39,19 @@ public final class EffectShareClient: @unchecked Sendable {
       self.redirectBlocker = blocker
       self.session = URLSession(configuration: configuration, delegate: blocker, delegateQueue: nil)
     }
+    if let pageSession {
+      self.pageSession = pageSession
+    } else if let session {
+      self.pageSession = session
+    } else {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.httpShouldSetCookies = false
+      configuration.httpCookieStorage = nil
+      configuration.urlCache = nil
+      configuration.urlCredentialStorage = nil
+      configuration.timeoutIntervalForRequest = 20
+      self.pageSession = URLSession(configuration: configuration)
+    }
     self.now = now
     self.tokenProvider = tokenProvider
   }
@@ -53,7 +68,9 @@ public final class EffectShareClient: @unchecked Sendable {
       switch item.kind {
       case .link:
         guard let url = item.url else { throw EffectShareError.invalidLink }
-        let articleId = try await saveLink(url, snapshot: snapshot, token: token)
+        let articleId = try await saveLink(
+          url, title: item.title, html: item.html, text: item.text,
+          snapshot: snapshot, token: token)
         return ShareDeliveryReport(
           itemId: item.id, kind: .link, outcome: .saved, articleId: articleId)
       case .document:
@@ -152,25 +169,176 @@ public final class EffectShareClient: @unchecked Sendable {
   }
 
   private func saveLink(
-    _ url: String, snapshot: ShareAccountSnapshot, token: String
+    _ url: String, title: String?, html: String?, text: String?,
+    snapshot: ShareAccountSnapshot, token: String
   ) async throws -> String {
     guard EffectShareValidation.articleURL(url) != nil else {
       throw EffectShareError.invalidLink
     }
+    let first = try await addArticle(
+      url, html: html, snapshot: snapshot, token: token)
+    let initialText = Self.usefulText(text) ?? Self.plainText(fromHTML: html ?? "")
+    if !first.needsText {
+      try await saveArticle(first.articleId, snapshot: snapshot, token: token)
+      return first.articleId
+    }
+    if let initialText {
+      let heading = Self.bestTitle(title, fallback: nil, url: url)
+      try await saveText(
+        first.articleId, title: heading, text: initialText,
+        snapshot: snapshot, token: token)
+      try await saveArticle(first.articleId, snapshot: snapshot, token: token)
+      return first.articleId
+    }
+    if let page = try? await fetchPage(url) {
+      let finalTitle = Self.bestTitle(title, fallback: page.title, url: page.finalURL)
+      if page.finalURL != url {
+        let added = try await addArticle(
+          page.finalURL, html: page.html, snapshot: snapshot, token: token)
+        if !added.needsText {
+          try await saveArticle(added.articleId, snapshot: snapshot, token: token)
+          return added.articleId
+        }
+        if let body = Self.usefulText(page.text)
+          ?? Self.plainText(fromHTML: page.html ?? "")
+        {
+          try await saveText(
+            added.articleId, title: finalTitle, text: body,
+            snapshot: snapshot, token: token)
+          try await saveArticle(added.articleId, snapshot: snapshot, token: token)
+          return added.articleId
+        }
+      } else if let body = Self.usefulText(page.text)
+        ?? Self.plainText(fromHTML: page.html ?? "")
+      {
+        try await saveText(
+          first.articleId, title: finalTitle, text: body,
+          snapshot: snapshot, token: token)
+        try await saveArticle(first.articleId, snapshot: snapshot, token: token)
+        return first.articleId
+      }
+    }
+    throw EffectShareError.rejected(
+      "This page needs its text pasted. Open Lyrid Effect to add it.")
+  }
+
+  private func addArticle(
+    _ url: String, html: String?, snapshot: ShareAccountSnapshot, token: String
+  ) async throws -> (articleId: String, needsText: Bool) {
+    var args: [String: Any] = ["url": url]
+    if let html, !html.isEmpty { args["html"] = html }
     let added = try await convex(
-      kind: "action", path: "actions/addArticleByUrl:add", args: ["url": url],
+      kind: "action", path: "actions/addArticleByUrl:add", args: args,
       snapshot: snapshot, token: token)
     guard let added = added as? [String: Any],
       let articleId = added["articleId"] as? String, !articleId.isEmpty
     else { throw EffectShareError.rejected("Lyrid could not save this page. Try again.") }
-    if (added["needsText"] as? Bool) == true {
-      throw EffectShareError.rejected(
-        "This page needs its text pasted. Open Lyrid Effect to add it.")
-    }
+    return (articleId, (added["needsText"] as? Bool) == true)
+  }
+
+  private func saveText(
+    _ articleId: String, title: String, text: String,
+    snapshot: ShareAccountSnapshot, token: String
+  ) async throws {
+    _ = try await convex(
+      kind: "mutation", path: "articleExtraction:saveText",
+      args: ["articleId": articleId, "title": title, "text": text],
+      snapshot: snapshot, token: token)
+  }
+
+  private func saveArticle(
+    _ articleId: String, snapshot: ShareAccountSnapshot, token: String
+  ) async throws {
     _ = try await convex(
       kind: "mutation", path: "savedArticles:save", args: ["articleId": articleId],
       snapshot: snapshot, token: token)
-    return articleId
+  }
+
+  private func fetchPage(
+    _ url: String
+  ) async throws -> (finalURL: String, html: String?, text: String?, title: String?) {
+    guard let target = EffectShareValidation.articleURL(url) else {
+      throw EffectShareError.invalidLink
+    }
+    var request = URLRequest(
+      url: target, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
+    request.httpMethod = "GET"
+    request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+    request.setValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+      forHTTPHeaderField: "User-Agent")
+    let (data, response) = try await pageSession.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+      let finalURL = http.url?.absoluteString,
+      EffectShareValidation.articleURL(finalURL) != nil, !data.isEmpty
+    else { throw EffectShareError.unreadable }
+    let html = String(decoding: data.prefix(2_000_000), as: UTF8.self)
+    return (
+      finalURL, html, Self.plainText(fromHTML: html),
+      Self.pageTitle(fromHTML: html)
+    )
+  }
+
+  private static func usefulText(_ value: String?) -> String? {
+    guard let value else { return nil }
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : String(trimmed.prefix(250_000))
+  }
+
+  private static func bestTitle(_ provided: String?, fallback: String?, url: String) -> String {
+    let host = (EffectShareValidation.articleURL(url)?.host() ?? "").replacing(
+      /^www\./, with: "")
+    let trimmed = provided?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !trimmed.isEmpty, trimmed.lowercased() != host.lowercased(),
+      URL(string: trimmed)?.scheme == nil
+    {
+      return String(trimmed.prefix(200))
+    }
+    let next = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !next.isEmpty { return String(next.prefix(200)) }
+    return trimmed.isEmpty ? (host.isEmpty ? "Your link" : host) : trimmed
+  }
+
+  private static func pageTitle(fromHTML html: String) -> String? {
+    guard
+      let regex = try? NSRegularExpression(
+        pattern: "<title[^>]*>(.*?)</title>", options: [.caseInsensitive, .dotMatchesLineSeparators]),
+      let match = regex.firstMatch(
+        in: html, options: [], range: NSRange(html.startIndex..., in: html)),
+      let range = Range(match.range(at: 1), in: html)
+    else { return nil }
+    let raw = String(html[range])
+    let stripped = decodeEntities(raw.replacingOccurrences(
+      of: "<[^>]+>", with: " ", options: .regularExpression))
+    let trimmed = stripped.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return trimmed.isEmpty ? nil : String(trimmed.prefix(200))
+  }
+
+  private static func plainText(fromHTML html: String) -> String? {
+    guard !html.isEmpty else { return nil }
+    var text = html.replacingOccurrences(
+      of: "(?is)<(script|style|noscript|svg|template)[^>]*>.*?</\\1>", with: " ",
+      options: .regularExpression)
+    text = text.replacingOccurrences(
+      of: "(?i)<(br|/p|/div|/li|/h[1-6]|/article|/section|/tr)[^>]*>", with: "\n",
+      options: .regularExpression)
+    text = text.replacingOccurrences(of: "(?s)<[^>]+>", with: " ", options: .regularExpression)
+    text = decodeEntities(text)
+    let lines = text.split(whereSeparator: \.isNewline).map { line in
+      line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }.filter { !$0.isEmpty }
+    let joined = lines.joined(separator: "\n")
+    return joined.isEmpty ? nil : String(joined.prefix(250_000))
+  }
+
+  private static func decodeEntities(_ value: String) -> String {
+    value.replacingOccurrences(of: "&nbsp;", with: " ")
+      .replacingOccurrences(of: "&amp;", with: "&")
+      .replacingOccurrences(of: "&lt;", with: "<")
+      .replacingOccurrences(of: "&gt;", with: ">")
+      .replacingOccurrences(of: "&quot;", with: "\"")
+      .replacingOccurrences(of: "&#39;", with: "'")
+      .replacingOccurrences(of: "&apos;", with: "'")
   }
 
   private func startImport(

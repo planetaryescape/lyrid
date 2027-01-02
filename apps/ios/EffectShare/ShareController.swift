@@ -113,6 +113,8 @@ final class ShareController: UIViewController {
     }.first?.string
     var url: URL?
     var title: String?
+    var pageHTML: String?
+    var pageText: String?
     for provider in providers where provider.hasItemConformingToTypeIdentifier(
       UTType.propertyList.identifier)
     {
@@ -124,6 +126,8 @@ final class ShareController: UIViewController {
       else { continue }
       url = found
       title = page["title"] as? String
+      pageHTML = page["html"] as? String
+      pageText = page["text"] as? String
       break
     }
     if url == nil {
@@ -151,7 +155,8 @@ final class ShareController: UIViewController {
     save.source = host
     save.stage = .working
     let item = try outbox.enqueueLink(
-      url: url.absoluteString, title: cleanTitle, accountKey: snapshot.accountKey)
+      url: url.absoluteString, title: cleanTitle, html: pageHTML, text: pageText,
+      accountKey: snapshot.accountKey)
     await deliver(item, snapshot: snapshot)
   }
 

@@ -218,6 +218,8 @@ public struct ShareOutboxItem: Codable, Equatable, Sendable, Identifiable {
   public let createdAt: Date
   public let url: String?
   public let title: String?
+  public let html: String?
+  public let text: String?
   public let fileName: String?
   public let format: String?
   public let chunkCount: Int?
@@ -226,9 +228,9 @@ public struct ShareOutboxItem: Codable, Equatable, Sendable, Identifiable {
 
   public init(
     id: UUID = UUID(), kind: Kind, accountKey: String, createdAt: Date = Date(),
-    url: String? = nil, title: String? = nil, fileName: String? = nil,
-    format: String? = nil, chunkCount: Int? = nil,
-    leaseUntil: Date? = nil, problem: String? = nil
+    url: String? = nil, title: String? = nil, html: String? = nil,
+    text: String? = nil, fileName: String? = nil, format: String? = nil,
+    chunkCount: Int? = nil, leaseUntil: Date? = nil, problem: String? = nil
   ) {
     self.id = id
     self.kind = kind
@@ -236,6 +238,8 @@ public struct ShareOutboxItem: Codable, Equatable, Sendable, Identifiable {
     self.createdAt = createdAt
     self.url = url
     self.title = title
+    self.html = html
+    self.text = text
     self.fileName = fileName
     self.format = format
     self.chunkCount = chunkCount

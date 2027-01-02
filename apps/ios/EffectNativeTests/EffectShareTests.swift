@@ -201,6 +201,74 @@ final class EffectShareTests: XCTestCase {
     XCTAssertEqual(second["path"] as? String, "savedArticles:save")
   }
 
+  func testLinkNeedsTextSavesPageTextWhenProvided() async throws {
+    let outbox = makeOutbox()
+    defer { clean(outbox) }
+    let client = makeClient { request, body in
+      let json = try! JSONSerialization.jsonObject(with: body) as! [String: Any]
+      let path = json["path"] as! String
+      if path == "actions/addArticleByUrl:add" {
+        return .init(status: 200, body: Data("{\"status\":\"success\",\"value\":{\"articleId\":\"art-2\",\"needsText\":true}}".utf8))
+      }
+      if path == "articleExtraction:saveText" || path == "savedArticles:save" {
+        return .init(status: 200, body: Data("{\"status\":\"success\",\"value\":null}".utf8))
+      }
+      return .init(status: 500, body: Data("{}".utf8))
+    }
+    let item = try outbox.enqueueLink(
+      url: "https://example.test/story", title: "Story", text: "The page body text.",
+      accountKey: snapshot.accountKey)
+    let delivery = EffectShareDelivery(outbox: outbox, client: client)
+    let report = await delivery.attempt(item, snapshot: snapshot)
+    XCTAssertEqual(report.outcome, .saved)
+    XCTAssertEqual(report.articleId, "art-2")
+    XCTAssertEqual(outbox.count(), 0)
+    let (_, bodies) = ShareMockProtocol.captured()
+    let paths = bodies.compactMap { body -> String? in
+      let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+      return json?["path"] as? String
+    }
+    XCTAssertEqual(
+      paths,
+      ["actions/addArticleByUrl:add", "articleExtraction:saveText", "savedArticles:save"])
+    let saved = try JSONSerialization.jsonObject(with: bodies[1]) as! [String: Any]
+    XCTAssertEqual((saved["args"] as? [[String: Any]])?.first?["text"] as? String, "The page body text.")
+  }
+
+  func testLinkNeedsTextFetchesPageAndSavesText() async throws {
+    let outbox = makeOutbox()
+    defer { clean(outbox) }
+    let client = makeClient { request, body in
+      if request.httpMethod == "GET" {
+        let html = "<html><head><title>Fetched Story</title></head><body><article><h1>Fetched Story</h1><p>First paragraph of the fetched article.</p><p>Second paragraph.</p></article></body></html>"
+        return .init(status: 200, body: Data(html.utf8))
+      }
+      let json = try! JSONSerialization.jsonObject(with: body) as! [String: Any]
+      let path = json["path"] as! String
+      if path == "actions/addArticleByUrl:add" {
+        return .init(status: 200, body: Data("{\"status\":\"success\",\"value\":{\"articleId\":\"art-3\",\"needsText\":true}}".utf8))
+      }
+      if path == "articleExtraction:saveText" || path == "savedArticles:save" {
+        return .init(status: 200, body: Data("{\"status\":\"success\",\"value\":null}".utf8))
+      }
+      return .init(status: 500, body: Data("{}".utf8))
+    }
+    let item = try outbox.enqueueLink(
+      url: "https://share.google/abc", title: "share.google",
+      accountKey: snapshot.accountKey)
+    let delivery = EffectShareDelivery(outbox: outbox, client: client)
+    let report = await delivery.attempt(item, snapshot: snapshot)
+    XCTAssertEqual(report.outcome, .saved)
+    XCTAssertEqual(report.articleId, "art-3")
+    let (requests, bodies) = ShareMockProtocol.captured()
+    XCTAssertEqual(requests.first?.httpMethod, "POST")
+    XCTAssertEqual(requests[1].httpMethod, "GET")
+    let saved = try JSONSerialization.jsonObject(with: bodies[2]) as! [String: Any]
+    let args = (saved["args"] as? [[String: Any]])?.first
+    XCTAssertEqual(args?["title"] as? String, "Fetched Story")
+    XCTAssertTrue((args?["text"] as? String)?.contains("First paragraph of the fetched article.") == true)
+  }
+
   func testDocumentUploadsThroughImportPipeline() async throws {
     let dir = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
