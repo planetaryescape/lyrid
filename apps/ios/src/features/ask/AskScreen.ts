@@ -5,9 +5,13 @@ import {
   Modal,
   Pressable,
 } from "@effect/ui-native/kit";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi, AccountStatus } from "../../account/AccountApi";
+import {
+  AccountApi,
+  AccountApiError,
+  AccountStatus,
+} from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
 import { firstText } from "../../firstText";
@@ -30,7 +34,7 @@ import { answerView } from "./AnswerView";
 import {
   clipText,
   extractCitedArticleIds,
-  postSiteEndpoint,
+  streamSiteEndpoint,
 } from "./AskTransport";
 
 const CitedArticle = Schema.Struct({
@@ -133,6 +137,7 @@ const Message = UiSchema.TaggedEnum({
   Submit: {},
   SubmitStarter: { question: Schema.String },
   StopAsking: {},
+  AnswerProgress: { exchangeId: Schema.String, text: Schema.String },
   Answered: { exchange: LibraryExchange },
   AskFailed: {
     exchangeId: Schema.String,
@@ -148,6 +153,13 @@ const Message = UiSchema.TaggedEnum({
   OpenServer: {},
   RetryStart: {},
 });
+
+const AskLibraryResult = Schema.Union([
+  Message.cases.AnswerProgress,
+  Message.cases.Answered,
+  Message.cases.AskFailed,
+]);
+type AskLibraryResult = typeof AskLibraryResult.Type;
 
 class StartAsk extends Command.Service<StartAsk>()("Ask.start", {
   success: Message.cases.Started,
@@ -235,8 +247,9 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
     history: Schema.Array(HistoryTurn),
     exchangeId: Schema.String,
   },
-  success: Schema.Union([Message.cases.Answered, Message.cases.AskFailed]),
+  success: AskLibraryResult,
   mode: "switch",
+  stream: true,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -251,35 +264,49 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
         readonly history: ReadonlyArray<typeof HistoryTurn.Type>;
         readonly exchangeId: string;
       }) =>
-        Effect.gen(function* () {
-          const reply = yield* postSiteEndpoint("/api/library", {
-            question,
-            history,
-          });
-          const ids = extractCitedArticleIds(reply.text);
-          const articles =
-            ids.length > 0
-              ? yield* api
-                  .query(
-                    "citedArticles:byIds",
-                    { ids: [...ids] },
-                    Schema.Array(CitedArticle),
-                  )
-                  .pipe(Effect.orElseSucceed(() => []))
-              : [];
-          return Message.Answered({
-            exchange: {
-              id: exchangeId,
-              question,
-              answer: reply.text,
-              rawAnswer: reply.text,
-              articles,
-            },
-          });
+        streamSiteEndpoint("/api/library", {
+          question,
+          history,
         }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
+          Stream.provideService(AccountSessionHost, host),
+          Stream.flatMap(
+            (update): Stream.Stream<AskLibraryResult, never, never> => {
+            if (update._tag === "Progress") {
+              return Stream.succeed(
+                Message.AnswerProgress({
+                  exchangeId,
+                  text: update.text,
+                }),
+              );
+            }
+            return Stream.fromEffect(
+              Effect.gen(function* () {
+                const ids = extractCitedArticleIds(update.text);
+                const articles =
+                  ids.length > 0
+                    ? yield* api
+                        .query(
+                          "citedArticles:byIds",
+                          { ids: [...ids] },
+                          Schema.Array(CitedArticle),
+                        )
+                        .pipe(Effect.orElseSucceed(() => []))
+                    : [];
+                return Message.Answered({
+                  exchange: {
+                    id: exchangeId,
+                    question,
+                    answer: update.text,
+                    rawAnswer: update.text,
+                    articles,
+                  },
+                });
+              }),
+            );
+            },
+          ),
+          Stream.catch((error: AccountApiError) =>
+            Stream.succeed(
               Message.AskFailed({
                 exchangeId,
                 question,
@@ -323,6 +350,7 @@ const AskView = Native.component({
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
     exchanges: Schema.Array(LibraryExchange),
+    streamingAnswer: Schema.NullOr(Schema.String),
     nextExchange: Schema.Finite,
   }),
   message: Message,
@@ -343,6 +371,7 @@ const AskView = Native.component({
       askProblem: null,
       lastFailedQuestion: null,
       exchanges: [],
+      streamingAnswer: null,
       nextExchange: 1,
     }).run(StartAsk.make({})),
   update: {
@@ -385,6 +414,7 @@ const AskView = Native.component({
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -407,6 +437,7 @@ const AskView = Native.component({
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -426,11 +457,16 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             draft:
               $.model.draft.trim().length > 0
                 ? $.model.draft
                 : ($.model.waitingQuestion ?? ""),
           }).run(Command.interrupt(AskLibrary)),
+    AnswerProgress: ($, { exchangeId, text }) =>
+      exchangeId !== $.model.activeExchangeId || !$.model.asking
+        ? $
+        : $.evolve({ streamingAnswer: text }),
     Answered: ($, { exchange }) =>
       exchange.id !== $.model.activeExchangeId
         ? $
@@ -438,6 +474,7 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: null,
             lastFailedQuestion: null,
             exchanges: [...$.model.exchanges, exchange],
@@ -449,6 +486,7 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: message,
             lastFailedQuestion: question,
             draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
@@ -466,6 +504,7 @@ const AskView = Native.component({
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -693,7 +732,22 @@ const AskView = Native.component({
                       fontSize: 20,
                       lineHeight: 26,
                     }),
-                    loading(h, "Looking through your library"),
+                    model.streamingAnswer !== null &&
+                    model.streamingAnswer.trim().length > 0
+                      ? h.view
+                          .style({
+                            paddingLeft: 14,
+                            borderLeftWidth: 2,
+                            borderColor: theme.rule,
+                          })
+                          .children(
+                            answerView(h, {
+                              id: "ask-streaming-answer",
+                              text: model.streamingAnswer,
+                              lead: false,
+                            }),
+                          )
+                      : loading(h, "Looking through your library"),
                   ),
                 model.askProblem !== null &&
                   problem(h, model.askProblem, { onPress: Message.RetryAsk() }),

@@ -1,7 +1,7 @@
 import { Native, NativeRouter } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import { AccountApi } from "../src/account/AccountApi";
 import { AccountSessionHost } from "../src/app/AccountSessionHost";
@@ -12,8 +12,12 @@ import { parseMobileServerConfig } from "../src/discovery/MobileServerConfig";
 import { parseServerOrigin } from "../src/discovery/ServerOrigin";
 import { ArticleAskScreen } from "../src/features/article/ArticleAskScreen";
 import { ArticleMarginScreen } from "../src/features/article/ArticleMarginScreen";
+import { AskScreen } from "../src/features/ask/AskScreen";
 import { ArticleReflectScreen } from "../src/features/article/ArticleReflectScreen";
-import { postSiteEndpoint } from "../src/features/ask/AskTransport";
+import {
+  decodePostStreamEvent,
+  postSiteEndpoint,
+} from "../src/features/ask/AskTransport";
 
 type Args = Readonly<Record<string, unknown>>;
 
@@ -343,5 +347,360 @@ it.effect("opens the chosen conversation and stops it at 64 turns", () => {
     }).pipe(
       Effect.provide(Layer.mergeAll(platform(conversations([])), host, device)),
     );
+  }).pipe(Effect.scoped);
+});
+
+
+type StreamBridge = {
+  readonly device: Native.Device;
+  readonly emit: (payload: unknown) => void;
+  readonly started: Array<{
+    readonly requestId: string;
+    readonly url: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: string;
+    readonly maxBytes: number;
+  }>;
+  readonly cancelled: Array<string>;
+};
+
+const streamingBridge = (): StreamBridge => {
+  const started: StreamBridge["started"][number][] = [];
+  const cancelled: string[] = [];
+  let emit: (payload: unknown) => void = () => {};
+  let listener: ((payload: unknown) => void) | undefined;
+  const native = {
+    startRequest(
+      requestId: string,
+      url: string,
+      headers: Readonly<Record<string, string>>,
+      body: string,
+      maxBytes: number,
+    ) {
+      started.push({ requestId, url, headers, body, maxBytes });
+    },
+    cancelRequest(requestId: string) {
+      cancelled.push(requestId);
+    },
+    addListener() {},
+    removeListeners() {},
+  };
+  const device: Native.Device = {
+    os: "ios",
+    module: (name) =>
+      name === "LyridPostStream" ? native : name === "LyridPost"
+        ? undefined
+        : undefined,
+    on: (event, next) => {
+      if (event !== "lyridPostStreamEvent") return () => {};
+      listener = next;
+      return () => {
+        if (listener === next) listener = undefined;
+      };
+    },
+    blur() {},
+    color: (value) => value,
+  };
+  emit = (payload) => listener?.(payload);
+  return { device, emit, started, cancelled };
+};
+
+const libraryApi = () =>
+  api(
+    (path) => {
+      if (path === "companionThreads:listKeptPreviews") {
+        return { page: [], isDone: true, continueCursor: "" };
+      }
+      if (path === "citedArticles:byIds") return [];
+      if (path === "articles:getById") return { _id: "a", title: "Title" };
+      if (path === "companionThreads:listByArticle") return [];
+      if (path === "summaries:getByArticle") return null;
+      return null;
+    },
+    () => "saved",
+  );
+
+const streamEvent = (
+  requestId: string,
+  kind: string,
+  extra: Record<string, unknown> = {},
+) => ({ version: 1, requestId, kind, ...extra });
+
+const flush = () =>
+  Effect.gen(function* () {
+    yield* Effect.promise(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    );
+    yield* TestHost.settle;
+  });
+
+it.effect("decodes native stream events and rejects unknown shapes", () =>
+  Effect.gen(function* () {
+    expect(
+      Option.isSome(
+        decodePostStreamEvent({
+          version: 1,
+          requestId: "r",
+          kind: "chunk",
+          text: "hi",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Option.isNone(
+        decodePostStreamEvent({
+          version: 2,
+          requestId: "r",
+          kind: "chunk",
+          text: "hi",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Option.isNone(
+        decodePostStreamEvent({
+          version: 1,
+          requestId: "r",
+          kind: "error",
+          code: "other",
+        }),
+      ),
+    ).toBe(true);
+  }),
+);
+
+it.effect("shows a streamed library answer and stops without keeping it", () => {
+  const bridge = streamingBridge();
+  const hostDevice = Layer.succeed(Native.Device, bridge.device);
+  return Effect.gen(function* () {
+    const host = yield* signedInHost;
+    yield* Effect.gen(function* () {
+      const play = yield* Play.make(AskScreen, { canGoBack: false });
+      yield* TestHost.settle;
+      yield* play.fire(Locator.testId("ask-library-input"), "input", {
+        value: "Find?",
+      });
+      yield* play.fire(button("Ask"), "press");
+      yield* flush();
+      yield* play.expect(Locator.text("Looking through your library")).toExist();
+      const request = bridge.started[0];
+      expect(request?.headers["Authorization"]).toBe("Bearer t");
+      expect(request?.body).toContain("Find?");
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "response", {
+          status: 200,
+          headers: { "x-companion-model": "m" },
+        }),
+      );
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "First half. " }),
+      );
+      yield* flush();
+      expect(play.root.model()?.streamingAnswer).toBe("First half. ");
+      yield* play.expect(Locator.text("First half.")).toExist();
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "Second." }),
+      );
+      bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
+      yield* flush();
+      expect(play.root.model()?.streamingAnswer).toBeNull();
+      expect(play.root.model()?.exchanges[0]?.answer).toBe(
+        "First half. Second.",
+      );
+      expect(play.root.model()?.asking).toBe(false);
+
+      yield* play.fire(Locator.testId("ask-library-input"), "input", {
+        value: "Stop?",
+      });
+      yield* play.fire(button("Ask"), "press");
+      yield* flush();
+      const second = bridge.started[1];
+      bridge.emit(
+        streamEvent(second?.requestId ?? "", "response", {
+          status: 200,
+          headers: {},
+        }),
+      );
+      bridge.emit(
+        streamEvent(second?.requestId ?? "", "chunk", { text: "Partial" }),
+      );
+      yield* flush();
+      yield* play.fire(button("Stop"), "press");
+      yield* flush();
+      expect(bridge.cancelled).toEqual([second?.requestId]);
+      expect(play.root.model()?.streamingAnswer).toBeNull();
+      expect(play.root.model()?.draft).toBe("Stop?");
+      expect(play.root.model()?.exchanges).toHaveLength(1);
+    }).pipe(Effect.provide(Layer.mergeAll(platform(libraryApi()), host, hostDevice)));
+  }).pipe(Effect.scoped);
+});
+
+it.effect("streams an article answer, saves it and reports an interruption", () => {
+  const bridge = streamingBridge();
+  const hostDevice = Layer.succeed(Native.Device, bridge.device);
+  const kept: Array<Args> = [];
+  const articleApi = api(
+    (path) => {
+      if (path === "articles:getById") return { _id: "a", title: "Title" };
+      if (path === "summaries:getByArticle") return null;
+      if (path === "companionThreads:listByArticle") return [];
+      return null;
+    },
+    (path, args) => {
+      kept.push({ path, ...args });
+      return "saved-1";
+    },
+  );
+  return Effect.gen(function* () {
+    const host = yield* signedInHost;
+    yield* Effect.gen(function* () {
+      const play = yield* asking("none");
+      yield* play.fire(Locator.testId("article-ask-input"), "input", {
+        value: "Why?",
+      });
+      yield* play.fire(button("Ask"), "press");
+      yield* flush();
+      const request = bridge.started[0];
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "response", {
+          status: 200,
+          headers: { "x-companion-model": "m" },
+        }),
+      );
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "Because " }),
+      );
+      yield* flush();
+      expect(play.root.model()?.streamingAnswer).toBe("Because ");
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "so." }),
+      );
+      bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
+      yield* flush();
+      expect(kept[0]).toMatchObject({
+        path: "companionThreads:keep",
+        model: "m",
+        turns: [{ role: "assistant", content: "Because so." }],
+      });
+      expect(play.root.model()?.threads[0]?._id).toBe("saved-1");
+      expect(play.root.model()?.streamingAnswer).toBeNull();
+
+      yield* play.fire(Locator.testId("article-ask-input"), "input", {
+        value: "Break?",
+      });
+      yield* play.fire(button("Ask"), "press");
+      yield* flush();
+      const failing = bridge.started[1];
+      bridge.emit(
+        streamEvent(failing?.requestId ?? "", "response", {
+          status: 200,
+          headers: {},
+        }),
+      );
+      bridge.emit(
+        streamEvent(failing?.requestId ?? "", "chunk", { text: "Half." }),
+      );
+      bridge.emit(
+        streamEvent(failing?.requestId ?? "", "error", { code: "network" }),
+      );
+      yield* flush();
+      expect(play.root.model()?.askProblem).toBe(
+        "The answer stopped partway through. Try again.",
+      );
+      expect(play.root.model()?.streamingAnswer).toBeNull();
+      expect(kept).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(platform(articleApi), host, hostDevice),
+      ),
+    );
+  }).pipe(Effect.scoped);
+});
+
+
+it.effect("streams a follow-up, updates its thread and stops another", () => {
+  const bridge = streamingBridge();
+  const hostDevice = Layer.succeed(Native.Device, bridge.device);
+  const updated: Array<Args> = [];
+  const threadApi = api(
+    (path) => {
+      if (path === "articles:getById") return { _id: "a", title: "Title" };
+      if (path === "summaries:getByArticle") return null;
+      if (path === "companionThreads:listByArticle") {
+        return [
+          {
+            _id: "held",
+            mode: "ask",
+            selection: "",
+            question: "Question",
+            turns: turns(60),
+            updatedAt: 1,
+          },
+        ];
+      }
+      return null;
+    },
+    (path, args) => {
+      updated.push({ path, ...args });
+      return null;
+    },
+  );
+  return Effect.gen(function* () {
+    const host = yield* signedInHost;
+    yield* Effect.gen(function* () {
+      const play = yield* asking("held");
+      yield* play.fire(Locator.testId("followup-held"), "input", {
+        value: "More?",
+      });
+      yield* play.fire(button("Ask follow-up"), "press");
+      yield* flush();
+      const request = bridge.started[0];
+      expect(request?.body).toContain("More?");
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "response", {
+          status: 200,
+          headers: { "x-companion-model": "m" },
+        }),
+      );
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "Because " }),
+      );
+      yield* flush();
+      expect(play.root.model()?.streamingFollowUp).toBe("Because ");
+      bridge.emit(
+        streamEvent(request?.requestId ?? "", "chunk", { text: "yes." }),
+      );
+      bridge.emit(streamEvent(request?.requestId ?? "", "complete"));
+      yield* flush();
+      expect(updated[0]).toMatchObject({
+        path: "companionThreads:updateTurns",
+        model: "m",
+      });
+      expect(play.root.model()?.streamingFollowUp).toBeNull();
+      expect(play.root.model()?.threads[0]?.turns.length).toBe(62);
+
+      yield* play.fire(Locator.testId("followup-held"), "input", {
+        value: "Again?",
+      });
+      yield* play.fire(button("Ask follow-up"), "press");
+      yield* flush();
+      const second = bridge.started[1];
+      bridge.emit(
+        streamEvent(second?.requestId ?? "", "response", {
+          status: 200,
+          headers: {},
+        }),
+      );
+      bridge.emit(
+        streamEvent(second?.requestId ?? "", "chunk", { text: "Part" }),
+      );
+      yield* flush();
+      yield* play.fire(button("Stop follow-up"), "press");
+      yield* flush();
+      expect(bridge.cancelled).toEqual([second?.requestId]);
+      expect(updated).toHaveLength(1);
+      expect(play.root.model()?.followUpDraft).toBe("Again?");
+      expect(play.root.model()?.streamingFollowUp).toBeNull();
+    }).pipe(Effect.provide(Layer.mergeAll(platform(threadApi), host, hostDevice)));
   }).pipe(Effect.scoped);
 });

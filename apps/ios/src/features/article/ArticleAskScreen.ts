@@ -1,13 +1,8 @@
 import { Native } from "@effect/ui-native";
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  Pressable,
-} from "@effect/ui-native/kit";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Alert, Keyboard, Pressable } from "@effect/ui-native/kit";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi } from "../../account/AccountApi";
+import { AccountApi, AccountApiError } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { firstText } from "../../firstText";
 import { nativeButtons } from "../../ui/native";
@@ -28,8 +23,8 @@ import { serif, type } from "../../ui/type";
 import { answerView, plainAnswer } from "../ask/AnswerView";
 import {
   clipText,
-  postSiteEndpoint,
   splitParagraphs,
+  streamSiteEndpoint,
 } from "../ask/AskTransport";
 
 const Turn = Schema.Struct({
@@ -145,6 +140,7 @@ const Message = UiSchema.TaggedEnum({
   DraftChanged: { text: Schema.String },
   SubmitAsk: {},
   StopAsk: {},
+  AskProgress: { answerId: Schema.String, text: Schema.String },
   Asked: {
     answerId: Schema.String,
     thread: SavedThread,
@@ -160,6 +156,8 @@ const Message = UiSchema.TaggedEnum({
   ThreadMenu: { threadId: Schema.String, item: Schema.String },
   FollowUpChanged: { text: Schema.String },
   SubmitFollowUp: { threadId: Schema.String },
+  StopFollowUp: { threadId: Schema.String },
+  FollowUpProgress: { threadId: Schema.String, text: Schema.String },
   FollowedUp: {
     threadId: Schema.String,
     turns: Schema.Array(Turn),
@@ -182,6 +180,20 @@ const Message = UiSchema.TaggedEnum({
   },
   SummariseFailed: { message: Schema.String },
 });
+
+const AskArticleResult = Schema.Union([
+  Message.cases.AskProgress,
+  Message.cases.Asked,
+  Message.cases.AskFailed,
+]);
+type AskArticleResult = typeof AskArticleResult.Type;
+
+const FollowUpResult = Schema.Union([
+  Message.cases.FollowUpProgress,
+  Message.cases.FollowedUp,
+  Message.cases.FollowUpFailed,
+]);
+type FollowUpResult = typeof FollowUpResult.Type;
 
 class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
   "ArticleAsk.load",
@@ -294,8 +306,9 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
     question: Schema.String,
     answerId: Schema.String,
   },
-  success: Schema.Union([Message.cases.Asked, Message.cases.AskFailed]),
+  success: AskArticleResult,
   mode: "switch",
+  stream: true,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -315,70 +328,84 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
         readonly paragraphs: ReadonlyArray<string>;
         readonly question: string;
         readonly answerId: string;
-      }) =>
-        Effect.gen(function* () {
-          const payload = {
-            mode: "article",
-            articleId,
-            ...(unitIndex !== null ? { unitIndex } : {}),
-            title: clipText(articleTitle, 500),
-            paragraphs,
-            selection: "",
-            paragraphIndex: null,
-            question,
-            length: "standard",
-            level: "balanced",
-            depth: "quick",
-            web: false,
-            history: [],
-          };
-          const reply = yield* postSiteEndpoint("/api/companion", payload);
-          const turns: Array<typeof Turn.Type> = [
-            { role: "assistant", content: reply.text },
-          ];
-          const saved = yield* api
-            .mutation(
-              "companionThreads:keep",
-              {
-                articleId,
-                answerId,
-                mode: "article",
-                selection: "",
-                question,
-                ...(unitIndex !== null ? { unitIndex } : {}),
-                turns,
-                ...(reply.model !== null ? { model: reply.model } : {}),
-              },
-              Schema.String,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: (id) => ({ id, saveProblem: null }),
-                onFailure: (error) => ({
-                  id: answerId,
-                  saveProblem: `Answered, but could not save this thread: ${error.message}`,
+      }) => {
+        const payload = {
+          mode: "article",
+          articleId,
+          ...(unitIndex !== null ? { unitIndex } : {}),
+          title: clipText(articleTitle, 500),
+          paragraphs,
+          selection: "",
+          paragraphIndex: null,
+          question,
+          length: "standard",
+          level: "balanced",
+          depth: "quick",
+          web: false,
+          history: [],
+        };
+        return streamSiteEndpoint("/api/companion", payload).pipe(
+          Stream.provideService(AccountSessionHost, host),
+          Stream.flatMap(
+            (update): Stream.Stream<AskArticleResult, never, never> => {
+            if (update._tag === "Progress") {
+              return Stream.succeed(
+                Message.AskProgress({
+                  answerId,
+                  text: update.text,
                 }),
+              );
+            }
+            return Stream.fromEffect(
+              Effect.gen(function* () {
+                const turns: Array<typeof Turn.Type> = [
+                  { role: "assistant", content: update.text },
+                ];
+                const saved = yield* api
+                  .mutation(
+                    "companionThreads:keep",
+                    {
+                      articleId,
+                      answerId,
+                      mode: "article",
+                      selection: "",
+                      question,
+                      ...(unitIndex !== null ? { unitIndex } : {}),
+                      turns,
+                      ...(update.model !== null ? { model: update.model } : {}),
+                    },
+                    Schema.String,
+                  )
+                  .pipe(
+                    Effect.match({
+                      onSuccess: (id) => ({ id, saveProblem: null }),
+                      onFailure: (error) => ({
+                        id: answerId,
+                        saveProblem: `Answered, but could not save this thread: ${error.message}`,
+                      }),
+                    }),
+                  );
+                return Message.Asked({
+                  answerId,
+                  thread: {
+                    _id: saved.id,
+                    mode: "article",
+                    selection: "",
+                    question,
+                    ...(unitIndex !== null ? { unitIndex } : {}),
+                    turns,
+                    ...(update.model !== null ? { model: update.model } : {}),
+                    answerId,
+                    updatedAt: Date.now(),
+                  },
+                  saveProblem: saved.saveProblem,
+                });
               }),
             );
-          return Message.Asked({
-            answerId,
-            thread: {
-              _id: saved.id,
-              mode: "article",
-              selection: "",
-              question,
-              ...(unitIndex !== null ? { unitIndex } : {}),
-              turns,
-              ...(reply.model !== null ? { model: reply.model } : {}),
-              answerId,
-              updatedAt: Date.now(),
             },
-            saveProblem: saved.saveProblem,
-          });
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
+          ),
+          Stream.catch((error: AccountApiError) =>
+            Stream.succeed(
               Message.AskFailed({
                 answerId,
                 question,
@@ -387,6 +414,7 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
             ),
           ),
         );
+      };
     }),
   );
 }
@@ -402,10 +430,12 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
       question: Schema.String,
     },
     success: Schema.Union([
+      Message.cases.FollowUpProgress,
       Message.cases.FollowedUp,
       Message.cases.FollowUpFailed,
     ]),
     mode: "switch",
+    stream: true,
   },
 ) {
   static readonly layer = this.toLayer(
@@ -424,65 +454,79 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
         readonly paragraphs: ReadonlyArray<string>;
         readonly thread: typeof SavedThread.Type;
         readonly question: string;
-      }) =>
-        Effect.gen(function* () {
-          const nextHistory: Array<typeof Turn.Type> = [
-            ...thread.turns,
-            { role: "user", content: question },
-          ];
-          const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
-            role: turn.role,
-            content: clipText(turn.content, 12_000),
-          }));
-          const payload = {
-            mode: thread.mode,
-            articleId,
-            ...(thread.unitIndex !== undefined
-              ? { unitIndex: thread.unitIndex }
-              : {}),
-            title: clipText(articleTitle, 500),
-            paragraphs,
-            selection: clipText(thread.selection, 4000),
-            paragraphIndex: thread.paragraphIndex ?? null,
-            ...askedQuestion(thread, question),
-            length: "standard",
-            level: "balanced",
-            depth: "quick",
-            web: false,
-            history: trimmedHistory,
-          };
-          const reply = yield* postSiteEndpoint("/api/companion", payload);
-          const updatedTurns: Array<typeof Turn.Type> = [
-            ...nextHistory,
-            { role: "assistant", content: reply.text },
-          ];
-          const saveProblem = yield* api
-            .mutation(
-              "companionThreads:updateTurns",
-              {
-                threadId: thread._id,
-                turns: updatedTurns,
-                ...(reply.model !== null ? { model: reply.model } : {}),
-              },
-              Schema.Unknown,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () => null,
-                onFailure: (error) =>
-                  `Answered, but could not save follow-up: ${error.message}`,
+      }) => {
+        const nextHistory: Array<typeof Turn.Type> = [
+          ...thread.turns,
+          { role: "user", content: question },
+        ];
+        const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
+          role: turn.role,
+          content: clipText(turn.content, 12_000),
+        }));
+        const payload = {
+          mode: thread.mode,
+          articleId,
+          ...(thread.unitIndex !== undefined
+            ? { unitIndex: thread.unitIndex }
+            : {}),
+          title: clipText(articleTitle, 500),
+          paragraphs,
+          selection: clipText(thread.selection, 4000),
+          paragraphIndex: thread.paragraphIndex ?? null,
+          ...askedQuestion(thread, question),
+          length: "standard",
+          level: "balanced",
+          depth: "quick",
+          web: false,
+          history: trimmedHistory,
+        };
+        return streamSiteEndpoint("/api/companion", payload).pipe(
+          Stream.provideService(AccountSessionHost, host),
+          Stream.flatMap(
+            (update): Stream.Stream<FollowUpResult, never, never> => {
+            if (update._tag === "Progress") {
+              return Stream.succeed(
+                Message.FollowUpProgress({
+                  threadId: thread._id,
+                  text: update.text,
+                }),
+              );
+            }
+            return Stream.fromEffect(
+              Effect.gen(function* () {
+                const updatedTurns: Array<typeof Turn.Type> = [
+                  ...nextHistory,
+                  { role: "assistant", content: update.text },
+                ];
+                const saveProblem = yield* api
+                  .mutation(
+                    "companionThreads:updateTurns",
+                    {
+                      threadId: thread._id,
+                      turns: updatedTurns,
+                      ...(update.model !== null ? { model: update.model } : {}),
+                    },
+                    Schema.Unknown,
+                  )
+                  .pipe(
+                    Effect.match({
+                      onSuccess: () => null,
+                      onFailure: (error) =>
+                        `Answered, but could not save follow-up: ${error.message}`,
+                    }),
+                  );
+                return Message.FollowedUp({
+                  threadId: thread._id,
+                  turns: updatedTurns,
+                  model: update.model,
+                  saveProblem,
+                });
               }),
             );
-          return Message.FollowedUp({
-            threadId: thread._id,
-            turns: updatedTurns,
-            model: reply.model,
-            saveProblem,
-          });
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
+            },
+          ),
+          Stream.catch((error: AccountApiError) =>
+            Stream.succeed(
               Message.FollowUpFailed({
                 threadId: thread._id,
                 question,
@@ -491,6 +535,7 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
             ),
           ),
         );
+      };
     }),
   );
 }
@@ -616,10 +661,13 @@ const ArticleAskView = Native.component({
     asking: Schema.Boolean,
     activeAnswerId: Schema.NullOr(Schema.String),
     waitingQuestion: Schema.NullOr(Schema.String),
+    streamingAnswer: Schema.NullOr(Schema.String),
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
     followUpDraft: Schema.String,
     followingUpId: Schema.NullOr(Schema.String),
+    followUpQuestion: Schema.NullOr(Schema.String),
+    streamingFollowUp: Schema.NullOr(Schema.String),
     followUpProblem: Schema.NullOr(Schema.String),
     deletingId: Schema.NullOr(Schema.String),
     deleteProblem: Schema.NullOr(Schema.String),
@@ -647,10 +695,13 @@ const ArticleAskView = Native.component({
       asking: false,
       activeAnswerId: null,
       waitingQuestion: null,
+      streamingAnswer: null,
       askProblem: null,
       lastFailedQuestion: null,
       followUpDraft: "",
       followingUpId: null,
+      followUpQuestion: null,
+      streamingFollowUp: null,
       followUpProblem: null,
       deletingId: null,
       deleteProblem: null,
@@ -718,6 +769,7 @@ const ArticleAskView = Native.component({
         asking: true,
         activeAnswerId: answerId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextAnswer: $.model.nextAnswer + 1,
@@ -740,11 +792,16 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             draft:
               $.model.draft.trim().length > 0
                 ? $.model.draft
                 : ($.model.waitingQuestion ?? ""),
           }).run(Command.interrupt(AskArticle)),
+    AskProgress: ($, { answerId, text }) =>
+      answerId !== $.model.activeAnswerId || !$.model.asking
+        ? $
+        : $.evolve({ streamingAnswer: text }),
     Asked: ($, { answerId, thread, saveProblem }) =>
       answerId !== $.model.activeAnswerId
         ? $
@@ -752,6 +809,7 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: saveProblem,
             lastFailedQuestion: null,
             threads: [thread, ...$.model.threads],
@@ -766,6 +824,7 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: message,
             lastFailedQuestion: question,
             draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
@@ -783,6 +842,7 @@ const ArticleAskView = Native.component({
         asking: true,
         activeAnswerId: answerId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextAnswer: $.model.nextAnswer + 1,
@@ -858,6 +918,8 @@ const ArticleAskView = Native.component({
       return $.evolve({
         followUpDraft: "",
         followingUpId: threadId,
+        followUpQuestion: question,
+        streamingFollowUp: null,
         followUpProblem: null,
       }).run(
         Keyboard.Dismiss.make().pipe(Command.asNoop),
@@ -870,9 +932,28 @@ const ArticleAskView = Native.component({
         }),
       );
     },
+    StopFollowUp: ($, { threadId }) =>
+      $.model.followingUpId !== threadId
+        ? $
+        : $.evolve({
+            followingUpId: null,
+            followUpQuestion: null,
+            streamingFollowUp: null,
+            followUpProblem: null,
+            followUpDraft:
+              $.model.followUpDraft.trim().length > 0
+                ? $.model.followUpDraft
+                : ($.model.followUpQuestion ?? ""),
+          }).run(Command.interrupt(FollowUpThread)),
+    FollowUpProgress: ($, { threadId, text }) =>
+      threadId !== $.model.followingUpId
+        ? $
+        : $.evolve({ streamingFollowUp: text }),
     FollowedUp: ($, { threadId, turns, model, saveProblem }) =>
       $.evolve({
         followingUpId: null,
+        followUpQuestion: null,
+        streamingFollowUp: null,
         followUpProblem: saveProblem,
         threads: $.model.threads.map((item) =>
           item._id === threadId
@@ -888,6 +969,8 @@ const ArticleAskView = Native.component({
     FollowUpFailed: ($, { question, message }) =>
       $.evolve({
         followingUpId: null,
+        followUpQuestion: null,
+        streamingFollowUp: null,
         followUpProblem: message,
         followUpDraft:
           $.model.followUpDraft.trim().length > 0
@@ -1057,7 +1140,14 @@ const ArticleAskView = Native.component({
                 .style(cardStyle())
                 .children(
                   title(h, model.waitingQuestion, type.rowTitle),
-                  loading(h, `Reading this ${noun}…`),
+                  model.streamingAnswer !== null &&
+                  model.streamingAnswer.trim().length > 0
+                    ? answerView(h, {
+                        id: "article-ask-streaming",
+                        text: model.streamingAnswer,
+                        lead: false,
+                      })
+                    : loading(h, `Reading this ${noun}…`),
                 ),
             !model.isBook &&
               h.view.style({ gap: 8 }).children(
@@ -1222,6 +1312,22 @@ const ArticleAskView = Native.component({
                               theme.ink,
                             ).key(`${thread._id}-turn-${index}`),
                       ),
+                      busy &&
+                        model.streamingFollowUp !== null &&
+                        model.streamingFollowUp.trim().length > 0 &&
+                        h.view
+                          .style({
+                            paddingLeft: 14,
+                            borderLeftWidth: 2,
+                            borderColor: theme.rule,
+                          })
+                          .children(
+                            answerView(h, {
+                              id: `${thread._id}-streaming`,
+                              text: model.streamingFollowUp,
+                              lead: false,
+                            }),
+                          ),
                       hairline(h),
                       h.view
                         .style({
@@ -1261,9 +1367,30 @@ const ArticleAskView = Native.component({
                             })
                             .children(
                               busy
-                                ? ActivityIndicator(h, {
-                                    props: { color: theme.muted },
+                                ? Pressable(h, {
+                                    props: {
+                                      pressedStyle: { opacity: 0.55 },
+                                    },
+                                    onPress: Message.StopFollowUp({
+                                      threadId: thread._id,
+                                    }),
                                   })
+                                    .prop("accessible", true)
+                                    .prop("role", "button")
+                                    .prop("accessibilityLabel", "Stop follow-up")
+                                    .style({
+                                      minHeight: 44,
+                                      paddingHorizontal: 6,
+                                      justifyContent: "center",
+                                    })
+                                    .children(
+                                      text(
+                                        h,
+                                        "Stop",
+                                        type.subheadline,
+                                        theme.ink,
+                                      ),
+                                    )
                                 : Pressable(h, {
                                     props: {
                                       disabled: !canFollowUp,
