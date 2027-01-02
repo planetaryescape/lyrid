@@ -1,8 +1,15 @@
+import { AppState } from "@effect/ui-native/kit";
 import { Effect, Option, Schema, Semaphore } from "effect";
 import type { AccountApi, AccountApiError } from "../account/AccountApi";
 import { Downloads } from "../downloads/Downloads";
 import { isFunction } from "../isFunction";
 import { htmlPlain, mergedNote, noteHtml } from "../features/notes/noteMarkup";
+import {
+  accountWriteSettings,
+  persistAccountWrites,
+  restoreAccountWrites,
+  type AccountWriteSettings,
+} from "./AccountWritePersistence";
 import type { CreateNote } from "./NoteMutations";
 
 type AccountApiShape = typeof AccountApi.Service;
@@ -117,7 +124,10 @@ interface QueueStore {
   readonly markIds: Map<string, Map<string, string>>;
   readonly noteIds: Map<string, Map<string, string>>;
   readonly lock: Semaphore.Semaphore;
-  retryScheduled: boolean;
+  settings: AccountWriteSettings | undefined;
+  loaded: boolean;
+  resumeRunning: boolean;
+  retryFailures: number;
 }
 
 const stores = new WeakMap<object, QueueStore>();
@@ -147,11 +157,21 @@ function storeFor(api: AccountApiShape): QueueStore {
     markIds: new Map(),
     noteIds: new Map(),
     lock: Semaphore.makeUnsafe(1),
-    retryScheduled: false,
+    settings: undefined,
+    loaded: false,
+    resumeRunning: false,
+    retryFailures: 0,
   };
   stores.set(api, made);
   return made;
 }
+
+const scopedAccountKey = (origin: string | null, account: string) => {
+  const reader = /^\d+:/.test(account)
+    ? account.slice(account.indexOf(":") + 1)
+    : account;
+  return origin === null ? reader : `${origin}|${reader}`;
+};
 
 const currentAccount = (api: AccountApiShape) =>
   Effect.gen(function* () {
@@ -163,7 +183,62 @@ const currentAccount = (api: AccountApiShape) =>
       );
       if (Option.isSome(owner)) return owner.value;
     }
-    return yield* api.account.pipe(Effect.orElseSucceed(() => null));
+    const account = yield* api.account.pipe(Effect.orElseSucceed(() => null));
+    if (account === null) return null;
+    const origin = yield* api.origin.pipe(Effect.orElseSucceed(() => null));
+    return scopedAccountKey(origin, account);
+  });
+
+const persist = (store: QueueStore, account: string) => {
+  persistAccountWrites(
+    store.settings,
+    account,
+    store.accounts.get(account) ?? [],
+    store.markIds.get(account) ?? new Map(),
+    store.noteIds.get(account) ?? new Map(),
+  );
+};
+
+const hasPending = (store: QueueStore) =>
+  Array.from(store.accounts.values()).some((ops) => ops.length > 0);
+
+const noSettings: AccountWriteSettings | undefined = undefined;
+
+const ensureLoaded = (api: AccountApiShape): Effect.Effect<QueueStore> =>
+  Effect.gen(function* () {
+    const store = storeFor(api);
+    if (!store.loaded) {
+      yield* store.lock.withPermits(1)(
+        Effect.gen(function* () {
+          if (store.loaded) return;
+          store.settings = yield* accountWriteSettings.pipe(
+            Effect.catchCause(() => Effect.succeed(noSettings)),
+          );
+          if (store.settings !== undefined) {
+            for (const restored of restoreAccountWrites(store.settings)) {
+              if (restored.operations.length > 0) {
+                store.accounts.set(restored.account, [...restored.operations]);
+              }
+              if (restored.markIds.size > 0) {
+                store.markIds.set(restored.account, new Map(restored.markIds));
+              }
+              if (restored.noteIds.size > 0) {
+                store.noteIds.set(restored.account, new Map(restored.noteIds));
+              }
+            }
+          }
+          store.loaded = true;
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              store.loaded = true;
+            }),
+          ),
+        ),
+      );
+    }
+    if (hasPending(store)) yield* startResume(api, store);
+    return store;
   });
 
 function coalesce(
@@ -246,22 +321,38 @@ function coalesce(
   return [...kept, merged];
 }
 
-function scheduleRetry(api: AccountApiShape) {
+function startResume(
+  api: AccountApiShape,
+  store: QueueStore,
+): Effect.Effect<void> {
+  if (store.resumeRunning) return Effect.void;
+  store.resumeRunning = true;
   return Effect.gen(function* () {
-    const store = storeFor(api);
-    if (store.retryScheduled) return;
-    store.retryScheduled = true;
-    yield* Effect.sleep("950 millis").pipe(
-      Effect.andThen(flushAccountWrites(api)),
-      Effect.ensuring(
-        Effect.sync(() => {
-          store.retryScheduled = false;
-        }),
-      ),
-      Effect.forkDetach,
-      Effect.asVoid,
-    );
-  });
+    while (hasPending(store)) {
+      const delay = Math.min(950 * 2 ** store.retryFailures, 8000);
+      yield* Effect.sleep(`${delay} millis`);
+      if (!hasPending(store)) break;
+      const appState = yield* AppState.get.pipe(
+        Effect.orElseSucceed(() => "active" as const),
+      );
+      if (appState !== "active") continue;
+      const pending = yield* flushAccountWrites(api).pipe(
+        Effect.orElseSucceed(() => false),
+      );
+      store.retryFailures = pending
+        ? Math.min(store.retryFailures + 1, 4)
+        : 0;
+    }
+  }).pipe(
+    Effect.ensuring(
+      Effect.suspend(() => {
+        store.resumeRunning = false;
+        return hasPending(store) ? startResume(api, store) : Effect.void;
+      }),
+    ),
+    Effect.forkDetach,
+    Effect.asVoid,
+  );
 }
 
 export const enqueueOperations = (
@@ -272,7 +363,7 @@ export const enqueueOperations = (
     if (operations.length === 0) return false;
     const account = yield* currentAccount(api);
     if (account === null) return false;
-    const store = storeFor(api);
+    const store = yield* ensureLoaded(api);
     yield* store.lock.withPermits(1)(
       Effect.sync(() => {
         const held = store.accounts.get(account) ?? [];
@@ -282,9 +373,11 @@ export const enqueueOperations = (
         }
         if (next.length === 0) store.accounts.delete(account);
         else store.accounts.set(account, next);
+        persist(store, account);
       }),
     );
-    yield* scheduleRetry(api);
+    store.retryFailures = 0;
+    yield* startResume(api, store);
     return true;
   });
 
@@ -296,7 +389,7 @@ export const cancelQueuedLocal = (
   Effect.gen(function* () {
     const account = yield* currentAccount(api);
     if (account === null) return false;
-    const store = storeFor(api);
+    const store = yield* ensureLoaded(api);
     return yield* store.lock.withPermits(1)(
       Effect.sync(() => {
         const held = store.accounts.get(account) ?? [];
@@ -308,6 +401,7 @@ export const cancelQueuedLocal = (
         if (next.length === held.length) return false;
         if (next.length === 0) store.accounts.delete(account);
         else store.accounts.set(account, next);
+        persist(store, account);
         return true;
       }),
     );
@@ -321,7 +415,7 @@ export const recolorQueuedMark = (
   Effect.gen(function* () {
     const account = yield* currentAccount(api);
     if (account === null) return false;
-    const store = storeFor(api);
+    const store = yield* ensureLoaded(api);
     return yield* store.lock.withPermits(1)(
       Effect.sync(() => {
         const held = store.accounts.get(account) ?? [];
@@ -332,6 +426,7 @@ export const recolorQueuedMark = (
         );
         if (next.every((op, index) => op === held[index])) return false;
         store.accounts.set(account, next);
+        persist(store, account);
         return true;
       }),
     );
@@ -341,21 +436,25 @@ export const resolveQueuedNote = (api: AccountApiShape, localId: string) =>
   Effect.gen(function* () {
     const account = yield* currentAccount(api);
     if (account === null) return null;
-    return storeFor(api).noteIds.get(account)?.get(localId) ?? null;
+    return (
+      (yield* ensureLoaded(api)).noteIds.get(account)?.get(localId) ?? null
+    );
   });
 
 export const resolveQueuedMark = (api: AccountApiShape, localId: string) =>
   Effect.gen(function* () {
     const account = yield* currentAccount(api);
     if (account === null) return null;
-    return storeFor(api).markIds.get(account)?.get(localId) ?? null;
+    return (
+      (yield* ensureLoaded(api)).markIds.get(account)?.get(localId) ?? null
+    );
   });
 
 export const queuedOperations = (api: AccountApiShape, scope?: WriteScope) =>
   Effect.gen(function* () {
     const account = yield* currentAccount(api);
     if (account === null) return [];
-    const held = storeFor(api).accounts.get(account) ?? [];
+    const held = (yield* ensureLoaded(api)).accounts.get(account) ?? [];
     return scope === undefined
       ? [...held]
       : held.filter(
@@ -591,9 +690,11 @@ const execute = (
   }
 };
 
-export const flushAccountWrites = (api: AccountApiShape) =>
+export const flushAccountWrites = (
+  api: AccountApiShape,
+): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    const store = storeFor(api);
+    const store = yield* ensureLoaded(api);
     yield* store.lock.withPermits(1)(
       Effect.gen(function* () {
         const account = yield* currentAccount(api);
@@ -609,26 +710,28 @@ export const flushAccountWrites = (api: AccountApiShape) =>
           );
           if (outcome._tag === "Done") {
             if (operation._tag === "MarkCreate" && outcome.value !== null) {
-              const held =
+              const ids =
                 store.markIds.get(account) ?? new Map<string, string>();
-              held.set(operation.localId, outcome.value);
-              store.markIds.set(account, held);
+              ids.set(operation.localId, outcome.value);
+              store.markIds.set(account, ids);
             }
             if (operation._tag === "NoteCreate" && outcome.value !== null) {
-              const held =
+              const ids =
                 store.noteIds.get(account) ?? new Map<string, string>();
-              held.set(operation.localId, outcome.value);
-              store.noteIds.set(account, held);
+              ids.set(operation.localId, outcome.value);
+              store.noteIds.set(account, ids);
             }
             remaining = remaining.filter((op) => op.id !== operation.id);
             if (remaining.length === 0) store.accounts.delete(account);
             else store.accounts.set(account, remaining);
+            persist(store, account);
             continue;
           }
           if (transient(outcome.error)) break;
           remaining = remaining.filter((op) => op.id !== operation.id);
           if (remaining.length === 0) store.accounts.delete(account);
           else store.accounts.set(account, remaining);
+          persist(store, account);
         }
       }),
     );
