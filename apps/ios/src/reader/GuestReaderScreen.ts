@@ -37,8 +37,19 @@ import {
   LoadGuestDocument,
   marksByParagraph,
 } from "./GuestReaderCommand";
-import { MarginNoteEvents, MarginNoteTarget } from "./MarginNoteCommand";
+import {
+  highlightResultFields,
+  MarginNoteEvents,
+  MarginNoteTarget,
+  SetParagraphHighlight,
+} from "./MarginNoteCommand";
 import { MarginNoteEditor } from "./MarginNoteEditor";
+import {
+  highlightColorLabel,
+  HighlightKind,
+  highlightPalette,
+} from "./HighlightPalette";
+import { guestMarksInRange } from "../library/GuestHighlightEdit";
 import { isValidUtf16Range, ParagraphView, SafeLinkUrl } from "./ParagraphView";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -157,6 +168,9 @@ const Model = Schema.Struct({
   pendingSyncRevision: Schema.NullOr(NonNegativeInt),
   pendingFailureCheck: Schema.Boolean,
   selection: Schema.NullOr(ActiveSelection),
+  selectionBusy: Schema.Boolean,
+  selectionProblem: Schema.NullOr(Schema.String),
+  selectionClear: NonNegativeInt,
   margin: Schema.NullOr(OpenMarginSheet),
   nextMarginMountVersion: NonNegativeInt,
   appearance: ReadingAppearance,
@@ -193,6 +207,9 @@ const Message = UiSchema.TaggedEnum({
   },
   SelectionOpenMarginPressed: {},
   SelectionCleared: {},
+  SelectionMarked: { kind: HighlightKind, color: Schema.String },
+  SelectionRemoved: { kind: HighlightKind },
+  ...highlightResultFields,
   LinkActivated: {
     storyId: StoryId,
     textVersion: NonNegativeInt,
@@ -291,6 +308,8 @@ function startStorySwitch($: ReaderUpdate, nextStoryId: StoryId) {
     loadState: ReaderLoadState.Loading(),
     ...nextLoadFields(attemptId),
     selection: null,
+    selectionBusy: false,
+    selectionProblem: null,
     margin: null,
   };
   return applyModelWithGuard($, nextModel).run(
@@ -397,6 +416,26 @@ function currentLoadedDocument(
     : undefined;
 }
 
+function currentSelection(model: ReaderModel):
+  | {
+      readonly document: GuestStoryDocument;
+      readonly selection: ActiveSelection;
+    }
+  | undefined {
+  const document = currentLoadedDocument(model);
+  const selection = model.selection;
+  if (
+    document === undefined ||
+    selection === null ||
+    !sameStoryId(selection.storyId, document.id) ||
+    selection.textVersion !== document.generation ||
+    selection.paragraphIndex >= document.paragraphs.length
+  ) {
+    return undefined;
+  }
+  return { document, selection };
+}
+
 const watchReadingLibrary = Subscription.make(
   "guest-reader-library-changes",
   Stream.unwrap(
@@ -450,6 +489,7 @@ function renderParagraphContent(
   marksMap: ReadonlyMap<number, ReadonlyArray<PassageInk>>,
   appearance: ReadingAppearance,
   ink: string,
+  clearSelection: number,
 ) {
   const style = readingParagraphStyle(appearance);
   const { fontSize } = style;
@@ -467,6 +507,7 @@ function renderParagraphContent(
       marks,
       wash: document.marks.has(index),
       ...style,
+      ...(clearSelection > 0 ? { clearSelection } : {}),
       accessibilityHint: "Double-tap to open margin note",
     },
     onOpenMargin: (event) =>
@@ -614,6 +655,7 @@ function renderRow(
   marksMap: ReadonlyMap<number, ReadonlyArray<PassageInk>>,
   appearance: ReadingAppearance,
   ink: string,
+  clearSelection: number,
 ) {
   if (row.length === 1) {
     const index = row[0];
@@ -621,7 +663,15 @@ function renderRow(
     return h.view
       .style({ paddingBottom: 18, gap: 10 })
       .children(
-        renderParagraphContent(h, document, index, marksMap, appearance, ink),
+        renderParagraphContent(
+          h,
+          document,
+          index,
+          marksMap,
+          appearance,
+          ink,
+          clearSelection,
+        ),
         renderMarginIndicator(h, document, index),
       );
   }
@@ -656,6 +706,7 @@ function renderRow(
                 marksMap,
                 appearance,
                 ink,
+                clearSelection,
               ),
             ),
         ),
@@ -668,6 +719,8 @@ function renderSelectionBar(
   h: Native.H<ReaderMessage>,
   document: GuestStoryDocument,
   selection: ActiveSelection | null,
+  busy: boolean,
+  problem: string | null,
 ) {
   if (
     selection === null ||
@@ -684,6 +737,51 @@ function renderSelectionBar(
     selection.start,
     selection.start + selection.length,
   );
+  const kindRow = (kind: HighlightKind, title: string) => {
+    const marked =
+      guestMarksInRange(
+        document.ink,
+        selection.paragraphIndex,
+        selection.start,
+        selection.length,
+        kind,
+      ).length > 0;
+    return h.view
+      .style({
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 8,
+      })
+      .children(
+        h.text
+          .style({ color: "#5e6659", fontSize: 13, fontWeight: "600" })
+          .children(title),
+        ...highlightPalette(kind).map((color) =>
+          Button(h, {
+            props: {
+              label: highlightColorLabel(color),
+              bezel: "plain",
+              tint: PAPER_INK,
+              disabled: busy,
+              accessibilityLabel: `${title} ${color}`,
+            },
+            onActivate: Message.SelectionMarked({ kind, color }),
+          }).prop("testID", `guest-reader-selection-${kind}-${color}`),
+        ),
+        marked &&
+          Button(h, {
+            props: {
+              label: `Remove ${kind}`,
+              bezel: "plain",
+              tint: PAPER_INK,
+              disabled: busy,
+              accessibilityLabel: `Remove ${kind}`,
+            },
+            onActivate: Message.SelectionRemoved({ kind }),
+          }).prop("testID", `guest-reader-selection-remove-${kind}`),
+      );
+  };
   return h.view
     .prop("testID", "guest-reader-selection-bar")
     .style({
@@ -705,6 +803,8 @@ function renderSelectionBar(
           minHeight: 40,
         })
         .children(excerpt),
+      kindRow("highlight", "Highlight"),
+      kindRow("underline", "Underline"),
       h.view
         .style({
           flexDirection: "row",
@@ -730,6 +830,12 @@ function renderSelectionBar(
             onActivate: Message.SelectionCleared(),
           }).prop("testID", "guest-reader-selection-clear"),
         ),
+      problem !== null &&
+        h.text
+          .prop("testID", "guest-reader-selection-problem")
+          .prop("role", "alert")
+          .style({ color: "#8c2d19", fontSize: 14 })
+          .children(problem),
     );
 }
 
@@ -797,6 +903,9 @@ export const GuestReaderScreen = ReaderDefinition.make({
       pendingSyncRevision: null,
       pendingFailureCheck: false,
       selection: null,
+      selectionBusy: false,
+      selectionProblem: null,
+      selectionClear: 0,
       margin: null,
       nextMarginMountVersion: 1,
       appearance: DEFAULT_READING_APPEARANCE,
@@ -930,6 +1039,7 @@ export const GuestReaderScreen = ReaderDefinition.make({
       $,
       { storyId, textVersion, paragraphIndex, start, length },
     ) => {
+      if ($.model.selectionBusy) return $;
       const document = currentLoadedDocument($.model);
       if (
         document === undefined ||
@@ -946,7 +1056,9 @@ export const GuestReaderScreen = ReaderDefinition.make({
         return $;
       }
       if (length === 0) {
-        return $.model.selection === null ? $ : $.evolve({ selection: null });
+        return $.model.selection === null && $.model.selectionProblem === null
+          ? $
+          : $.evolve({ selection: null, selectionProblem: null });
       }
       return $.evolve({
         selection: {
@@ -956,24 +1068,74 @@ export const GuestReaderScreen = ReaderDefinition.make({
           start,
           length,
         },
+        selectionProblem: null,
       });
     },
     SelectionOpenMarginPressed: ($) => {
-      const document = currentLoadedDocument($.model);
-      const selection = $.model.selection;
-      if (
-        document === undefined ||
-        selection === null ||
-        !sameStoryId(selection.storyId, document.id) ||
-        selection.textVersion !== document.generation ||
-        selection.paragraphIndex >= document.paragraphs.length
-      ) {
-        return $;
-      }
-      return openMarginTarget($, document.id, selection.paragraphIndex);
+      const target = currentSelection($.model);
+      if (target === undefined) return $;
+      const { document, selection } = target;
+      return openMarginTarget($, document.id, selection.paragraphIndex).evolve({
+        selection: null,
+        selectionProblem: null,
+        selectionClear: $.model.selectionClear + 1,
+      });
     },
     SelectionCleared: ($) =>
-      $.model.selection === null ? $ : $.evolve({ selection: null }),
+      $.model.selection === null && $.model.selectionProblem === null
+        ? $
+        : $.evolve({
+            selection: null,
+            selectionProblem: null,
+            selectionClear: $.model.selectionClear + 1,
+          }),
+    SelectionMarked: ($, { kind, color }) => {
+      if ($.model.selectionBusy) return $;
+      const target = currentSelection($.model);
+      if (target === undefined) return $;
+      const { document, selection } = target;
+      return $.evolve({ selectionBusy: true, selectionProblem: null }).run(
+        SetParagraphHighlight.make({
+          storyId: document.id,
+          paragraphIndex: selection.paragraphIndex,
+          expectedGeneration: document.generation,
+          on: true,
+          kind,
+          color,
+          start: selection.start,
+          length: selection.length,
+        }),
+      );
+    },
+    SelectionRemoved: ($, { kind }) => {
+      if ($.model.selectionBusy) return $;
+      const target = currentSelection($.model);
+      if (target === undefined) return $;
+      const { document, selection } = target;
+      return $.evolve({ selectionBusy: true, selectionProblem: null }).run(
+        SetParagraphHighlight.make({
+          storyId: document.id,
+          paragraphIndex: selection.paragraphIndex,
+          expectedGeneration: document.generation,
+          on: false,
+          kind,
+          start: selection.start,
+          length: selection.length,
+        }),
+      );
+    },
+    HighlightSaved: ($) =>
+      $.evolve({
+        selection: null,
+        selectionBusy: false,
+        selectionProblem: null,
+        selectionClear: $.model.selectionClear + 1,
+      }),
+    HighlightFailed: ($) =>
+      $.evolve({
+        selectionBusy: false,
+        selectionProblem: "Couldn't save the highlight. Try again.",
+      }).run(announce("Couldn't save the highlight. Try again.")),
     LinkActivated: ($, { storyId, textVersion, paragraphIndex, url }) => {
       const document = currentLoadedDocument($.model);
       if (
@@ -1518,12 +1680,19 @@ export const GuestReaderScreen = ReaderDefinition.make({
                                   marksMap,
                                   model.appearance,
                                   ink,
+                                  model.selectionClear,
                                 ),
                               );
                           }),
                         ),
                   }),
-              renderSelectionBar(h, document, model.selection),
+              renderSelectionBar(
+                h,
+                document,
+                model.selection,
+                model.selectionBusy,
+                model.selectionProblem,
+              ),
             );
           },
         }),

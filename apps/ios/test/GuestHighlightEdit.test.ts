@@ -3,7 +3,10 @@ import { inspect } from "node:util";
 import { expect, it } from "@effect/vitest";
 import { Effect, Result, Schema, Struct } from "effect";
 import {
+  applyGuestMark,
+  guestMarksInRange,
   GuestHighlightRejected,
+  removeGuestMark,
   setGuestParagraphHighlight,
 } from "../src/library/GuestHighlightEdit";
 import { decodeStory, encodeStoryJson, Story } from "../src/story/StoryCodec";
@@ -140,6 +143,122 @@ it("keeps adjacent table cells independent and accepts an explicitly unseparated
   );
   expect(edited.marks).toEqual(new Set([5]));
   expect(edited.looks).toBe(story.looks);
+});
+
+it("applies, recolours and removes a selected word mark without touching other marks", () => {
+  const story = guestWith({ ink: [] });
+  const marked = Result.getOrThrow(
+    applyGuestMark(story, {
+      paragraphIndex: 2,
+      start: 0,
+      length: 1,
+      kind: "highlight",
+      color: "blue",
+    }),
+  );
+  expect(marked).not.toBe(story);
+  expect(marked.ink?.size).toBe(1);
+  const created = Array.from(marked.ink?.values() ?? [])[0];
+  expect(created).toMatchObject({
+    paragraph: 2,
+    text: "a",
+    offset: 0,
+    kind: "highlight",
+    color: "blue",
+    imported: false,
+  });
+  expect(marked.paragraphs).toBe(story.paragraphs);
+  expect(marked.notes).toBe(story.notes);
+  expect(marked.marks).toBe(story.marks);
+  expect(
+    Array.from(guestMarksInRange(marked.ink, 2, 0, 1, "highlight")),
+  ).toHaveLength(1);
+
+  const recoloured = Result.getOrThrow(
+    applyGuestMark(marked, {
+      paragraphIndex: 2,
+      start: 0,
+      length: 1,
+      kind: "highlight",
+      color: "yellow",
+    }),
+  );
+  expect(recoloured.ink?.size).toBe(1);
+  expect(Array.from(recoloured.ink?.values() ?? [])[0]?.color).toBe("yellow");
+  expect(
+    Result.getOrThrow(
+      applyGuestMark(recoloured, {
+        paragraphIndex: 2,
+        start: 0,
+        length: 1,
+        kind: "highlight",
+        color: "yellow",
+      }),
+    ),
+  ).toBe(recoloured);
+
+  const underlined = Result.getOrThrow(
+    applyGuestMark(recoloured, {
+      paragraphIndex: 2,
+      start: 0,
+      length: 1,
+      kind: "underline",
+      color: "cobalt",
+    }),
+  );
+  expect(underlined.ink?.size).toBe(2);
+  const removed = Result.getOrThrow(
+    removeGuestMark(underlined, {
+      paragraphIndex: 2,
+      start: 0,
+      length: 1,
+      kind: "highlight",
+    }),
+  );
+  expect(removed.ink?.size).toBe(1);
+  expect(Array.from(removed.ink?.values() ?? [])[0]?.kind).toBe("underline");
+});
+
+it.each<{ kind: "highlight" | "underline"; color: string }>([
+  { kind: "highlight", color: "cobalt" },
+  { kind: "underline", color: "yellow" },
+  { kind: "highlight", color: "purple" },
+])(
+  "rejects a colour that does not fit the mark kind ($kind $color)",
+  ({ kind, color }) => {
+    const result = applyGuestMark(guest, {
+      paragraphIndex: 0,
+      start: 0,
+      length: 4,
+      kind,
+      color,
+    });
+    expect(result).toEqual(
+      Result.fail(new GuestHighlightRejected({ reason: "invalid_span" })),
+    );
+  },
+);
+
+it("rejects marks with empty, out of bounds or surrogate-splitting ranges", () => {
+  const text = guest.paragraphs[0] ?? "";
+  const emoji = text.indexOf("👋");
+  for (const range of [
+    { start: 0, length: 0 },
+    { start: 0, length: 99 },
+    { start: emoji + 1, length: 1 },
+    { start: emoji, length: 1 },
+  ]) {
+    expect(
+      applyGuestMark(guest, {
+        paragraphIndex: 0,
+        ...range,
+        kind: "highlight",
+        color: "blue",
+      }),
+    ).toEqual(
+      Result.fail(new GuestHighlightRejected({ reason: "invalid_span" })),
+    );
+  }
 });
 
 it.effect(

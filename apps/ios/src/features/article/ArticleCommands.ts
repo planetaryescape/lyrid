@@ -418,9 +418,12 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
                   write("highlights:create", {
                     articleId,
                     kind: change.kind,
+                    ...(change.color === undefined
+                      ? {}
+                      : { color: change.color }),
                     text: passage.text,
                     paragraphIndex: passage.paragraphIndex,
-                    occurrence: 0,
+                    occurrence: passage.occurrence ?? 0,
                     clientKey: uuid(),
                     unitIndex: unit,
                   }),
@@ -428,6 +431,13 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
               case "Clear":
                 return Effect.forEach(change.highlightIds, (highlightId) =>
                   write("highlights:remove", { highlightId }),
+                );
+              case "Recolor":
+                return Effect.forEach(change.highlightIds, (highlightId) =>
+                  write("highlights:setColor", {
+                    highlightId,
+                    color: change.color,
+                  }),
                 );
               case "Note":
                 return write("userNotes:create", {
@@ -463,7 +473,9 @@ export class ChangeArticle extends Command.Service<ChangeArticle>()(
             Effect.andThen(
               Effect.all({
                 marks:
-                  change._tag === "Mark" || change._tag === "Clear"
+                  change._tag === "Mark" ||
+                  change._tag === "Clear" ||
+                  change._tag === "Recolor"
                     ? marks.pipe(Effect.orElseSucceed(() => null))
                     : Effect.succeed(null),
                 notes:

@@ -96,6 +96,10 @@ export const SignInSubmission = UiSchema.TaggedEnum({
   TwoFactorBackupCode: {
     code: Schema.Redacted(Schema.String),
   },
+  BrowserPasskeyHandoff: {
+    code: Schema.Redacted(Schema.String),
+    verifier: Schema.Redacted(Schema.String),
+  },
 });
 
 export const SignInFailureReason = Schema.Literals([
@@ -112,6 +116,9 @@ export const SignInFailureReason = Schema.Literals([
   "server_changed",
   "interrupted",
   "storage",
+  "passkey",
+  "passkey_unavailable",
+  "handoff_disabled",
 ]);
 export type SignInFailureReason = typeof SignInFailureReason.Type;
 
@@ -197,10 +204,13 @@ function classifySignInError(
             }),
           ),
           Match.when("invalid_handoff", () =>
-            SignInResult.Failed({ reason: "service", challengeActive: false }),
+            SignInResult.Failed({ reason: "passkey", challengeActive: false }),
           ),
           Match.when("handoff_disabled", () =>
-            SignInResult.Failed({ reason: "service", challengeActive: false }),
+            SignInResult.Failed({
+              reason: "handoff_disabled",
+              challengeActive: false,
+            }),
           ),
           Match.exhaustive,
         ),
@@ -281,6 +291,11 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
           TwoFactorBackupCode: ({ code }): SignInInput => ({
             _tag: "TwoFactorBackupCode",
             code,
+          }),
+          BrowserPasskeyHandoff: ({ code, verifier }): SignInInput => ({
+            _tag: "BrowserPasskeyHandoff",
+            code,
+            verifier,
           }),
         });
         return yield* session.signIn(input).pipe(
@@ -399,4 +414,9 @@ export const signInFailureText: Readonly<Record<SignInFailureReason, string>> =
       "The selected server changed before sign-in finished. Try again.",
     interrupted: "Sign-in was interrupted before it finished. Try again.",
     storage: "Could not update your sign-in session on this device. Try again.",
+    passkey: "Passkey sign-in didn’t finish. Try again or use your password.",
+    passkey_unavailable:
+      "This build can’t sign in with a passkey. Use your email and password instead.",
+    handoff_disabled:
+      "Browser passkey sign-in is disabled on this server. Use your email and password instead.",
   };

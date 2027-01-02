@@ -91,9 +91,96 @@ const Message = UiSchema.TaggedEnum({
   Leave: {},
   ChooseServer: {},
   OpenPrivacy: {},
+  Passkey: {},
+  PasskeyCode: {
+    code: Schema.Redacted(Schema.String),
+    verifier: Schema.Redacted(Schema.String),
+  },
+  PasskeyCancelled: {},
+  PasskeyFailed: { reason: Schema.Literals(["unavailable", "failed"]) },
   ...signInResultFields,
   ...cancelTwoFactorResultFields,
 });
+
+const NATIVE_PASSKEY_MODULE = "LyridPasskeySession";
+
+const NativePasskeyAuthenticate = Schema.declare(
+  (
+    value,
+  ): value is (requestId: string, serverOrigin: string) => Promise<unknown> =>
+    typeof value === "function",
+);
+const NativePasskeyCancel = Schema.declare(
+  (value): value is (requestId: string) => Promise<unknown> =>
+    typeof value === "function",
+);
+const isNativePasskeySession = Schema.is(
+  Schema.Struct({
+    authenticate: NativePasskeyAuthenticate,
+    cancelRequest: NativePasskeyCancel,
+  }),
+);
+const decodePasskeyResult = Schema.decodeUnknownOption(
+  Schema.Struct({ code: Schema.String, verifier: Schema.String }),
+);
+const NativePasskeyFailure = Schema.Literals([
+  "cancelled",
+  "unavailable",
+  "invalid",
+  "failed",
+]);
+const decodePasskeyFailure = Schema.decodeUnknownOption(
+  Schema.Struct({ code: NativePasskeyFailure }),
+);
+
+let nextPasskeyRequest = 0;
+
+const RequestPasskey = Command.make(
+  "SignIn.passkey",
+  { args: { serverOrigin: Schema.Redacted(Schema.String) } },
+  ({ serverOrigin }) =>
+    Effect.gen(function* () {
+      const device = yield* Native.Device;
+      const native: unknown =
+        device.os === "ios" ? device.module(NATIVE_PASSKEY_MODULE) : undefined;
+      if (!isNativePasskeySession(native)) {
+        return Message.PasskeyFailed({ reason: "unavailable" });
+      }
+      nextPasskeyRequest += 1;
+      const requestId = `passkey-${nextPasskeyRequest}`;
+      yield* Effect.acquireRelease(Effect.void, () =>
+        Effect.promise(() =>
+          native.cancelRequest(requestId).catch(() => undefined),
+        ),
+      );
+      return yield* Effect.tryPromise({
+        try: () => native.authenticate(requestId, Redacted.value(serverOrigin)),
+        catch: (raw): typeof NativePasskeyFailure.Type => {
+          const decoded = decodePasskeyFailure(raw);
+          return Option.isSome(decoded) ? decoded.value.code : "failed";
+        },
+      }).pipe(
+        Effect.map((raw) => {
+          const decoded = decodePasskeyResult(raw);
+          return Option.isSome(decoded)
+            ? Message.PasskeyCode({
+                code: Redacted.make(decoded.value.code),
+                verifier: Redacted.make(decoded.value.verifier),
+              })
+            : Message.PasskeyFailed({ reason: "failed" });
+        }),
+        Effect.catch((code) =>
+          Effect.succeed(
+            code === "cancelled"
+              ? Message.PasskeyCancelled()
+              : Message.PasskeyFailed({
+                  reason: code === "unavailable" ? "unavailable" : "failed",
+                }),
+          ),
+        ),
+      );
+    }),
+);
 
 const Model = Schema.Struct({
   server: Schema.NullOr(SignInServerSnapshot),
@@ -311,7 +398,12 @@ export const SignInScreen = Native.component({
           ...CLEARED_CREDENTIALS,
           status: nextStatus,
         });
-        return serverChanged ? next.run(Command.interrupt(SubmitSignIn)) : next;
+        return serverChanged
+          ? next.run(
+              Command.interrupt(SubmitSignIn),
+              Command.interrupt(RequestPasskey),
+            )
+          : next;
       }
       if (isBusyStatus($.model.status)) {
         return $.evolve({ server: snapshot });
@@ -380,6 +472,50 @@ export const SignInScreen = Native.component({
         return $;
       }
       return $.run(FocusPassword.make());
+    },
+    Passkey: ($) => {
+      const server = $.model.server;
+      if (
+        server === null ||
+        $.model.step !== "Password" ||
+        isBusyStatus($.model.status) ||
+        $.model.status._tag === "SignedIn"
+      ) {
+        return $;
+      }
+      return $.evolve({ status: Status.Submitting() })
+        .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
+        .run(
+          RequestPasskey.make({
+            serverOrigin: Redacted.make(Redacted.value(server.serverOrigin)),
+          }),
+        );
+    },
+    PasskeyCode: ($, { code, verifier }) => {
+      if ($.model.status._tag !== "Submitting" || $.model.server === null) {
+        return $;
+      }
+      return $.run(
+        SubmitSignIn.make({
+          expectedServerBinding: $.model.server.serverBinding,
+          submission: SignInSubmission.BrowserPasskeyHandoff({
+            code,
+            verifier,
+          }),
+        }),
+      );
+    },
+    PasskeyCancelled: ($) =>
+      $.model.status._tag === "Submitting"
+        ? $.evolve({ status: Status.Idle() })
+        : $,
+    PasskeyFailed: ($, { reason }) => {
+      if ($.model.status._tag !== "Submitting") return $;
+      const failure =
+        reason === "unavailable" ? "passkey_unavailable" : "passkey";
+      return $.evolve({
+        status: Status.Failed({ reason: failure }),
+      }).run(announce(signInFailureText[failure]));
     },
     Submit: ($) => {
       const pending = pendingSubmission($.model);
@@ -492,6 +628,7 @@ export const SignInScreen = Native.component({
           status: Status.Cancelled(),
         })
           .run(Command.interrupt(SubmitSignIn))
+          .run(Command.interrupt(RequestPasskey))
           .run(Keyboard.Dismiss.make().pipe(Command.asNoop))
           .run(Router.Back.make().pipe(Command.asNoop));
       }
@@ -697,6 +834,19 @@ export const SignInScreen = Native.component({
                     : "Change server",
                   onPress: Message.ChooseServer(),
                 }).prop("testID", "sign-in-change-server"),
+              !isSignedIn &&
+                model.step === "Password" &&
+                model.server !== null &&
+                h.view.style({ gap: 12 }).children(
+                  filledButton(h, {
+                    label: "Continue with a passkey",
+                    disabled: isBusy,
+                    onPress: Message.Passkey(),
+                  })
+                    .prop("testID", "sign-in-passkey")
+                    .style({ alignSelf: "stretch" }),
+                  note("Or sign in with your email and password below."),
+                ),
               !isSignedIn &&
                 model.step === "Password" &&
                 h.view.style({ gap: 8 }).children(

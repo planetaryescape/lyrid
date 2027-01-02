@@ -27,6 +27,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     "indented",
     "dropCap",
     "dropLines",
+    "clearSelection",
     "selectable",
     "accessibilityLabel",
     "accessibilityHint",
@@ -51,6 +52,7 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
   private var wasInWindow = false
   private var isUpdatingContent = false
   private var lastEmittedSelection: NSRange?
+  private var lastClearSelection = 0
   private var measuredHeight: CGFloat = 0
   private var lastMeasuredWidth: CGFloat = 0
   private var needsHeightRemeasure = true
@@ -153,6 +155,9 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
     let nextSelectable = Self.parseBool(props["selectable"]) ?? true
     let nextAccessibilityLabel = props["accessibilityLabel"] as? String
     let nextAccessibilityHint = props["accessibilityHint"] as? String
+    let nextClearSelection = max(0, Self.parseInt(props["clearSelection"]) ?? 0)
+    let clearSelectionRequested = nextClearSelection != lastClearSelection
+    lastClearSelection = nextClearSelection
 
     let textChanged = !nextConfig.text.utf16.elementsEqual(config.text.utf16)
     var contentChanged =
@@ -171,8 +176,8 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
       contentChanged = contentChanged || !nextMarker.utf16.elementsEqual(marker.utf16)
     }
     let preserveSelection =
-      !identityChanged && !contentChanged && isSelectableEnabled && nextSelectable
-      && (textView?.selectedRange.length ?? 0) > 0
+      !clearSelectionRequested && !identityChanged && !contentChanged && isSelectableEnabled
+      && nextSelectable && (textView?.selectedRange.length ?? 0) > 0
     let visualChanged = nextConfig != config || contentChanged
     let accessibilityChanged =
       nextAccessibilityLabel != customAccessibilityLabel
@@ -195,6 +200,16 @@ public final class LyridParagraphView: UIView, EffectUIHostedView, UITextViewDel
         isUpdatingContent = false
         lastEmittedSelection = nil
       }
+    }
+
+    if clearSelectionRequested, let textView {
+      if textView.isFirstResponder {
+        textView.resignFirstResponder()
+      }
+      isUpdatingContent = true
+      textView.selectedRange = NSRange(location: 0, length: 0)
+      isUpdatingContent = false
+      lastEmittedSelection = nil
     }
 
     if identityChanged || (visualChanged && !preserveSelection) {

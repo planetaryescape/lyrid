@@ -93,6 +93,7 @@ const makeServer = (
   originInput: string = DEFAULT_SERVER_ORIGIN,
   options: {
     readonly password?: boolean;
+    readonly passkey?: boolean;
     readonly authBaseUrl?: string;
     readonly convexUrl?: string;
     readonly convexSiteUrl?: string;
@@ -108,7 +109,7 @@ const makeServer = (
           options.convexSiteUrl ?? "https://fixture-reader.convex.site",
         capabilities: {
           password: options.password ?? true,
-          passkey: false,
+          passkey: options.passkey ?? false,
           twoFactor: true,
           browserPasskeySignIn: false,
           convexJwt: true,
@@ -185,10 +186,25 @@ function screenLayer(
     readonly expectedServerBinding: Redacted.Redacted<string>;
     readonly submission: typeof SignInSubmission.Type;
   }) => Effect.Effect<typeof SignInResult.Type>,
+  module?: (name: string, base: Native.Device) => unknown,
 ) {
+  const baseDevice = TestDevice.layer("ios");
+  const deviceLayer =
+    module === undefined
+      ? baseDevice
+      : Layer.effect(
+          Native.Device,
+          Effect.map(Native.Device, (base): Native.Device => ({
+            os: base.os,
+            on: base.on,
+            blur: base.blur,
+            color: base.color,
+            module: (name) => module(name, base),
+          })),
+        ).pipe(Layer.provideMerge(baseDevice));
   return Layer.mergeAll(
     TestHost.layer(),
-    TestDevice.layer("ios"),
+    deviceLayer,
     NativeRouter.layer({ routes: TestRoute, prefixes: ["lyrid-effect://"] }),
     sessionLayer,
     SubmitSignIn.toLayer(submit),
@@ -312,6 +328,81 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
+    "signs in with a browser passkey handoff and keeps the code out of logs",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer("https://passkey.example.test", {
+          passkey: true,
+        });
+        const harness = yield* makeSessionHarness({
+          _tag: "SignedOut",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+        const seen = yield* Ref.make<
+          ReadonlyArray<typeof SignInSubmission.Type>
+        >([]);
+        const requests: Array<string> = [];
+        const code = "passkey-code-0123456789abcdef0123456789";
+        const verifier = "passkey-verifier-0123456789abcdef0123456";
+        const deviceModule = (name: string, base: Native.Device): unknown =>
+          name === "LyridPasskeySession"
+            ? {
+                authenticate: (requestId: string, origin: string) => {
+                  requests.push(`${requestId}:${origin}`);
+                  return Promise.resolve({ code, verifier });
+                },
+                cancelRequest: () => Promise.resolve(),
+              }
+            : base.module(name);
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(SignInScreen, {});
+          yield* play.expect(Locator.testId("sign-in-passkey")).toExist();
+          yield* play.fire(Locator.testId("sign-in-passkey"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Signed in.");
+          const submissions = yield* Ref.get(seen);
+          expect(submissions).toHaveLength(1);
+          const submission = submissions[0];
+          expect(submission?._tag).toBe("BrowserPasskeyHandoff");
+          if (submission?._tag === "BrowserPasskeyHandoff") {
+            expect(secret(submission.code)).toBe(code);
+            expect(secret(submission.verifier)).toBe(verifier);
+          }
+          expect(requests).toHaveLength(1);
+          expect(requests[0]).toContain("https://passkey.example.test");
+          const log = JSON.stringify({
+            app: play.root.log(),
+            device: yield* TestDevice.TestDevice.pipe(
+              Effect.flatMap((device) => Effect.sync(() => device.log())),
+            ),
+          });
+          expect(log).not.toContain(code);
+          expect(log).not.toContain(verifier);
+          expect(log).not.toContain("passkey.example.test");
+        }).pipe(
+          Effect.provide(
+            screenLayer(
+              harness.layer,
+              ({ expectedServerBinding, submission }) =>
+                Ref.update(seen, (prev) => [...prev, submission]).pipe(
+                  Effect.as(
+                    SignInResult.SignedIn({
+                      serverBinding: expectedServerBinding,
+                    }),
+                  ),
+                ),
+              deviceModule,
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "completes password -> TOTP -> recovery continuation and clears secrets between steps",
     () =>
       Effect.gen(function* () {
@@ -416,6 +507,11 @@ describe("SignInScreen", () => {
                       TwoFactorBackupCode: () =>
                         SignInResult.SignedIn({
                           serverBinding: expectedServerBinding,
+                        }),
+                      BrowserPasskeyHandoff: () =>
+                        SignInResult.Failed({
+                          reason: "passkey",
+                          challengeActive: false,
                         }),
                     }),
                   ),

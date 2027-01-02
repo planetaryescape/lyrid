@@ -172,6 +172,162 @@ it.effect("shows the reader with its map, margin, style and menu", () =>
   }).pipe(Effect.provide(platform), Effect.scoped),
 );
 
+it.effect(
+  "marks, recolours and removes a selected passage in an account article",
+  () =>
+    Effect.gen(function* () {
+      const calls: Array<{
+        readonly path: string;
+        readonly args: Readonly<Record<string, unknown>>;
+      }> = [];
+      let marks: ReadonlyArray<{
+        readonly _id: string;
+        readonly text: string;
+        readonly kind: "highlight" | "underline";
+        readonly paragraphIndex: number;
+        readonly occurrence: number;
+        readonly color: string;
+      }> = [];
+      let nextId = 0;
+      const textArg = (args: Readonly<Record<string, unknown>>, key: string) =>
+        typeof args[key] === "string" ? args[key] : undefined;
+      const numberArg = (
+        args: Readonly<Record<string, unknown>>,
+        key: string,
+      ) => (typeof args[key] === "number" ? args[key] : undefined);
+      const selectionApi: typeof AccountApi.Service = {
+        ...api,
+        query: (path, args, result) =>
+          path === "highlights:listByArticle"
+            ? Effect.suspend(() =>
+                Schema.decodeEffect(result)(marks).pipe(Effect.orDie),
+              )
+            : api.query(path, args, result),
+        mutation: (path, args, result) =>
+          Effect.sync(() => {
+            calls.push({ path, args });
+            if (path === "highlights:create") {
+              const kind = textArg(args, "kind");
+              const text = textArg(args, "text");
+              const color = textArg(args, "color");
+              const paragraphIndex = numberArg(args, "paragraphIndex");
+              const occurrence = numberArg(args, "occurrence");
+              if (
+                (kind === "highlight" || kind === "underline") &&
+                text !== undefined &&
+                color !== undefined &&
+                paragraphIndex !== undefined &&
+                occurrence !== undefined
+              ) {
+                nextId += 1;
+                marks = [
+                  ...marks,
+                  {
+                    _id: `h${nextId}`,
+                    text,
+                    kind,
+                    paragraphIndex,
+                    occurrence,
+                    color,
+                  },
+                ];
+              }
+            } else if (path === "highlights:setColor") {
+              const id = textArg(args, "highlightId");
+              const color = textArg(args, "color");
+              marks = marks.map((mark) =>
+                mark._id === id && color !== undefined
+                  ? { ...mark, color }
+                  : mark,
+              );
+            } else if (path === "highlights:remove") {
+              const id = textArg(args, "highlightId");
+              marks = marks.filter((mark) => mark._id !== id);
+            }
+            return null;
+          }).pipe(
+            Effect.andThen(Schema.decodeEffect(result)(null)),
+            Effect.orDie,
+          ),
+      };
+
+      yield* Effect.gen(function* () {
+        const play = yield* Play.make(ArticleScreen, {
+          articleId: "article",
+          canGoBack: true,
+          active: true,
+        });
+        yield* TestHost.settle;
+        const paragraph = Locator.testId("article-paragraph-0");
+        const storyId = play.root.get(paragraph).props?.storyId;
+        const select = (start: number, length: number) =>
+          play.fire(paragraph, "selectionChanged", {
+            version: 1,
+            storyId: typeof storyId === "string" ? storyId : "",
+            textVersion: 0,
+            paragraphIndex: 0,
+            start,
+            length,
+          });
+        yield* select(4, 5);
+        yield* play
+          .expect(Locator.testId("article-selection-excerpt"))
+          .toHaveText("first");
+        yield* play.fire(
+          Locator.testId("article-selection-highlight-green"),
+          "activate",
+          {},
+        );
+        yield* TestHost.settle;
+        const created = calls.find((call) => call.path === "highlights:create");
+        expect(created?.args).toMatchObject({
+          kind: "highlight",
+          color: "green",
+          text: "first",
+          paragraphIndex: 0,
+          occurrence: 0,
+        });
+        expect(play.root.get(paragraph).props?.marks).toEqual([
+          { start: 4, length: 5, kind: "highlight", color: "green" },
+        ]);
+
+        yield* select(4, 5);
+        yield* play
+          .expect(Locator.testId("article-selection-remove-highlight"))
+          .toExist();
+        yield* play.fire(
+          Locator.testId("article-selection-highlight-blue"),
+          "activate",
+          {},
+        );
+        yield* TestHost.settle;
+        expect(calls.some((call) => call.path === "highlights:setColor")).toBe(
+          true,
+        );
+        expect(play.root.get(paragraph).props?.marks).toEqual([
+          { start: 4, length: 5, kind: "highlight", color: "blue" },
+        ]);
+
+        yield* select(4, 5);
+        yield* play.fire(
+          Locator.testId("article-selection-remove-highlight"),
+          "activate",
+          {},
+        );
+        yield* TestHost.settle;
+        expect(calls.some((call) => call.path === "highlights:remove")).toBe(
+          true,
+        );
+        expect(play.root.get(paragraph).props?.marks).toEqual([]);
+        expect(play.root.model()?.selection).toBeNull();
+      }).pipe(
+        Effect.provideService(AccountApi, selectionApi),
+        Effect.provide(platform),
+        Effect.scoped,
+      );
+    }),
+);
+
 it.effect("arrives at a passage, marks it briefly and opens its note", () =>
   Effect.gen(function* () {
     const play = yield* Play.make(ArticleScreen, {

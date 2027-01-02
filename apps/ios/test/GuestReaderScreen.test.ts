@@ -1049,6 +1049,195 @@ describe("GuestReaderScreen (Integrated Play)", () => {
   );
 
   it.effect(
+    "marks, recolours, removes and persists a selected guest passage",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSyntheticHarness();
+        const paragraph = Locator.testId("guest-reader-paragraph-0");
+        const selectionPayload = (start: number, length: number) => ({
+          version: PARAGRAPH_EVENT_VERSION,
+          storyId: FERRY_GUEST_ID,
+          textVersion: 1,
+          paragraphIndex: 0,
+          start,
+          length,
+        });
+        const readMarks = (marks: unknown) =>
+          Schema.decodeUnknownSync(
+            Schema.Array(
+              Schema.Struct({
+                start: Schema.Finite,
+                length: Schema.Finite,
+                kind: Schema.String,
+              }),
+            ),
+          )(marks);
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* TestHost.settle;
+          yield* play.fire(
+            paragraph,
+            "selectionChanged",
+            selectionPayload(0, 4),
+          );
+          yield* play
+            .expect(Locator.testId("guest-reader-selection-excerpt"))
+            .toHaveText("Boil");
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-highlight-blue"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-reader-selection-bar"))
+            .toBeAbsent();
+          expect(play.root.get(paragraph).props?.marks).toEqual(
+            expect.arrayContaining([
+              { start: 0, length: 4, kind: "highlight", color: "blue" },
+            ]),
+          );
+
+          yield* play.fire(
+            paragraph,
+            "selectionChanged",
+            selectionPayload(0, 4),
+          );
+          yield* play
+            .expect(Locator.testId("guest-reader-selection-remove-highlight"))
+            .toExist();
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-highlight-yellow"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          const recoloured = play.root.get(paragraph).props?.marks;
+          expect(recoloured).toEqual(
+            expect.arrayContaining([
+              { start: 0, length: 4, kind: "highlight", color: "yellow" },
+            ]),
+          );
+          expect(
+            readMarks(recoloured).filter(
+              (mark) =>
+                mark.start === 0 &&
+                mark.length === 4 &&
+                mark.kind === "highlight",
+            ),
+          ).toHaveLength(1);
+
+          yield* play.fire(
+            paragraph,
+            "selectionChanged",
+            selectionPayload(5, 3),
+          );
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-underline-vermilion"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.marks).toEqual(
+            expect.arrayContaining([
+              { start: 5, length: 3, kind: "underline", color: "vermilion" },
+            ]),
+          );
+
+          yield* play.fire(
+            paragraph,
+            "selectionChanged",
+            selectionPayload(0, 4),
+          );
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-remove-highlight"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          const removed = play.root.get(paragraph).props?.marks;
+          expect(
+            readMarks(removed).some(
+              (mark) =>
+                mark.start === 0 &&
+                mark.length === 4 &&
+                mark.kind === "highlight",
+            ),
+          ).toBe(false);
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.marks).toEqual(
+            expect.arrayContaining([
+              { start: 5, length: 3, kind: "underline", color: "vermilion" },
+            ]),
+          );
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps the selected guest passage when a highlight write fails",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSyntheticHarness();
+        const paragraph = Locator.testId("guest-reader-paragraph-0");
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(GuestReaderScreen, {
+            storyId: FERRY_GUEST_ID,
+          });
+          yield* TestHost.settle;
+          yield* play.fire(paragraph, "selectionChanged", {
+            version: PARAGRAPH_EVENT_VERSION,
+            storyId: FERRY_GUEST_ID,
+            textVersion: 1,
+            paragraphIndex: 0,
+            start: 0,
+            length: 4,
+          });
+          harness.setCommitFailure("disk_full");
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-highlight-blue"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          yield* play
+            .expect(Locator.testId("guest-reader-selection-problem"))
+            .toExist();
+          yield* play
+            .expect(Locator.testId("guest-reader-selection-bar"))
+            .toExist();
+          expect(play.root.get(paragraph).props?.marks).not.toEqual(
+            expect.arrayContaining([
+              { start: 0, length: 4, kind: "highlight", color: "blue" },
+            ]),
+          );
+
+          harness.setCommitFailure(undefined);
+          yield* play.fire(
+            Locator.testId("guest-reader-selection-highlight-blue"),
+            "activate",
+            {},
+          );
+          yield* TestHost.settle;
+          expect(play.root.get(paragraph).props?.marks).toEqual(
+            expect.arrayContaining([
+              { start: 0, length: 4, kind: "highlight", color: "blue" },
+            ]),
+          );
+        }).pipe(Effect.provide(harness.makeRuntimeLayer()));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "hands off host closeRequestId and CloseCancelled cleanly for both clean and dirty editors",
     () =>
       Effect.gen(function* () {

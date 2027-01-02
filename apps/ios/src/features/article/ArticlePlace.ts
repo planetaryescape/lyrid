@@ -46,6 +46,48 @@ export const highlightsOn = (block: TextBlock, marks: ReadonlyArray<Mark>) =>
 export const underlinesOn = (block: TextBlock, marks: ReadonlyArray<Mark>) =>
   marksOn(block, marks).filter((mark) => mark.kind === "underline");
 
+export function markOffset(line: string, quote: string, occurrence: number) {
+  let at = line.indexOf(quote);
+  for (let seen = 0; seen < occurrence && at >= 0; seen += 1) {
+    at = line.indexOf(quote, at + quote.length);
+  }
+  return at < 0 ? line.indexOf(quote) : at;
+}
+
+export function occurrenceAt(line: string, quote: string, offset: number) {
+  if (quote.length === 0) return 0;
+  let count = 0;
+  let at = line.indexOf(quote);
+  while (at >= 0 && at < offset) {
+    count += 1;
+    at = line.indexOf(quote, at + quote.length);
+  }
+  return count;
+}
+
+export function marksOverlapping(
+  block: TextBlock,
+  marks: ReadonlyArray<Mark>,
+  start: number,
+  length: number,
+  kind?: "highlight" | "underline",
+) {
+  return marksOn(block, marks).filter((mark) => {
+    const markKind = mark.kind ?? "highlight";
+    if (kind !== undefined && markKind !== kind) return false;
+    if (mark.text.length === 0) return false;
+    if (
+      mark.paragraphIndex !== undefined &&
+      mark.paragraphIndex !== block.index &&
+      mark.text !== block.text
+    ) {
+      return false;
+    }
+    const at = markOffset(block.text, mark.text, mark.occurrence ?? 0);
+    return at >= 0 && at < start + length && start < at + mark.text.length;
+  });
+}
+
 export const notesOn = (
   block: TextBlock,
   notes: ReadonlyArray<ArticleNote>,

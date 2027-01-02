@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Alert, VirtualList } from "@effect/ui-native/kit";
+import { Alert, Button, VirtualList } from "@effect/ui-native/kit";
 import {
   Effect,
   Layer,
@@ -28,7 +28,7 @@ import {
   topBar,
   edgeScreen,
 } from "../../ui/pieces";
-import { currentTheme, themeChanges } from "../../ui/theme";
+import { currentTheme, theme, themeChanges } from "../../ui/theme";
 import { articleBar } from "./ArticleBar";
 import {
   ClosingState,
@@ -63,7 +63,10 @@ import { ArticlePanelName, Message } from "./ArticleMessage";
 import { panel } from "./ArticlePanel";
 import {
   highlightsOn,
+  markOffset,
   markedPassages,
+  marksOverlapping,
+  occurrenceAt,
   paragraphPlace,
   findArrival,
   textBlocks,
@@ -72,12 +75,25 @@ import {
 import { blockRow } from "./ArticleRows";
 import { passageSheet } from "./ArticleSheet";
 import { uuid } from "./ArticleSource";
+import {
+  highlightColorLabel,
+  HighlightKind,
+  highlightPalette,
+} from "../../reader/HighlightPalette";
+import { isValidUtf16Range } from "../../reader/ParagraphView";
 
 const IDLE_LIMIT_MS = 60_000;
 
 const FadeArrival = Command.make("ArticleScreen.fadeArrival", {}, () =>
   Effect.sleep("2 seconds").pipe(Effect.as(Message.ArrivalFaded())),
 );
+
+const ActiveSelection = Schema.Struct({
+  paragraphIndex: Schema.Finite,
+  start: Schema.Finite,
+  length: Schema.Finite,
+});
+type ActiveSelection = typeof ActiveSelection.Type;
 
 const Model = Schema.Struct({
   arrived: Schema.Boolean,
@@ -97,6 +113,9 @@ const Model = Schema.Struct({
   activeMs: Schema.Finite,
   movedAt: Schema.Finite,
   unsaved: Schema.Boolean,
+  selection: Schema.NullOr(ActiveSelection),
+  selectionClear: Schema.Finite,
+  passageText: Schema.NullOr(Schema.String),
   open: Schema.NullOr(Schema.Finite),
   through: Schema.NullOr(Schema.Finite),
   drafts: Schema.Record(Schema.String, Schema.String),
@@ -145,6 +164,9 @@ const fresh = {
   activeMs: 0,
   movedAt: 0,
   unsaved: false,
+  selection: null,
+  selectionClear: 0,
+  passageText: null,
   open: null,
   through: null,
   question: "",
@@ -188,6 +210,22 @@ const openBlocks = (model: Model): ReadonlyArray<TextBlock> => {
   return textBlocks(article).filter(
     (block) => block.index >= open && block.index <= (through ?? open),
   );
+};
+
+const selectionExcerpt = (
+  article: LoadedArticle,
+  selection: ActiveSelection,
+): string | undefined => {
+  const block = textBlocks(article).find(
+    (item) => item.index === selection.paragraphIndex,
+  );
+  if (
+    block === undefined ||
+    !isValidUtf16Range(block.text, selection.start, selection.length)
+  ) {
+    return undefined;
+  }
+  return block.text.slice(selection.start, selection.start + selection.length);
 };
 
 const draftKey = (model: Model) =>
@@ -268,6 +306,146 @@ function finishedAfter(action: string, finished: boolean): boolean {
   return action === "Restore" ? false : finished;
 }
 
+function articleSelectionBar(
+  h: Native.H<Message>,
+  article: LoadedArticle,
+  selection: ActiveSelection | null,
+  busy: boolean,
+) {
+  if (selection === null) return false;
+  const block = textBlocks(article).find(
+    (item) => item.index === selection.paragraphIndex,
+  );
+  const excerpt = selectionExcerpt(article, selection);
+  if (block === undefined || excerpt === undefined) return false;
+  const kindRow = (kind: HighlightKind, title: string) => {
+    const marked =
+      marksOverlapping(
+        block,
+        article.marks,
+        selection.start,
+        selection.length,
+        kind,
+      ).length > 0;
+    return h.view
+      .style({
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 8,
+      })
+      .children(
+        h.text
+          .style({ color: theme.muted, fontSize: 13, fontWeight: "600" })
+          .children(title),
+        ...highlightPalette(kind).map((color) =>
+          Button(h, {
+            props: {
+              label: highlightColorLabel(color),
+              bezel: "plain",
+              tint: theme.ink,
+              disabled: busy,
+              accessibilityLabel: `${title} ${color}`,
+            },
+            onActivate: Message.SelectionMarked({ kind, color }),
+          }).prop("testID", `article-selection-${kind}-${color}`),
+        ),
+        marked &&
+          Button(h, {
+            props: {
+              label: `Remove ${kind}`,
+              bezel: "plain",
+              tint: theme.ink,
+              disabled: busy,
+              accessibilityLabel: `Remove ${kind}`,
+            },
+            onActivate: Message.SelectionRemoved({ kind }),
+          }).prop("testID", `article-selection-remove-${kind}`),
+      );
+  };
+  return h.view
+    .prop("testID", "article-selection-bar")
+    .style({
+      paddingHorizontal: 20,
+      paddingVertical: 12,
+      borderTopWidth: 1,
+      borderTopColor: theme.rule,
+      backgroundColor: theme.surface,
+      gap: 10,
+    })
+    .children(
+      h.text
+        .prop("testID", "article-selection-excerpt")
+        .prop("numberOfLines", 2)
+        .style({
+          color: theme.soft,
+          fontSize: 14,
+          lineHeight: 20,
+          minHeight: 40,
+        })
+        .children(excerpt),
+      !article.offline && kindRow("highlight", "Highlight"),
+      !article.offline && kindRow("underline", "Underline"),
+      h.view
+        .style({
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 12,
+        })
+        .children(
+          !article.offline &&
+            Button(h, {
+              props: {
+                label: "Define",
+                bezel: "plain",
+                tint: theme.ink,
+                accessibilityLabel: "Define selected word",
+              },
+              onActivate: Message.SelectionDefine(),
+            }).prop("testID", "article-selection-define"),
+          !article.offline &&
+            Button(h, {
+              props: {
+                label: "Ask",
+                bezel: "plain",
+                tint: theme.ink,
+                accessibilityLabel: "Ask about the selected passage",
+              },
+              onActivate: Message.SelectionAsk(),
+            }).prop("testID", "article-selection-ask"),
+          Button(h, {
+            props: {
+              label: "Margin note",
+              tint: theme.ink,
+              accessibilityLabel: "Open margin note for selected passage",
+            },
+            onActivate: Message.Opened({
+              index: selection.paragraphIndex,
+            }),
+          }).prop("testID", "article-selection-open-margin"),
+          Button(h, {
+            props: {
+              label: "Copy",
+              bezel: "plain",
+              tint: theme.ink,
+              accessibilityLabel: "Copy selected passage",
+            },
+            onActivate: Message.Copy({ text: excerpt }),
+          }).prop("testID", "article-selection-copy"),
+          Button(h, {
+            props: {
+              label: "Clear",
+              bezel: "plain",
+              tint: theme.ink,
+              accessibilityLabel: "Clear selection",
+            },
+            onActivate: Message.SelectionCleared(),
+          }).prop("testID", "article-selection-clear"),
+        ),
+    );
+}
+
 const View = Native.component({
   name: "ArticleScreen",
   props: Props,
@@ -336,6 +514,8 @@ const View = Native.component({
             paragraph: outcome.article.resumeAt,
             line: outcome.article.resumeAt,
             top: outcome.article.resumeAt > 0 ? 1 : 0,
+            selection: null,
+            passageText: null,
           });
           const opened = outcome.article.offline
             ? loaded
@@ -523,8 +703,151 @@ const View = Native.component({
         defining: false,
         question: "",
         problem: null,
+        passageText: null,
+        selection: null,
+        ...($.model.selection === null
+          ? {}
+          : { selectionClear: $.model.selectionClear + 1 }),
       }),
-    Extend: ($, { through }) => $.evolve({ through }),
+    Extend: ($, { through }) =>
+      $.evolve({
+        through,
+        passageText: null,
+        selection: null,
+        ...($.model.selection === null
+          ? {}
+          : { selectionClear: $.model.selectionClear + 1 }),
+      }),
+    SelectionChanged: ($, { paragraphIndex, start, length }) => {
+      const { article } = $.model;
+      if (
+        article === null ||
+        selectionExcerpt(article, { paragraphIndex, start, length }) ===
+          undefined
+      ) {
+        return $;
+      }
+      if (length === 0) {
+        return $.model.selection === null ? $ : $.evolve({ selection: null });
+      }
+      return $.evolve({
+        selection: { paragraphIndex, start, length },
+      });
+    },
+    SelectionCleared: ($) =>
+      $.model.selection === null
+        ? $
+        : $.evolve({
+            selection: null,
+            selectionClear: $.model.selectionClear + 1,
+          }),
+    SelectionMarked: ($, { kind, color }) => {
+      const { article, selection } = $.model;
+      if (article === null || selection === null) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      const block = textBlocks(article).find(
+        (item) => item.index === selection.paragraphIndex,
+      );
+      const excerpt = selectionExcerpt(article, selection);
+      if (block === undefined || excerpt === undefined) return $;
+      const exact = marksOverlapping(
+        block,
+        article.marks,
+        selection.start,
+        selection.length,
+        kind,
+      ).find((mark) => {
+        if (mark.text !== excerpt) return false;
+        const at = markOffset(block.text, mark.text, mark.occurrence ?? 0);
+        return at === selection.start;
+      });
+      let change: Change | undefined;
+      if (exact !== undefined) {
+        if (exact.color !== color) {
+          change = { _tag: "Recolor", color, highlightIds: [exact._id] };
+        }
+      } else {
+        change = {
+          _tag: "Mark",
+          kind,
+          color,
+          passages: [
+            {
+              text: excerpt,
+              paragraphIndex: selection.paragraphIndex,
+              occurrence: occurrenceAt(block.text, excerpt, selection.start),
+            },
+          ],
+        };
+      }
+      const cleared = {
+        selection: null,
+        selectionClear: $.model.selectionClear + 1,
+      };
+      if (change === undefined) {
+        return $.evolve(cleared);
+      }
+      const command = changeCommand($.props.articleId, $.model, change);
+      return command ? $.evolve({ ...saving, ...cleared }).run(command) : $;
+    },
+    SelectionRemoved: ($, { kind }) => {
+      const { article, selection } = $.model;
+      if (article === null || selection === null) return $;
+      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
+      const block = textBlocks(article).find(
+        (item) => item.index === selection.paragraphIndex,
+      );
+      if (block === undefined) return $;
+      const ids = marksOverlapping(
+        block,
+        article.marks,
+        selection.start,
+        selection.length,
+        kind,
+      ).map((mark) => mark._id);
+      const cleared = {
+        selection: null,
+        selectionClear: $.model.selectionClear + 1,
+      };
+      if (ids.length === 0) return $.evolve(cleared);
+      const command = changeCommand($.props.articleId, $.model, {
+        _tag: "Clear",
+        highlightIds: ids,
+      });
+      return command ? $.evolve({ ...saving, ...cleared }).run(command) : $;
+    },
+    SelectionDefine: ($) => {
+      const { article, selection } = $.model;
+      if (article === null || selection === null) return $;
+      const excerpt = selectionExcerpt(article, selection);
+      if (excerpt === undefined) return $;
+      return $.evolve({
+        open: selection.paragraphIndex,
+        through: null,
+        defining: true,
+        question: "",
+        problem: null,
+        passageText: excerpt,
+        selection: null,
+        selectionClear: $.model.selectionClear + 1,
+      });
+    },
+    SelectionAsk: ($) => {
+      const { article, selection } = $.model;
+      if (article === null || selection === null) return $;
+      const excerpt = selectionExcerpt(article, selection);
+      if (excerpt === undefined) return $;
+      return $.evolve({
+        open: selection.paragraphIndex,
+        through: null,
+        defining: false,
+        question: "",
+        problem: null,
+        passageText: excerpt,
+        selection: null,
+        selectionClear: $.model.selectionClear + 1,
+      });
+    },
     Closed: ($) => {
       const { article, open } = $.model;
       const next = $.evolve({
@@ -532,6 +855,8 @@ const View = Native.component({
         through: null,
         defining: false,
         problem: null,
+        passageText: null,
+        selection: null,
       });
       const words = $.model.drafts[draftKey($.model)];
       if (article === null || open === null) return next;
@@ -670,7 +995,8 @@ const View = Native.component({
       if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
-        selectedText: blocks.map((part) => part.text).join("\n"),
+        selectedText:
+          $.model.passageText ?? blocks.map((part) => part.text).join("\n"),
         words,
         paragraphIndex: block.index,
         clientKey,
@@ -777,7 +1103,8 @@ const View = Native.component({
           unitIndex: article.unitIndex,
           paragraphs: textBlocks(article).map((part) => part.text),
           paragraphIndex: block.index,
-          selection: blocks.map((part) => part.text).join("\n\n"),
+          selection:
+            $.model.passageText ?? blocks.map((part) => part.text).join("\n\n"),
           mode,
           question,
           length: $.model.appearance.length,
@@ -1053,6 +1380,7 @@ const View = Native.component({
           notes: article.notes,
           remarks: article.remarks,
           appearance,
+          selectionClear: model.selectionClear,
           line: model.line,
           opening: block === opening,
           arrived: block.kind === "text" && block.index === model.arrival,
@@ -1143,6 +1471,7 @@ const View = Native.component({
                   ),
                 ),
           }),
+          articleSelectionBar(h, article, model.selection, model.busy),
         ),
       opened.length > 0 &&
         passageSheet(h, {
@@ -1155,7 +1484,8 @@ const View = Native.component({
             textBlocks(article).some(
               (block) => block.index === lastOpened.index + 1,
             ),
-          selection: opened.map((block) => block.text).join("\n\n"),
+          selection:
+            model.passageText ?? opened.map((block) => block.text).join("\n\n"),
           draft: model.drafts[draftKey(model)] ?? "",
           question: model.question,
           answers: model.answers[draftKey(model)] ?? [],
