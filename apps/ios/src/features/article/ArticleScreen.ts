@@ -75,6 +75,7 @@ import {
 } from "./ArticlePlace";
 import { blockRow } from "./ArticleRows";
 import { passageSheet } from "./ArticleSheet";
+import { ReadingMeter } from "./reading/ReadingMeter";
 import {
   readerKeyCapture,
   readerKeysRef,
@@ -130,6 +131,11 @@ const Model = Schema.Struct({
   moved: Schema.Boolean,
   activeMs: Schema.Finite,
   movedAt: Schema.Finite,
+  activityAt: Schema.Finite,
+  scrolling: Schema.Boolean,
+  visibleFirst: Schema.Finite,
+  visibleLast: Schema.Finite,
+  departures: Schema.Finite,
   unsaved: Schema.Boolean,
   selection: Schema.NullOr(ActiveSelection),
   anchor: Schema.NullOr(ActiveSelection),
@@ -182,6 +188,11 @@ const fresh = {
   moved: false,
   activeMs: 0,
   movedAt: 0,
+  activityAt: 0,
+  scrolling: false,
+  visibleFirst: 0,
+  visibleLast: 0,
+  departures: 0,
   unsaved: false,
   selection: null,
   anchor: null,
@@ -367,6 +378,30 @@ const blockAtLine = (article: LoadedArticle, line: number) => {
     blocks.find((block) => block.index >= line) ??
     blocks[0]
   );
+};
+
+const visibleParagraphPositions = (
+  article: LoadedArticle,
+  first: number,
+  last: number,
+): ReadonlyArray<number> => {
+  const blocks = textBlocks(article);
+  if (blocks.length === 0) return [];
+  const positions: Array<number> = [];
+  for (
+    let row = Math.max(1, first);
+    row <= Math.min(article.blocks.length, last);
+    row += 1
+  ) {
+    const block = article.blocks[row - 1];
+    if (block?.kind === "text") {
+      const position = blocks.findIndex((item) => item.index === block.index);
+      if (position >= 0 && !positions.includes(position)) {
+        positions.push(position);
+      }
+    }
+  }
+  return positions.length === 0 ? [0] : positions;
 };
 
 const draftKey = (model: Model) =>
@@ -798,6 +833,11 @@ const View = Native.component({
     Scrolled: ($, { first, last, atEnd, scrolling }) => {
       const { article, movedAt, moved } = $.model;
       if (article === null) return $;
+      const visible = {
+        visibleFirst: first,
+        visibleLast: last,
+        scrolling,
+      };
       const { closing } = $.model;
       const ask =
         !article.offline &&
@@ -813,14 +853,22 @@ const View = Native.component({
       });
       const asking = { ...closing, asked: true, thinking: true };
       if (!scrolling && !moved)
-        return ask ? $.evolve({ closing: asking }).run(suggest) : $;
+        return ask
+          ? $.evolve({ ...visible, closing: asking }).run(suggest)
+          : $.evolve(visible);
       const top = article.blocks
         .slice(Math.max(0, first - 1))
         .find((block) => block.kind === "text");
       const line = top?.kind === "text" ? top.index : $.model.line;
-      if (article.offline) return $.evolve({ line, top: first });
-      const thought = ask ? { closing: asking } : {};
       const now = Date.now();
+      if (article.offline)
+        return $.evolve({
+          ...visible,
+          line,
+          top: first,
+          activityAt: now,
+        });
+      const thought = ask ? { closing: asking } : {};
       const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
       const count = article.blocks.length;
       const percent = atEnd
@@ -835,10 +883,12 @@ const View = Native.component({
       const activeMs = newDay ? 0 : $.model.activeMs + spent;
       const further = percent >= $.model.percent;
       const next = $.evolve({
+        ...visible,
         line,
         top: first,
         moved: true,
         movedAt: now,
+        activityAt: now,
         article: visited,
         activeMs,
         percent: further ? percent : $.model.percent,
@@ -878,10 +928,13 @@ const View = Native.component({
     Back: ($) => {
       const { article, unsaved, closing } = $.model;
       const leave = Router.Back.make().pipe(Command.asNoop);
+      const leaving = $.evolve({ departures: $.model.departures + 1 });
       const held =
         article !== null && unsaved
-          ? $.run(SavePlace.make(place($.props.articleId, article, $.model)))
-          : $;
+          ? leaving.run(
+              SavePlace.make(place($.props.articleId, article, $.model)),
+            )
+          : leaving;
       const reflectionId = closing.prompts?.reflectionId;
       const answered =
         closing.answerUnsaved && reflectionId
@@ -935,6 +988,7 @@ const View = Native.component({
         passageText: text ?? null,
         selection: null,
         anchor: null,
+        activityAt: Date.now(),
         ...($.model.selection === null && $.model.anchor === null
           ? {}
           : { selectionClear: $.model.selectionClear + 1 }),
@@ -945,6 +999,7 @@ const View = Native.component({
         passageText: null,
         selection: null,
         anchor: null,
+        activityAt: Date.now(),
         ...($.model.selection === null && $.model.anchor === null
           ? {}
           : { selectionClear: $.model.selectionClear + 1 }),
@@ -1128,6 +1183,7 @@ const View = Native.component({
         passageText: null,
         selection: null,
         anchor: null,
+        activityAt: Date.now(),
       });
       const words = $.model.drafts[draftKey($.model)];
       if (article === null || open === null) return next;
@@ -1419,7 +1475,8 @@ const View = Native.component({
                 [key]: [...($.model.answers[key] ?? []), answer],
               },
       }),
-    Show: ($, { panel }) => $.evolve({ panel, query: "", marked: false }),
+    Show: ($, { panel }) =>
+      $.evolve({ panel, query: "", marked: false, activityAt: Date.now() }),
     Jumped: ($, { row }) => {
       const block = $.model.article?.blocks[Math.max(0, row - 1)];
       const line = block?.kind === "text" ? block.index : $.model.line;
@@ -1828,6 +1885,12 @@ const View = Native.component({
     const opening = textBlocks(article).find(
       (block) => block.look.block._tag === "body",
     );
+    const readingParagraphs = textBlocks(article).map((block) => block.text);
+    const visiblePositions = visibleParagraphPositions(
+      article,
+      model.visibleFirst,
+      model.visibleLast,
+    );
 
     const row = (at: number) => {
       if (at === 0) return articleHead(h, article, model.downloadProblem);
@@ -1952,6 +2015,30 @@ const View = Native.component({
             model.selection,
             model.busy,
           ),
+          article.unitIndex === null &&
+            ReadingMeter(h, {
+              key: "article-reading-meter",
+              props: {
+                articleId: h.props.articleId,
+                active: h.props.active,
+                eligible: true,
+                reading:
+                  h.props.active &&
+                  model.open === null &&
+                  model.panel === "none" &&
+                  !model.scrolling &&
+                  !model.writing,
+                scrolling: model.scrolling,
+                paragraphs: readingParagraphs,
+                visibleParagraphs: [...visiblePositions],
+                percent: model.percent,
+                paragraphIndex: model.paragraph,
+                visitId: article.visitId,
+                startedAt: article.startedAt,
+                activityAt: model.activityAt,
+                departures: model.departures,
+              },
+            }),
         ),
       opened.length > 0 &&
         passageSheet(h, {
