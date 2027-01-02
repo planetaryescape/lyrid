@@ -1,7 +1,7 @@
 import { Native } from "@effect/ui-native";
 import { Dimensions, Stack } from "@effect/ui-native/kit";
 import { Schema } from "effect";
-import { type Router, RouterStack, UiSchema } from "effect/ui";
+import { Command, type Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
 import type { ReadingLibrary } from "../library/ReadingLibrary";
 import type {
@@ -47,11 +47,28 @@ import { ServerScreen } from "./ServerScreen";
 import type { CheckServer, SelectServer } from "./ServerSelection";
 import type { RetrySavedServer, SavedServerHost } from "./SavedServerHost";
 import { SignInRoute } from "./SignInRoute";
+import { LoadTheme, theme, ThemeName, themeChanges } from "../ui/theme";
 
 const Message = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) },
   Resized: { wide: Schema.Boolean },
+  Themed: { theme: ThemeName },
 });
+
+const barless: ReadonlyArray<string> = [
+  "Build",
+  "Server",
+  "SignIn",
+  "GuestReader",
+  "AddLink",
+  "Article",
+  "ArticleAsk",
+  "ArticleMargin",
+  "ArticleReflect",
+  "ArticleShare",
+  "ArticleListen",
+  "Ask",
+];
 
 const readableWidth = 720;
 
@@ -69,17 +86,39 @@ export const AppRoot = Native.component({
   model: Schema.Struct({
     stack: RouterStack.Stack(AppRoute),
     wide: Schema.Boolean,
+    theme: ThemeName,
+    looks: Schema.Record(Schema.String, ThemeName),
   }),
   message: Message,
   restore: false,
 }).make({
-  init: ($) => ({ stack: $.props.stack, wide: false }),
+  init: ($) =>
+    $.set({
+      stack: $.props.stack,
+      wide: false,
+      theme: "auto",
+      looks: {},
+    }).run(LoadTheme.make().pipe(Command.asNoop)),
   update: {
     Navigated: ($, { navigation }) =>
       $.evolve({
         stack: RouterStack.follow(AppRoute, $.model.stack, navigation),
       }),
     Resized: ($, { wide }) => $.evolve({ wide }),
+    Themed: ($, { theme: next }) =>
+      next === $.model.theme
+        ? $
+        : $.evolve({
+            theme: next,
+            looks: Object.fromEntries(
+              $.model.stack.map((entry, at) => [
+                entry.id,
+                at === $.model.stack.length - 1
+                  ? ($.model.looks[entry.id] ?? $.model.theme)
+                  : next,
+              ]),
+            ),
+          }),
   },
   subscriptions: ({ model }) => [
     RouterStack.subscription(AppRoute, model.stack, (navigation) =>
@@ -88,8 +127,9 @@ export const AppRoot = Native.component({
     Dimensions.onChange(({ window }) =>
       Message.Resized({ wide: window.width >= 700 && window.height >= 600 }),
     ),
+    themeChanges((name) => Message.Themed({ theme: name })),
   ],
-  view: (h, { stack: entries, wide }) =>
+  view: (h, { stack: entries, wide, theme: chosen, looks }) =>
     Stack(h, {
       entries,
       screen: (
@@ -213,6 +253,7 @@ export const AppRoot = Native.component({
             }),
         });
         const column = screen.view
+          .key(looks[entry.id] ?? "auto")
           .style(
             wide && !fullWidthRoutes.includes(entry.route._tag)
               ? {
@@ -224,11 +265,16 @@ export const AppRoot = Native.component({
               : { flex: 1 },
           )
           .children(view);
-        const tabbed = tabs.some(({ tag }) => tag === entry.route._tag);
+        const below = entries.slice(0, entries.indexOf(entry) + 1);
+        const current =
+          below
+            .filter((item) => tabs.some(({ tag }) => tag === item.route._tag))
+            .at(-1)?.route._tag ?? "Runtime";
+        const tabbed = !barless.includes(entry.route._tag);
         return screen.view
           .style({
             flex: 1,
-            backgroundColor: "#f6f3ec",
+            backgroundColor: theme.page,
             flexDirection: tabbed && wide ? "row-reverse" : "column",
           })
           .children(
@@ -236,7 +282,12 @@ export const AppRoot = Native.component({
             tabbed &&
               TabBar(screen, {
                 key: "tabs",
-                props: { current: entry.route._tag, sidebar: wide },
+                props: {
+                  current,
+                  route: entry.route._tag,
+                  sidebar: wide,
+                  theme: chosen,
+                },
               }),
           );
       },

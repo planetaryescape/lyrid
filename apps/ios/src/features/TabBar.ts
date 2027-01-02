@@ -3,24 +3,37 @@ import { Pressable, SafeArea } from "@effect/ui-native/kit";
 import { Schema } from "effect";
 import { Command, Router, UiSchema } from "effect/ui";
 import { AppRoute } from "../app/Routes";
-import { colors } from "./kit";
+import { nativeTabBar, type TabItem } from "../ui/native";
+import { symbol, text } from "../ui/pieces";
+import { theme, ThemeName } from "../ui/theme";
+import { type } from "../ui/type";
 
 export const tabs = [
-  { tag: "Runtime", label: "Desk" },
-  { tag: "Shelves", label: "Library" },
-  { tag: "Notes", label: "Notes" },
-  { tag: "Bible", label: "Bible" },
-  { tag: "Settings", label: "More" },
+  { tag: "Runtime", title: "Desk", symbol: "book" },
+  { tag: "Shelves", title: "Library", symbol: "books.vertical" },
+  { tag: "Notes", title: "Notes", symbol: "pencil.line" },
 ] as const;
 
 const sidebarWidth = 200;
 
 const Tab = Schema.Literals(tabs.map(({ tag }) => tag));
+const isTab = Schema.is(Tab);
 const Message = UiSchema.TaggedEnum({ Select: { tab: Tab } });
+
+const items: ReadonlyArray<TabItem> = tabs.map((tab) => ({
+  id: tab.tag,
+  title: tab.title,
+  symbol: tab.symbol,
+}));
 
 export const TabBar = Native.component({
   name: "TabBar",
-  props: Schema.Struct({ current: Schema.String, sidebar: Schema.Boolean }),
+  props: Schema.Struct({
+    current: Schema.String,
+    route: Schema.String,
+    sidebar: Schema.Boolean,
+    theme: ThemeName,
+  }),
   model: Schema.Null,
   message: Message,
   restore: false,
@@ -28,66 +41,55 @@ export const TabBar = Native.component({
   init: () => null,
   update: {
     Select: ($, { tab }) =>
-      tab === $.props.current
+      tab === $.props.route
         ? $
         : $.run(Router.replace(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)),
   },
   view: (h) => {
-    const sidebar = h.props.sidebar;
-    const list = h.view
-      .prop("role", "tablist")
-      .style(
-        sidebar
-          ? { paddingHorizontal: 12, paddingTop: 16, gap: 4 }
-          : {
-              flexDirection: "row",
-              borderTopWidth: 1,
-              borderColor: colors.line,
-              backgroundColor: colors.paper,
-              paddingTop: 10,
-              paddingBottom: 28,
-            },
-      )
+    const { current, sidebar } = h.props;
+    if (!sidebar) {
+      return h.view
+        .style({ position: "absolute", left: 0, right: 0, bottom: 0 })
+        .children(
+          nativeTabBar(h, {
+            items,
+            selected: current,
+            onSelect: (id) =>
+              isTab(id) ? Message.Select({ tab: id }) : undefined,
+          }).style({ height: 83 }),
+        );
+    }
+    return SafeArea(h)
+      .style({
+        width: sidebarWidth,
+        borderRightWidth: 1,
+        borderColor: theme.rule,
+        backgroundColor: theme.page,
+      })
       .children(
-        ...tabs.map(({ tag, label }) =>
-          Pressable(h, { onPress: Message.Select({ tab: tag }) })
-            .key(tag)
-            .prop("testID", `tab-${label}`)
-            .prop("accessible", true)
-            .prop("role", "tab")
-            .prop("accessibilityLabel", label)
-            .prop("accessibilityState", { selected: h.props.current === tag })
-            .style(
-              sidebar
-                ? {
-                    paddingVertical: 12,
-                    paddingHorizontal: 12,
-                    borderRadius: 8,
-                    backgroundColor:
-                      h.props.current === tag ? colors.line : colors.paper,
-                  }
-                : { flex: 1, alignItems: "center", paddingVertical: 8 },
-            )
-            .children(
-              h.text
+        h.view
+          .prop("role", "tablist")
+          .style({ paddingHorizontal: 12, paddingTop: 16, gap: 4 })
+          .children(
+            ...tabs.map((tab) =>
+              Pressable(h, { onPress: Message.Select({ tab: tab.tag }) })
+                .key(tab.tag)
+                .prop("testID", `tab-${tab.title}`)
+                .prop("accessible", true)
+                .prop("role", "tab")
+                .prop("accessibilityLabel", tab.title)
+                .prop("accessibilityState", { selected: current === tab.tag })
                 .style({
-                  color: h.props.current === tag ? colors.ink : colors.soft,
-                  fontSize: sidebar ? 17 : 15,
-                  fontWeight: h.props.current === tag ? "700" : "400",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  backgroundColor: current === tab.tag ? theme.lit : theme.page,
                 })
-                .children(label),
+                .children(symbol(h, tab.symbol), text(h, tab.title, type.body)),
             ),
-        ),
+          ),
       );
-    return sidebar
-      ? SafeArea(h)
-          .style({
-            width: sidebarWidth,
-            borderRightWidth: 1,
-            borderColor: colors.line,
-            backgroundColor: colors.paper,
-          })
-          .children(list)
-      : list;
   },
 });

@@ -14,5 +14,11 @@ public enum EffectViewRegistry {
     ) { context in
       LyridParagraphView(context: context)
     }
+    EffectUI.register(LyridButtons.viewName, props: LyridButtons.registeredProps) { context in
+      LyridButtons(context: context)
+    }
+    EffectUI.register(LyridTabBar.viewName, props: LyridTabBar.registeredProps) { context in
+      LyridTabBar(context: context)
+    }
   }
 }

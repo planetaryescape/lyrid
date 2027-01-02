@@ -1,0 +1,559 @@
+import type { Native } from "@effect/ui-native";
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  SafeArea,
+  SFSymbol,
+} from "@effect/ui-native/kit";
+import { type BarItem, nativeButtons } from "./native";
+import { theme } from "./theme";
+import { type } from "./type";
+
+export const tabBarClearance = 96;
+
+export function screen<M>(h: Native.H<M>) {
+  return SafeArea(h).style({ flex: 1, backgroundColor: theme.page });
+}
+
+export function screenScroll<M>(
+  h: Native.H<M>,
+  options: { readonly gap?: number } = {},
+) {
+  return h.scroll
+    .prop("automaticallyAdjustKeyboardInsets", true)
+    .keyboardShouldPersistTaps("handled")
+    .prop("keyboardDismissMode", "interactive")
+    .prop("contentContainerStyle", {
+      paddingHorizontal: 24,
+      paddingTop: 6,
+      paddingBottom: tabBarClearance,
+      gap: options.gap ?? 0,
+    })
+    .style({ flex: 1 });
+}
+
+export function text<M>(
+  h: Native.H<M>,
+  words: string,
+  style: Native.TextStyle = type.body,
+  color: Native.Color = theme.ink,
+) {
+  return h.text.style({ color, ...style }).children(words);
+}
+
+export function title<M>(
+  h: Native.H<M>,
+  words: string,
+  style: Native.TextStyle = type.heading,
+) {
+  return text(h, words, style).prop("role", "heading");
+}
+
+export function sectionLabel<M>(h: Native.H<M>, words: string) {
+  return text(h, words, type.label, theme.muted).prop("role", "heading");
+}
+
+export function symbol<M>(
+  h: Native.H<M>,
+  name: string,
+  options: { readonly size?: number; readonly color?: Native.Color } = {},
+) {
+  const size = options.size ?? 17;
+  return SFSymbol(h, {
+    props: { name, size, tint: options.color ?? theme.ink },
+  }).style({ width: size * 1.35, height: size * 1.35 });
+}
+
+export function topBar<M>(
+  h: Native.H<M>,
+  options: {
+    readonly title?: string;
+    readonly large?: boolean;
+    readonly back?: M;
+    readonly leading?: ReadonlyArray<BarItem>;
+    readonly trailing?: ReadonlyArray<BarItem>;
+    readonly onPress?: (id: string) => NoInfer<M> | undefined;
+    readonly onSelect?: (id: string) => NoInfer<M> | undefined;
+  },
+) {
+  const { back, large } = options;
+  const leading: ReadonlyArray<BarItem> = [
+    ...(back === undefined
+      ? []
+      : [{ id: "back", symbol: "chevron.backward", label: "Back" }]),
+    ...(options.leading ?? []),
+  ];
+  const side = (id: string, items: ReadonlyArray<BarItem>, end: boolean) =>
+    h.view
+      .style({ minWidth: 44, alignItems: end ? "flex-end" : "flex-start" })
+      .children(
+        items.length > 0 &&
+          nativeButtons(h, {
+            id,
+            items,
+            onPress: (pressed) =>
+              pressed === "back" && back !== undefined
+                ? back
+                : options.onPress?.(pressed),
+            ...(options.onSelect === undefined
+              ? {}
+              : { onSelect: options.onSelect }),
+          }),
+      );
+  return h.view.children(
+    h.view
+      .style({
+        minHeight: 56,
+        paddingHorizontal: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+      })
+      .children(
+        side("bar-leading", leading, false),
+        h.view
+          .style({ flex: 1, alignItems: "center" })
+          .children(
+            !large &&
+              options.title !== undefined &&
+              title(h, options.title, type.headline).prop("numberOfLines", 1),
+          ),
+        side("bar-trailing", options.trailing ?? [], true),
+      ),
+    large &&
+      options.title !== undefined &&
+      title(h, options.title, { ...type.largeTitle, paddingHorizontal: 16 }),
+  );
+}
+
+interface ButtonOptions<M> {
+  readonly label: string;
+  readonly onPress: M;
+  readonly disabled?: boolean;
+  readonly danger?: boolean;
+}
+
+function pressable<M>(
+  h: Native.H<M>,
+  options: ButtonOptions<M>,
+  opacity: number,
+) {
+  return Pressable(h, {
+    props: {
+      disabled: options.disabled === true,
+      pressedStyle: { opacity },
+    },
+    onPress: options.onPress,
+  })
+    .prop("accessible", true)
+    .prop("role", "button")
+    .prop("accessibilityLabel", options.label);
+}
+
+function boxButton<M>(
+  h: Native.H<M>,
+  options: ButtonOptions<M>,
+  primary: boolean,
+) {
+  const filled = primary && options.disabled !== true;
+  return pressable(h, options, 0.7)
+    .style({
+      minHeight: 46,
+      paddingHorizontal: 20,
+      paddingVertical: 8,
+      borderRadius: 6,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: filled ? theme.ink : theme.chip,
+    })
+    .children(
+      text(
+        h,
+        options.label,
+        { ...type.button, textAlign: "center" },
+        options.disabled === true
+          ? theme.muted
+          : options.danger === true
+            ? theme.loud
+            : filled
+              ? theme.page
+              : theme.soft,
+      ),
+    );
+}
+
+export const filledButton = <M>(h: Native.H<M>, options: ButtonOptions<M>) =>
+  boxButton(h, options, true);
+export const quietButton = <M>(h: Native.H<M>, options: ButtonOptions<M>) =>
+  boxButton(h, options, false);
+
+export function textButton<M>(h: Native.H<M>, options: ButtonOptions<M>) {
+  return pressable(h, options, 0.55)
+    .style({ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" })
+    .children(
+      text(
+        h,
+        options.label,
+        type.subheadline,
+        options.disabled === true
+          ? theme.muted
+          : options.danger === true
+            ? theme.loud
+            : theme.soft,
+      ),
+    );
+}
+
+export function hairline<M>(h: Native.H<M>) {
+  return h.view.style({ height: 1, backgroundColor: theme.rule });
+}
+
+/** A plain list row on the page with a hairline under it. */
+export function hairlineRow<M>(
+  h: Native.H<M>,
+  options: {
+    readonly id: string;
+    readonly title: string;
+    readonly detail?: string;
+    readonly onPress: M;
+  },
+) {
+  return Pressable(h, {
+    props: { pressedStyle: { opacity: 0.55 } },
+    onPress: options.onPress,
+  })
+    .key(options.id)
+    .prop("testID", `row-${options.id}`)
+    .prop("accessible", true)
+    .prop("role", "button")
+    .prop(
+      "accessibilityLabel",
+      [options.title, options.detail].filter(Boolean).join(", "),
+    )
+    .style({
+      paddingVertical: 18,
+      gap: 6,
+      borderBottomWidth: 1,
+      borderColor: theme.rule,
+    })
+    .children(
+      text(h, options.title, type.rowTitle),
+      options.detail !== undefined &&
+        text(h, options.detail, type.subheadline, theme.muted),
+    );
+}
+
+export interface GroupRow<M> {
+  readonly id: string;
+  readonly title: string;
+  readonly detail?: string;
+  readonly value?: string;
+  readonly symbol?: string;
+  readonly danger?: boolean;
+  readonly onPress?: M;
+}
+
+/** An inset grouped list, as in Settings. Put the screen's page color behind it. */
+export function group<M>(
+  h: Native.H<M>,
+  options: {
+    readonly id: string;
+    readonly header?: string;
+    readonly footer?: string;
+    readonly rows: ReadonlyArray<GroupRow<M>>;
+  },
+) {
+  const row = (item: GroupRow<M>, last: boolean) => {
+    const inner = [
+      item.symbol !== undefined &&
+        h.view
+          .style({ width: 30, alignItems: "center" })
+          .children(symbol(h, item.symbol, { size: 20 })),
+      h.view
+        .style({
+          flex: 1,
+          minHeight: 52,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingRight: 16,
+          paddingVertical: 10,
+          borderBottomWidth: last ? 0 : 1,
+          borderColor: theme.rule,
+        })
+        .children(
+          h.view
+            .style({ flex: 1, gap: 2 })
+            .children(
+              text(
+                h,
+                item.title,
+                type.body,
+                item.danger ? theme.loud : theme.ink,
+              ),
+              item.detail !== undefined &&
+                text(h, item.detail, type.subheadline, theme.muted),
+            ),
+          item.value !== undefined &&
+            text(h, item.value, type.body, theme.muted),
+          item.onPress !== undefined &&
+            symbol(h, "chevron.right", { size: 13, color: theme.muted }),
+        ),
+    ];
+    const style: Native.ViewStyle = {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      paddingLeft: 16,
+    };
+    return item.onPress === undefined
+      ? h.view
+          .key(item.id)
+          .style(style)
+          .children(...inner)
+      : Pressable(h, {
+          props: { pressedStyle: { backgroundColor: theme.lit } },
+          onPress: item.onPress,
+        })
+          .key(item.id)
+          .prop("testID", `row-${item.id}`)
+          .prop("accessible", true)
+          .prop("role", "button")
+          .prop(
+            "accessibilityLabel",
+            [item.title, item.value, item.detail].filter(Boolean).join(", "),
+          )
+          .style(style)
+          .children(...inner);
+  };
+  return h.view
+    .key(options.id)
+    .style({ gap: 8 })
+    .children(
+      options.header !== undefined &&
+        title(h, options.header, { ...type.headline, paddingHorizontal: 16 }),
+      h.view
+        .style({
+          backgroundColor: theme.surface,
+          borderRadius: 26,
+          overflow: "hidden",
+        })
+        .children(
+          ...options.rows.map((item, at) =>
+            row(item, at === options.rows.length - 1),
+          ),
+        ),
+      options.footer !== undefined &&
+        text(
+          h,
+          options.footer,
+          { ...type.footnote, paddingHorizontal: 16 },
+          theme.muted,
+        ),
+    );
+}
+
+const box = (): Native.ViewStyle => ({
+  backgroundColor: theme.surface,
+  borderWidth: 1,
+  borderColor: theme.rule,
+});
+
+export function field<M>(
+  h: Native.H<M>,
+  options: {
+    readonly id: string;
+    readonly label: string;
+    readonly value: string;
+    readonly placeholder?: string;
+    readonly multiline?: boolean;
+    readonly secure?: boolean;
+    readonly onInput: (value: string) => NoInfer<M>;
+  },
+) {
+  return h.view.style({ gap: 8 }).children(
+    text(h, options.label, type.subheadline, theme.soft),
+    h.input
+      .key(options.id)
+      .prop("testID", options.id)
+      .prop("value", options.value)
+      .prop("placeholder", options.placeholder ?? "")
+      .prop("placeholderTextColor", theme.muted)
+      .prop("multiline", options.multiline === true)
+      .prop("secureTextEntry", options.secure === true)
+      .prop("accessibilityLabel", options.label)
+      .on("input", ({ value }) => options.onInput(value))
+      .style({
+        ...box(),
+        borderRadius: 6,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        minHeight: options.multiline === true ? 120 : 48,
+        color: theme.ink,
+        fontSize: 17,
+      }),
+  );
+}
+
+export function searchField<M>(
+  h: Native.H<M>,
+  options: {
+    readonly id: string;
+    readonly value: string;
+    readonly placeholder: string;
+    readonly onInput: (value: string) => NoInfer<M>;
+    readonly onClear: M;
+    readonly onSubmit?: M;
+  },
+) {
+  let input = h.input
+    .key(options.id)
+    .prop("testID", options.id)
+    .prop("value", options.value)
+    .prop("placeholder", options.placeholder)
+    .prop("placeholderTextColor", theme.muted)
+    .prop("accessibilityLabel", options.placeholder)
+    .prop("autoCapitalize", "none")
+    .prop("autoCorrect", false)
+    .prop("returnKeyType", "search")
+    .on("input", ({ value }) => options.onInput(value))
+    .style({ flex: 1, minHeight: 48, color: theme.ink, fontSize: 17 });
+  const submit = options.onSubmit;
+  if (submit !== undefined) input = input.on("submit", () => submit);
+  return h.view
+    .style({
+      ...box(),
+      borderRadius: 10,
+      paddingHorizontal: 14,
+      minHeight: 50,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    })
+    .children(
+      symbol(h, "magnifyingglass", { color: theme.muted }),
+      input,
+      options.value !== "" &&
+        textButton(h, { label: "Clear", onPress: options.onClear }),
+    );
+}
+
+export function emptyState<M>(
+  h: Native.H<M>,
+  options: {
+    readonly symbol: string;
+    readonly title: string;
+    readonly detail?: string;
+    readonly action?: { readonly label: string; readonly onPress: M };
+  },
+) {
+  return h.view
+    .style({
+      alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 24,
+      paddingVertical: 40,
+    })
+    .children(
+      symbol(h, options.symbol, { size: 40, color: theme.muted }),
+      title(h, options.title, { ...type.title2, textAlign: "center" }),
+      options.detail !== undefined &&
+        text(
+          h,
+          options.detail,
+          { ...type.subheadline, textAlign: "center" },
+          theme.muted,
+        ),
+      options.action !== undefined && filledButton(h, options.action),
+    );
+}
+
+export function problem<M>(
+  h: Native.H<M>,
+  message: string,
+  retry?: { readonly onPress: M; readonly disabled?: boolean },
+) {
+  return h.view
+    .style({ gap: 4 })
+    .children(
+      h.view
+        .style({
+          borderLeftWidth: 2,
+          borderColor: theme.pencil,
+          paddingLeft: 12,
+        })
+        .children(
+          text(h, message, type.subheadline)
+            .prop("role", "alert")
+            .prop("accessibilityLiveRegion", "polite"),
+        ),
+      retry !== undefined && textButton(h, { label: "Try again", ...retry }),
+    );
+}
+
+export function loading<M>(h: Native.H<M>, label: string) {
+  return h.view
+    .style({
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingVertical: 12,
+    })
+    .children(
+      ActivityIndicator(h, { props: { color: theme.muted } }),
+      text(h, label, type.subheadline, theme.muted),
+    );
+}
+
+/** A system page sheet with a grabber. Render it only while it is open. */
+export function sheet<M>(
+  h: Native.H<M>,
+  options: {
+    readonly title: string;
+    readonly onClose: M;
+    readonly children: Parameters<
+      ReturnType<typeof screenScroll<M>>["children"]
+    >;
+  },
+) {
+  return Modal(h, {
+    presentationStyle: "pageSheet",
+    animationType: "slide",
+    allowSwipeDismissal: true,
+    onRequestClose: options.onClose,
+  }).children(
+    h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+      h.view.style({
+        alignSelf: "center",
+        marginTop: 6,
+        width: 36,
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: theme.rule,
+      }),
+      h.view
+        .style({
+          minHeight: 60,
+          paddingHorizontal: 16,
+          flexDirection: "row",
+          alignItems: "center",
+        })
+        .children(
+          h.view.style({ width: 72 }),
+          h.view
+            .style({ flex: 1, alignItems: "center" })
+            .children(title(h, options.title, type.headline)),
+          h.view.style({ width: 72, alignItems: "flex-end" }).children(
+            nativeButtons(h, {
+              id: "sheet-done",
+              items: [{ id: "done", title: "Done", label: "Done" }],
+              onPress: () => options.onClose,
+            }),
+          ),
+        ),
+      screenScroll(h, { gap: 16 }).children(...options.children),
+    ),
+  );
+}

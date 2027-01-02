@@ -12,7 +12,20 @@ targets:
   LyridEffect:
     type: application
     platform: iOS
-    sources: [../Effect]
+    sources:
+      - ../Effect
+      - path: ../Desk/Type/Literata.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/Literata-Italic.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/AtkinsonHyperlegible-Regular.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/AtkinsonHyperlegible-Bold.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/AtkinsonHyperlegible-Italic.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/AtkinsonHyperlegible-BoldItalic.ttf
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.lyrid.effectui
       PRODUCT_NAME: LyridEffect
@@ -37,6 +50,7 @@ targets:
         CFBundleVersion: "1"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        UIAppFonts: [Literata.ttf, Literata-Italic.ttf, AtkinsonHyperlegible-Regular.ttf, AtkinsonHyperlegible-Bold.ttf, AtkinsonHyperlegible-Italic.ttf, AtkinsonHyperlegible-BoldItalic.ttf]
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

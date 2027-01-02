@@ -1,0 +1,140 @@
+import EffectUINative
+import UIKit
+
+func lyridColor(_ value: Any?) -> UIColor {
+  let pair = value as? [String: Any]
+  let shade = { (key: String) -> UIColor in
+    let text = (pair?[key] as? String ?? "").dropFirst()
+    guard let hex = UInt32(text, radix: 16) else { return .label }
+    return UIColor(
+      red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+      blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+  }
+  return UIColor { $0.userInterfaceStyle == .dark ? shade("dark") : shade("light") }
+}
+
+@MainActor
+final class LyridButtons: UIView, EffectUIHostedView {
+  static let viewName = "LyridButtons"
+  static let registeredProps = ["items", "look", "prefix", "ink", "soft", "muted"]
+
+  private let context: EffectUIContext
+  private var props: [String: Any] = [:]
+  private var content: UIView?
+
+  init(context: EffectUIContext) {
+    self.context = context
+    super.init(frame: .zero)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
+
+  override var intrinsicContentSize: CGSize {
+    content?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    content?.frame = bounds
+  }
+
+  func update(_ changed: [String: Any]) {
+    for (key, value) in changed { props[key] = value is NSNull ? nil : value }
+    content?.removeFromSuperview()
+    let items = props["items"] as? [[String: Any]] ?? []
+    let next = props["look"] as? String == "text" ? textMenu(items) : glass(items)
+    content = next
+    addSubview(next)
+    invalidateIntrinsicContentSize()
+    setNeedsLayout()
+  }
+
+  private func glass(_ items: [[String: Any]]) -> UIView {
+    let effect = UIGlassEffect()
+    effect.isInteractive = true
+    let capsule = UIVisualEffectView(effect: effect)
+    capsule.cornerConfiguration = .capsule()
+    let stack = UIStackView(arrangedSubviews: items.map { item in
+      var configuration = UIButton.Configuration.plain()
+      configuration.baseForegroundColor = lyridColor(props["ink"])
+      let symbol = item["symbol"] as? String
+      configuration.image = symbol.flatMap { UIImage(systemName: $0) }
+      configuration.preferredSymbolConfigurationForImage = .init(pointSize: 18, weight: .medium)
+      configuration.title = symbol == nil ? item["title"] as? String : nil
+      let button = make(item, configuration)
+      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      button.widthAnchor.constraint(greaterThanOrEqualToConstant: items.count > 1 ? 52 : 44)
+        .isActive = true
+      return button
+    })
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    capsule.contentView.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: capsule.contentView.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: capsule.contentView.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: capsule.contentView.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: capsule.contentView.bottomAnchor),
+    ])
+    return capsule
+  }
+
+  private func textMenu(_ items: [[String: Any]]) -> UIView {
+    guard let item = items.first else { return UIView() }
+    let font = UIFont.preferredFont(forTextStyle: .subheadline)
+    let title = NSMutableAttributedString()
+    if let prefix = props["prefix"] as? String {
+      title.append(NSAttributedString(
+        string: prefix + " ",
+        attributes: [.font: font, .foregroundColor: lyridColor(props["muted"])]))
+    }
+    title.append(NSAttributedString(
+      string: item["title"] as? String ?? "",
+      attributes: [.font: font, .foregroundColor: lyridColor(props["soft"])]))
+    var configuration = UIButton.Configuration.plain()
+    configuration.attributedTitle = AttributedString(title)
+    configuration.image = UIImage(systemName: "chevron.up.chevron.down")
+    configuration.preferredSymbolConfigurationForImage = .init(textStyle: .caption2)
+    configuration.imagePlacement = .trailing
+    configuration.imagePadding = 6
+    configuration.contentInsets = .zero
+    configuration.baseForegroundColor = lyridColor(props["muted"])
+    let button = make(item, configuration)
+    button.contentHorizontalAlignment = .leading
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    return button
+  }
+
+  private func make(_ item: [String: Any], _ configuration: UIButton.Configuration) -> UIButton {
+    let id = item["id"] as? String ?? ""
+    let button = UIButton(configuration: configuration)
+    button.accessibilityLabel = item["label"] as? String
+    button.accessibilityIdentifier = id
+    button.isEnabled = item["disabled"] as? Bool != true
+    if let sections = item["menu"] as? [[String: Any]] {
+      button.menu = menu(sections)
+      button.showsMenuAsPrimaryAction = true
+    } else {
+      button.addAction(
+        UIAction { [context] _ in context.emit("activate", ["id": id]) }, for: .primaryActionTriggered)
+    }
+    return button
+  }
+
+  private func menu(_ sections: [[String: Any]]) -> UIMenu {
+    UIMenu(children: sections.map { section in
+      let actions = (section["items"] as? [[String: Any]] ?? []).map { item -> UIAction in
+        let id = item["id"] as? String ?? ""
+        var attributes: UIMenuElement.Attributes = []
+        if item["destructive"] as? Bool == true { attributes.insert(.destructive) }
+        if item["disabled"] as? Bool == true { attributes.insert(.disabled) }
+        return UIAction(
+          title: item["title"] as? String ?? "",
+          image: (item["symbol"] as? String).flatMap { UIImage(systemName: $0) },
+          attributes: attributes, state: item["checked"] as? Bool == true ? .on : .off
+        ) { [context] _ in context.emit("select", ["id": id]) }
+      }
+      return UIMenu(title: section["title"] as? String ?? "", options: .displayInline, children: actions)
+    })
+  }
+}

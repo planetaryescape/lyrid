@@ -1,34 +1,54 @@
 import type { Native } from "@effect/ui-native";
 import { Button, Pressable, SafeArea } from "@effect/ui-native/kit";
+import { tabBarClearance } from "../ui/pieces";
+import { theme } from "../ui/theme";
+import { type } from "../ui/type";
 
 export const colors = {
-  paper: "#f6f3ec",
-  ink: "#252b22",
-  soft: "#5e6659",
-  line: "#d8d2c5",
-  alert: "#8c2d19",
-} as const;
+  get paper() {
+    return theme.page;
+  },
+  get ink() {
+    return theme.ink;
+  },
+  get soft() {
+    return theme.muted;
+  },
+  get line() {
+    return theme.rule;
+  },
+  get alert() {
+    return theme.loud;
+  },
+};
 
 export const inputStyle = {
   padding: 14,
   borderWidth: 1,
-  borderColor: colors.soft,
-  borderRadius: 8,
-  color: colors.ink,
+  get borderColor() {
+    return theme.rule;
+  },
+  get backgroundColor() {
+    return theme.surface;
+  },
+  borderRadius: 6,
+  get color() {
+    return theme.ink;
+  },
   fontSize: 17,
-} as const;
+};
 
 export function heading<M>(h: Native.H<M>, text: string) {
   return h.text
     .prop("role", "heading")
-    .style({ color: colors.ink, fontSize: 30, fontWeight: "600" })
+    .style({ color: colors.ink, ...type.largeTitle })
     .children(text);
 }
 
 export function section<M>(h: Native.H<M>, text: string) {
   return h.text
     .prop("role", "heading")
-    .style({ color: colors.ink, fontSize: 20, fontWeight: "600" })
+    .style({ color: colors.ink, ...type.headline })
     .children(text);
 }
 
@@ -105,7 +125,7 @@ export function row<M>(
     .children(
       options.note !== undefined && caption(h, options.note),
       h.text
-        .style({ color: colors.ink, fontSize: 20, fontWeight: "600" })
+        .style({ color: colors.ink, ...type.rowTitle })
         .children(options.title),
       options.detail !== undefined &&
         h.text
@@ -124,6 +144,10 @@ export function scrollBody<M>(h: Native.H<M>) {
   return h.scroll
     .prop("automaticallyAdjustKeyboardInsets", true)
     .keyboardShouldPersistTaps("handled")
-    .prop("contentContainerStyle", { padding: 24, gap: 18 })
+    .prop("contentContainerStyle", {
+      padding: 24,
+      paddingBottom: tabBarClearance,
+      gap: 18,
+    })
     .style({ flex: 1 });
 }
