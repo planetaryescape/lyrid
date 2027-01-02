@@ -168,18 +168,21 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
   private let account: String
   private let service = "xyz.planetaryescape.lyrid.effectui.private-session-cookies.v1"
   private let keychain: any PrivateSessionKeychainClient
+  private let mirrorKeychain: (any PrivateSessionKeychainClient)?
 
   public init(
     serverOrigin: URL,
     sessionHandle: String,
     authOrigin: URL,
-    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient()
+    keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient(),
+    mirrorKeychain: (any PrivateSessionKeychainClient)? = nil
   ) throws(StorageError) {
     guard StagedCookieJar.isOrigin(serverOrigin), StagedCookieJar.isOrigin(authOrigin),
       !sessionHandle.isEmpty
     else { throw StorageError.invalidScope }
     self.authOrigin = authOrigin
     self.keychain = keychain
+    self.mirrorKeychain = mirrorKeychain
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let encoded = try? encoder.encode(
@@ -214,18 +217,8 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
   }
 
   public func clear() throws(StorageError) {
-    let status = keychain.delete(query)
-    if status == errSecSuccess || status == errSecItemNotFound { return }
-    guard let empty = try? JSONEncoder().encode(Archive(authOrigin: authOrigin, cookies: []))
-    else { throw StorageError.corrupt }
-    let attributes: [String: Any] = [
-      kSecValueData as String: empty,
-      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-    ]
-    let updated = keychain.update(query, attributes: attributes)
-    guard updated == errSecSuccess || updated == errSecItemNotFound else {
-      throw StorageError.unavailable(updated)
-    }
+    try clear(using: keychain)
+    if let mirrorKeychain { try? clear(using: mirrorKeychain) }
   }
 
   private var query: [String: Any] {
@@ -238,10 +231,20 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
   }
 
   private func read() throws(StorageError) -> [PrivateSessionCookieRecord] {
+    let cookies = try read(using: keychain)
+    if !cookies.isEmpty, let mirrorKeychain {
+      mirrorIfNeeded(cookies, using: mirrorKeychain)
+    }
+    return cookies
+  }
+
+  private func read(
+    using client: any PrivateSessionKeychainClient
+  ) throws(StorageError) -> [PrivateSessionCookieRecord] {
     var request = query
     request[kSecReturnData as String] = true
     request[kSecMatchLimit as String] = kSecMatchLimitOne
-    let (status, data) = keychain.copyMatching(request)
+    let (status, data) = client.copyMatching(request)
     if status == errSecItemNotFound { return [] }
     guard status == errSecSuccess else { throw StorageError.unavailable(status) }
     guard let data,
@@ -255,6 +258,20 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
     return archive.cookies
   }
 
+  private func mirrorIfNeeded(
+    _ cookies: [PrivateSessionCookieRecord],
+    using client: any PrivateSessionKeychainClient
+  ) {
+    guard let data = try? JSONEncoder().encode(Archive(authOrigin: authOrigin, cookies: cookies))
+    else { return }
+    var request = query
+    request[kSecReturnData as String] = true
+    request[kSecMatchLimit as String] = kSecMatchLimitOne
+    let (status, existing) = client.copyMatching(request)
+    if status == errSecSuccess, existing == data { return }
+    try? write(data, using: client, cancellable: false)
+  }
+
   private func write(
     _ cookies: [PrivateSessionCookieRecord], cancellable: Bool = false
   ) throws(StorageError) {
@@ -265,19 +282,43 @@ public actor PrivateSessionCookieStore: PrivateSessionCookieStorage {
     }
     guard let data = try? JSONEncoder().encode(Archive(authOrigin: authOrigin, cookies: cookies))
     else { throw StorageError.corrupt }
+    if cancellable && Task.isCancelled { throw StorageError.cancelled }
+    try write(data, using: keychain, cancellable: cancellable)
+    if let mirrorKeychain {
+      try? write(data, using: mirrorKeychain, cancellable: cancellable)
+    }
+  }
+
+  private func write(
+    _ data: Data, using client: any PrivateSessionKeychainClient, cancellable: Bool
+  ) throws(StorageError) {
     let attributes: [String: Any] = [
       kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
     ]
-    if cancellable && Task.isCancelled { throw StorageError.cancelled }
-    let status = keychain.update(query, attributes: attributes)
+    let status = client.update(query, attributes: attributes)
     if status == errSecItemNotFound {
       let addition = query.merging(attributes) { _, value in value }
       if cancellable && Task.isCancelled { throw StorageError.cancelled }
-      let added = keychain.add(addition)
+      let added = client.add(addition)
       guard added == errSecSuccess else { throw StorageError.unavailable(added) }
     } else if status != errSecSuccess {
       throw StorageError.unavailable(status)
+    }
+  }
+
+  private func clear(using client: any PrivateSessionKeychainClient) throws(StorageError) {
+    let status = client.delete(query)
+    if status == errSecSuccess || status == errSecItemNotFound { return }
+    guard let empty = try? JSONEncoder().encode(Archive(authOrigin: authOrigin, cookies: []))
+    else { throw StorageError.corrupt }
+    let attributes: [String: Any] = [
+      kSecValueData as String: empty,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    let updated = client.update(query, attributes: attributes)
+    guard updated == errSecSuccess || updated == errSecItemNotFound else {
+      throw StorageError.unavailable(updated)
     }
   }
 }

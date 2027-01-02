@@ -1,3 +1,4 @@
+import { Native } from "@effect/ui-native";
 import {
   Context,
   Deferred,
@@ -6,10 +7,13 @@ import {
   Fiber,
   FiberSet,
   Layer,
+  Ref,
   Scope,
   Semaphore,
+  Stream,
 } from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import { clearShareAccount, setShareAccount } from "../intake/ShareInbox";
 import { NativeIdentityTransportLive } from "../identity/NativeIdentityTransport";
 import {
   IdentityProtocolError,
@@ -74,6 +78,7 @@ export function makeAccountServicesLayer(
   return Layer.fresh(
     Layer.unwrap(
       Effect.gen(function* () {
+        const device = yield* Native.Device;
         const layerScope = yield* Effect.scope;
         const capabilityScope = yield* Scope.fork(layerScope);
         const inFlight = yield* Scope.provide(FiberSet.make(), capabilityScope);
@@ -270,6 +275,51 @@ export function makeAccountServicesLayer(
                 closed = true;
                 yield* disposeCapabilities(exit);
               }),
+            );
+
+            const mirroredAccount = yield* Ref.make<{
+              readonly serverOrigin: string;
+              readonly authUserId: string;
+              readonly readerId: string;
+            } | null>(null);
+            const applyShareAccount = (state: AuthState) =>
+              Effect.gen(function* () {
+                if (
+                  state._tag === "Authenticated" ||
+                  state._tag === "RenewalNeeded"
+                ) {
+                  yield* setShareAccount(device, server, state.scope);
+                  yield* Ref.set(mirroredAccount, {
+                    serverOrigin: server.serverOrigin,
+                    authUserId: state.scope.authUserId,
+                    readerId: state.scope.readerId,
+                  });
+                  return;
+                }
+                const previous = yield* Ref.get(mirroredAccount);
+                if (previous !== null) {
+                  yield* clearShareAccount(device, previous);
+                  yield* Ref.set(mirroredAccount, null);
+                }
+              }).pipe(Effect.ignore);
+            yield* applyShareAccount(yield* session.currentState);
+            yield* session.changes.pipe(
+              Stream.runForEach((event) =>
+                event._tag === "StateChanged"
+                  ? applyShareAccount(event.state)
+                  : Effect.void,
+              ),
+              Effect.forkScoped,
+            );
+            yield* Effect.addFinalizer(() =>
+              Ref.get(mirroredAccount).pipe(
+                Effect.flatMap((previous) =>
+                  previous === null
+                    ? Effect.void
+                    : clearShareAccount(device, previous),
+                ),
+                Effect.ignore,
+              ),
             );
 
             const fencedState = Effect.map(

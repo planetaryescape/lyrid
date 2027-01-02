@@ -29,7 +29,10 @@ public final class LyridAuthTransport: NSObject, RCTBridgeModule {
   private var invalidated = false
 
   public override init() {
-    self.engine = AuthTransportEngine()
+    let mirror = EffectShareConstants.keychainGroup.map {
+      SharedKeychainClient(accessGroup: $0)
+    }
+    self.engine = AuthTransportEngine(mirrorKeychain: mirror)
     super.init()
   }
 

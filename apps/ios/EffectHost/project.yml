@@ -14,6 +14,7 @@ targets:
     platform: iOS
     sources:
       - ../Effect
+      - ../EffectShareCore
       - path: ../Desk/Type/Literata.ttf
         buildPhase: resources
       - path: ../Desk/Type/Literata-Italic.ttf
@@ -36,6 +37,16 @@ targets:
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ENABLE_USER_SCRIPT_SANDBOXING: NO
       SWIFT_OBJC_BRIDGING_HEADER: ""
+    entitlements:
+      path: ../Effect/LyridEffect.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.xyz.planetaryescape.lyrid.effectui
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
+          - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+    dependencies:
+      - target: LyridEffectShare
     preBuildScripts:
       - name: Bundle Effect UI
         basedOnDependencyAnalysis: false
@@ -54,12 +65,14 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         ITSAppUsesNonExemptEncryption: false
+        ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
         UILaunchScreen: {}
         UIAppFonts: [Literata.ttf, Literata-Italic.ttf, AtkinsonHyperlegible-Regular.ttf, AtkinsonHyperlegible-Bold.ttf, AtkinsonHyperlegible-Italic.ttf, AtkinsonHyperlegible-BoldItalic.ttf, CinzelDecorative-Bold.ttf, UnifrakturMaguntia-Book.ttf]
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSFaceIDUsageDescription: Unlock your downloaded reading when you are offline.
+        NSLocalNetworkUsageDescription: Connect to the Lyrid server you choose on your local network so you can read and sync your library.
         CFBundleURLTypes:
           - CFBundleURLName: xyz.planetaryescape.lyrid.effectui
             CFBundleURLSchemes: [lyrid-effect]
@@ -69,6 +82,48 @@ targets:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Default Configuration
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).EffectSceneDelegate
+  LyridEffectShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ../EffectShare
+      - ../EffectShareCore
+      - ../Effect/PrivateSessionCookieStore.swift
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.lyrid.effectui.Share
+      PRODUCT_NAME: LyridEffectShare
+      SKIP_INSTALL: YES
+    entitlements:
+      path: ../EffectShare/EffectShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.xyz.planetaryescape.lyrid.effectui
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+    info:
+      path: ../EffectShare/Info.plist
+      properties:
+        CFBundleDisplayName: Lyrid Effect
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
+          NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: SharePage
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $item,
+                SUBQUERY($item.attachments, $file,
+                  ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf"
+                  OR ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "org.idpf.epub-container"
+                ).@count == 1 OR SUBQUERY($item.attachments, $attachment,
+                  (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+                   OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.property-list"
+                   OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url")
+                  AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url")
+                ).@count > 0
+              ).@count == 1
   EffectNativeTests:
     type: bundle.unit-test
     platform: iOS

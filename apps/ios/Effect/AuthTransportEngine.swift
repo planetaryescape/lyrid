@@ -47,16 +47,19 @@ public actor AuthTransportEngine {
   private var invalidated = false
   private let protocolClasses: [AnyClass]
   private let keychain: any PrivateSessionKeychainClient
+  private let mirrorKeychain: (any PrivateSessionKeychainClient)?
   private let cookieStoreFactory: (@Sendable (URL, String) throws -> any PrivateSessionCookieStorage)?
   private var runningRequests: Set<String> = []
 
   public init(
     protocolClasses: [AnyClass] = [],
     keychain: any PrivateSessionKeychainClient = SecurityPrivateSessionKeychainClient(),
+    mirrorKeychain: (any PrivateSessionKeychainClient)? = nil,
     cookieStoreFactory: (@Sendable (URL, String) throws -> any PrivateSessionCookieStorage)? = nil
   ) {
     self.protocolClasses = protocolClasses
     self.keychain = keychain
+    self.mirrorKeychain = mirrorKeychain
     self.cookieStoreFactory = cookieStoreFactory
   }
 
@@ -453,7 +456,7 @@ public actor AuthTransportEngine {
         authBase: authBase,
         cookies: try cookieStoreFactory?(origin, sessionHandle) ?? PrivateSessionCookieStore(
           serverOrigin: origin, sessionHandle: sessionHandle, authOrigin: origin,
-          keychain: keychain
+          keychain: keychain, mirrorKeychain: mirrorKeychain
         ), tail: Task {}
       )
     } catch { throw AuthTransportFailure.storage }
