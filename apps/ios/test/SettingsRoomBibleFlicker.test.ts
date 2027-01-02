@@ -65,6 +65,7 @@ const settingsAnswers = (
   "apiTokens:list": [],
   "providerCredentials:list": [],
   "providerCredentials:capabilities": {},
+  "chatgpt:connection": null,
 });
 
 it.effect("keeps settings content visible while returning to the tab", () => {

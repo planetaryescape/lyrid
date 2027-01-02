@@ -6,6 +6,7 @@ import { loadMeasuring, saveMeasuring } from "./readingTimePreference";
 import {
   BiblePreferences,
   BibleTranslation,
+  ChatGptState,
   ModelCatalogue,
   ProviderCapabilities,
   ProviderId,
@@ -21,11 +22,11 @@ const accountChanged = new AccountApiError({
   message: "Your account changed. Try again.",
 });
 
-const fetchSnapshot = (api: typeof AccountApi.Service) =>
+export const fetchSnapshot = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
     const account = yield* api.account;
     const origin = yield* api.origin.pipe(Effect.orElseSucceed(() => null));
-    const [reader, bible, models, voices, credentials, capabilities] =
+    const [reader, bible, models, voices, credentials, capabilities, chatgpt] =
       yield* Effect.all(
         [
           api.query("auth:currentReader", {}, Schema.NullOr(ReaderIdentity)),
@@ -42,6 +43,9 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
             {},
             ProviderCapabilities,
           ),
+          api
+            .query("chatgpt:connection", {}, Schema.NullOr(ChatGptState))
+            .pipe(Effect.orElseSucceed(() => null)),
         ],
         { concurrency: "unbounded" },
       );
@@ -77,6 +81,7 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
       voices,
       credentials,
       unavailableProviders: capabilities.unavailable ?? [],
+      chatgpt,
       countReading,
     };
   });

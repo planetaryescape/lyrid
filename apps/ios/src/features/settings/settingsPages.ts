@@ -4,6 +4,7 @@ import { DEFAULT_SERVER_ORIGIN } from "../../discovery/ServerOrigin";
 import { textSettings } from "../../reader/appearance/ReadingAppearancePanel";
 import { aboutLyrid, licences } from "./aboutViews";
 import { deletionWord } from "./accountDeletion";
+import { chatGptPlanSection } from "./chatGptPlan";
 import { OfflinePanel } from "./OfflinePanel";
 import { OwnerSetupPanel } from "./OwnerSetupPanel";
 import { ReadersPanel } from "./ReadersPanel";
@@ -397,7 +398,7 @@ function services(h: H, model: SettingsModel) {
         {
           id: "services",
           footer:
-            "Connect OpenRouter, OpenAI or Anthropic with your own key for answers, margin notes, summaries and search.",
+            "Connect OpenRouter, OpenAI or Anthropic with your own key, or use your ChatGPT plan, for answers, margin notes, summaries and search.",
         },
         [
           pressCell(h, {
@@ -409,6 +410,7 @@ function services(h: H, model: SettingsModel) {
           }),
         ],
       ),
+    chatGptPlanSection(h, model),
     models !== null &&
       models.available.length > 0 &&
       section(h, { id: "models", header: "Account models" }, [

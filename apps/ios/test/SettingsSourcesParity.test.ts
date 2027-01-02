@@ -68,6 +68,7 @@ const settingsAnswers: Readonly<Record<string, unknown>> = {
   "apiTokens:list": [],
   "providerCredentials:list": [],
   "providerCredentials:capabilities": {},
+  "chatgpt:connection": null,
 };
 
 const countReadingSwitch = Locator.make("count reading switch", (root) =>
