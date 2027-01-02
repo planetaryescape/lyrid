@@ -36,6 +36,7 @@ import { NotesScreen } from "../features/notes/NotesScreen";
 import { NoteScreen } from "../features/notes/NoteScreen";
 import { IdeasScreen } from "../features/notes/IdeasScreen";
 import { BibleScreen } from "../features/bible/BibleScreen";
+import { DeepStudyHelpScreen } from "../features/help/DeepStudyHelpScreen";
 import { ReadingRoomScreen } from "../features/room/ReadingRoomScreen";
 import { DictionaryScreen } from "../features/room/DictionaryScreen";
 import { SourcesScreen } from "../features/settings/SourcesScreen";
@@ -93,6 +94,7 @@ const barless: ReadonlyArray<string> = [
   "ArticleShare",
   "ArticleListen",
   "Ask",
+  "StudyHelp",
 ];
 
 const readableWidth = 720;
@@ -386,6 +388,11 @@ const RootView = Native.component({
           IdeasScreen(screen, { key: "ideas", props: { canGoBack } }),
         Bible: () =>
           BibleScreen(screen, { key: "bible", props: { canGoBack } }),
+        StudyHelp: () =>
+          DeepStudyHelpScreen(screen, {
+            key: "study-help",
+            props: { canGoBack },
+          }),
         ReadingRoom: () =>
           ReadingRoomScreen(screen, {
             key: "readingRoom",

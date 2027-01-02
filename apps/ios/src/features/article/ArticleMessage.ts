@@ -30,6 +30,7 @@ export const ArticlePanelName = Schema.Literals([
   "style",
   "chapters",
   "delete",
+  "shortcuts",
 ]);
 
 const Closing = Schema.Struct({
@@ -86,13 +87,20 @@ export const Message = UiSchema.TaggedEnum({
   },
   Go: { to: ArticleDestination },
   Turned: { unitIndex: Schema.Finite },
-  Opened: { index: Schema.Finite, text: Schema.optionalKey(Schema.String) },
+  Opened: {
+    index: Schema.Finite,
+    text: Schema.optionalKey(Schema.String),
+    through: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  },
   SelectionChanged: {
     paragraphIndex: Schema.Finite,
     start: Schema.Finite,
     length: Schema.Finite,
   },
   SelectionCleared: {},
+  ExtendSelection: {},
+  KeyPressed: { key: Schema.String },
+  KeyFocusLost: {},
   SelectionMarked: { kind: MarkKind, color: Schema.String },
   SelectionRemoved: { kind: MarkKind },
   SelectionDefine: {},

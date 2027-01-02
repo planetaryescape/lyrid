@@ -49,6 +49,7 @@ export const AppRoute = Route.union({
   Note: Route.make("/notes/:noteId", { params: { noteId: Schema.String } }),
   Ideas: Route.make("/ideas"),
   Bible: Route.make("/bible"),
+  StudyHelp: Route.make("/help/deep-study"),
   ReadingRoom: Route.make("/reading-room"),
   Dictionary: Route.make("/dictionary"),
   Sources: Route.make("/sources"),

@@ -205,6 +205,8 @@ const BibleView = Native.component({
       $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
     OpenSettings: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Settings()).pipe(Command.asNoop)),
+    OpenStudyHelp: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.StudyHelp()).pipe(Command.asNoop)),
     RetryStart: ($) =>
       $.evolve({
         status: null,

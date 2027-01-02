@@ -5,7 +5,7 @@ import {
   type ReadingAppearance,
   readingParagraphStyle,
 } from "../../reader/appearance/ReadingAppearance";
-import { ParagraphView } from "../../reader/ParagraphView";
+import { isValidUtf16Range, ParagraphView } from "../../reader/ParagraphView";
 import type { PassageInk } from "../../story/StoryParts";
 import { StoryId, SwiftUuid } from "../../story/SwiftPrimitives";
 import { text } from "../../ui/pieces";
@@ -38,8 +38,13 @@ function uuidFrom(value: string) {
 function inks(
   block: TextBlock,
   marks: ReadonlyArray<Mark>,
+  held: {
+    readonly paragraphIndex: number;
+    readonly start: number;
+    readonly length: number;
+  } | null,
 ): ReadonlyArray<PassageInk> {
-  return marksOn(block, marks).map((mark) => ({
+  const drawn = marksOn(block, marks).map((mark) => ({
     id: decodeUuid(uuidFrom(mark._id)),
     paragraph: block.index,
     text: mark.text,
@@ -48,6 +53,25 @@ function inks(
     color: mark.color ?? (mark.kind === "underline" ? "cobalt" : "yellow"),
     imported: false,
   }));
+  if (
+    held === null ||
+    held.paragraphIndex !== block.index ||
+    !isValidUtf16Range(block.text, held.start, held.length)
+  ) {
+    return drawn;
+  }
+  return [
+    ...drawn,
+    {
+      id: decodeUuid(uuidFrom("held-anchor")),
+      paragraph: block.index,
+      text: block.text.slice(held.start, held.start + held.length),
+      offset: held.start,
+      kind: "underline",
+      color: "graphite",
+      imported: false,
+    },
+  ];
 }
 
 const tints = {
@@ -167,6 +191,11 @@ export function blockRow(
     readonly remarks: ReadonlyArray<Remark>;
     readonly appearance: ReadingAppearance;
     readonly selectionClear: number;
+    readonly held: {
+      readonly paragraphIndex: number;
+      readonly start: number;
+      readonly length: number;
+    } | null;
     readonly line: number;
     readonly opening: boolean;
     readonly arrived: boolean;
@@ -187,7 +216,7 @@ export function blockRow(
       paragraphIndex: block.index,
       text: block.text,
       look: block.look,
-      marks: inks(block, options.marks),
+      marks: inks(block, options.marks, options.held),
       ...style,
       ...(options.selectionClear > 0
         ? { clearSelection: options.selectionClear }

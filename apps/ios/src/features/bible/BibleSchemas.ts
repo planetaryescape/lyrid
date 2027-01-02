@@ -457,6 +457,7 @@ export const BibleMessage = UiSchema.TaggedEnum({
   OpenSignIn: {},
   OpenServer: {},
   OpenSettings: {},
+  OpenStudyHelp: {},
   RetryStart: {},
   Started: { status: AccountStatus },
   SetupLoaded: {
