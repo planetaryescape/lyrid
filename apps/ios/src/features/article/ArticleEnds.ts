@@ -58,7 +58,7 @@ export function articleHead(
     article.offline &&
       text(
         h,
-        "Offline copy. Highlights and notes need a connection, and pictures are not included.",
+        "Offline copy. Highlights and notes will sync when you reconnect, and pictures are not included.",
         type.footnote,
         theme.muted,
       ),

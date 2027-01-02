@@ -14,6 +14,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
+import { publishGlance } from "../app/Glance";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 import {
   clearShareAccount,
@@ -329,6 +330,7 @@ export function makeAccountServicesLayer(
                 if (previous !== null) {
                   yield* clearShareAccount(device, previous);
                   yield* Ref.set(mirroredAccount, null);
+                  yield* publishGlance({ current: null });
                 }
               }).pipe(Effect.ignore);
             yield* applyShareAccount(yield* session.currentState);
