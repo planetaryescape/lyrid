@@ -175,7 +175,7 @@ function feedCell(
     : undefined;
   const menu: BarItem = {
     id: `manage-${feed._id}`,
-    symbol: "ellipsis",
+    symbol: "ellipsis.circle",
     label: `Manage ${feed.title}`,
     disabled: model.busy,
     menu: [
@@ -214,6 +214,7 @@ function feedCell(
         ),
       nativeButtons(h, {
         id: `manage-${feed._id}`,
+        look: "plain",
         items: [menu],
         onSelect: (id) =>
           id === "toggle"
@@ -227,7 +228,7 @@ function feedCell(
           paddingTop: 10,
           gap: 10,
           borderTopWidth: 1,
-          borderColor: theme.rule,
+          borderColor: theme.separator,
         })
         .children(
           line(

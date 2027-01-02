@@ -10,6 +10,7 @@ import {
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
+import { sheetSize } from "../../ui/native";
 import { sheetBar } from "./libraryPieces";
 import type { Action, Details } from "./ShelfCommands";
 
@@ -75,14 +76,7 @@ export function rowSheet<M>(
       .prop("accessible", true)
       .prop("role", "button")
       .prop("accessibilityLabel", label)
-      .style({
-        minHeight: 52,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 14,
-        borderTopWidth: 1,
-        borderColor: theme.rule,
-      })
+      .style({ flexDirection: "row", alignItems: "center", gap: 10 })
       .children(
         h.view.style({ width: 28, alignItems: "center" }).children(
           symbol(h, icon, {
@@ -90,7 +84,15 @@ export function rowSheet<M>(
             color: danger ? theme.loud : theme.ink,
           }),
         ),
-        text(h, label, type.body, danger ? theme.loud : theme.ink),
+        h.view
+          .style({
+            flex: 1,
+            minHeight: 50,
+            justifyContent: "center",
+            borderTopWidth: 1,
+            borderColor: theme.separator,
+          })
+          .children(text(h, label, type.body, danger ? theme.loud : theme.ink)),
       );
   const asked =
     confirming === null
@@ -103,6 +105,7 @@ export function rowSheet<M>(
     onRequestClose: messages.close,
   }).children(
     h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+      sheetSize(h, "half"),
       sheetBar(h, {
         title: "Library",
         cancel: {
@@ -118,7 +121,7 @@ export function rowSheet<M>(
             .style({
               backgroundColor: theme.surface,
               borderRadius: 26,
-              paddingHorizontal: 18,
+              paddingHorizontal: 16,
             })
             .children(
               text(h, panel.title, {
@@ -147,30 +150,27 @@ export function rowSheet<M>(
                           messages.act("unlove"),
                         )
                       : choice("Love", "heart", messages.act("love")),
-                    ...(details.archived
-                      ? [
-                          choice(
-                            "Mark unread",
-                            "arrow.uturn.backward",
-                            messages.confirm("restore"),
-                          ),
-                        ]
-                      : [
-                          choice(
-                            "Finish",
-                            "checkmark",
-                            details.book
-                              ? messages.confirm("finish")
-                              : messages.act("finish"),
-                          ),
-                          choice(
-                            "Archive",
-                            "archivebox",
-                            details.book
-                              ? messages.confirm("archive")
-                              : messages.act("archive"),
-                          ),
-                        ]),
+                    details.archived
+                      ? choice(
+                          "Mark unread",
+                          "arrow.uturn.backward",
+                          messages.confirm("restore"),
+                        )
+                      : choice(
+                          "Archive",
+                          "archivebox",
+                          details.book
+                            ? messages.confirm("archive")
+                            : messages.act("archive"),
+                        ),
+                    !details.archived &&
+                      choice(
+                        "Finish",
+                        "checkmark",
+                        details.book
+                          ? messages.confirm("finish")
+                          : messages.act("finish"),
+                      ),
                     choice("Delete", "trash", messages.askDelete, true),
                   ]),
             ),

@@ -20,6 +20,9 @@ public enum EffectViewRegistry {
     EffectUI.register(LyridTabBar.viewName, props: LyridTabBar.registeredProps) { context in
       LyridTabBar(context: context)
     }
+    EffectUI.register(LyridSlider.viewName, props: LyridSlider.registeredProps) { context in
+      LyridSlider(context: context)
+    }
     EffectUI.register(LyridSheet.viewName, props: LyridSheet.registeredProps) { context in
       LyridSheet(context: context)
     }

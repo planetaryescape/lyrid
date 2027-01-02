@@ -23,6 +23,7 @@ export const Voice = Schema.Struct({
 export const NarratorRequest = UiSchema.TaggedEnum({
   play: {},
   pause: {},
+  clear: {},
   seek: { index: Schema.Finite, play: Schema.Boolean },
   rate: { rate: Schema.Finite },
   voice: { voice: Schema.String },

@@ -5,10 +5,11 @@ import { screenScroll, symbol, tabBarClearance, text } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 
-export function formScroll<M>(h: Native.H<M>) {
+/** `headed` is for a page that starts with a section heading. */
+export function formScroll<M>(h: Native.H<M>, headed = false) {
   return screenScroll(h).prop("contentContainerStyle", {
     paddingHorizontal: 16,
-    paddingTop: 36,
+    paddingTop: headed ? 10 : 36,
     paddingBottom: tabBarClearance,
     gap: 36,
   });
@@ -26,7 +27,7 @@ export function section<M>(
   const shown = cells.filter((item) => item !== false);
   return h.view
     .key(options.id)
-    .style({ gap: 8 })
+    .style({ gap: 8, marginBottom: options.footer === undefined ? 0 : -14 })
     .children(
       options.header !== undefined &&
         text(h, options.header, {
@@ -46,7 +47,7 @@ export function section<M>(
                 .key(`${options.id}-${at}`)
                 .style({
                   borderBottomWidth: at === shown.length - 1 ? 0 : 1,
-                  borderColor: theme.rule,
+                  borderColor: theme.separator,
                 })
                 .children(item),
             ),
@@ -138,7 +139,7 @@ export function pressCell<M>(
         options.value !== undefined &&
           text(h, options.value, type.body, theme.muted),
         options.chevron === true &&
-          symbol(h, "chevron.right", { size: 13, color: theme.muted }),
+          symbol(h, "chevron.right", { size: 13, color: theme.chevron }),
       ),
   );
 }
@@ -161,7 +162,8 @@ export function switchCell<M>(
         trackColor: { true: theme.ink },
       },
       onToggle: ({ checked }) => options.onToggle(checked),
-    }).prop("accessibilityLabel", options.label)
+    })
+      .prop("accessibilityLabel", options.label)
       .style({ alignSelf: "center" }),
   );
 }

@@ -3,7 +3,8 @@ import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
 import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { Locator, Play, TestHost } from "effect/ui/testing";
-import { AccountApi } from "../src/account/AccountApi";
+import { TestClock } from "effect/testing";
+import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { AccountSessionHost } from "../src/app/AccountSessionHost";
 import { AppRoute } from "../src/app/Routes";
 import { Downloads } from "../src/downloads/Downloads";
@@ -42,6 +43,31 @@ const answers: Readonly<Record<string, unknown>> = {
     },
   ],
   "readingActivity:furthestPlace": null,
+  "reflections:getByArticle": {
+    _id: "reflection",
+    strongestPoint: "The survey is honest.",
+    weakestAssumption: "Paper is wrong.",
+    credibleCounterview: "The path moved.",
+    questionForYou: "Who corrects the map?",
+  },
+  "impressions:getByArticle": null,
+  "articles:deletionPreview": {
+    highlights: 2,
+    userNotes: 1,
+    companionThreads: 0,
+    impressions: 0,
+    reflections: 0,
+    partial: false,
+    fromFeed: false,
+    inReader: false,
+  },
+  "actions/bible:defineEnglishWord": {
+    entries: [
+      {
+        meanings: [{ partOfSpeech: "noun", definitions: ["A first meaning."] }],
+      },
+    ],
+  },
 };
 
 const saved: Array<string> = [];
@@ -58,7 +84,8 @@ const api: typeof AccountApi.Service = {
       Effect.andThen(Schema.decodeUnknownEffect(result)(null)),
       Effect.orDie,
     ),
-  action: unused,
+  action: (path, _args, result) =>
+    Schema.decodeUnknownEffect(result)(answers[path]).pipe(Effect.orDie),
 };
 
 const platform = Layer.mergeAll(
@@ -107,14 +134,158 @@ it.effect("shows the reader with its map, margin, style and menu", () =>
     yield* play.expect(Locator.testId("passage-highlight")).toExist();
     expect(play.root.model()?.open).toBe(1);
 
+    yield* play.fire(Locator.testId("sheet-done"), "activate", { id: "done" });
+
     yield* play.fire(Locator.testId("bar-trailing"), "activate", {
       id: "style",
     });
     yield* play.expect(Locator.testId("reading-appearance-panel")).toExist();
+    yield* play.fire(Locator.testId("sheet-done"), "activate", { id: "done" });
+
+    yield* play.fire(Locator.testId("beside-remark"), "press", press);
+    yield* play.fire(Locator.testId("passage-define"), "press", press);
+    yield* play.fire(Locator.testId("definition-word-1"), "press", press);
+    yield* TestHost.settle;
+    yield* play.expect(Locator.testId("definition-sentence")).toExist();
+    yield* play.expect(Locator.text("A first meaning.")).toExist();
+    yield* play.fire(Locator.testId("sheet-done"), "activate", { id: "done" });
+
+    yield* play.fire(Locator.testId("closing-star-4"), "press", press);
+    yield* TestHost.settle;
+    expect(saved).toContain("impressions:save");
+    yield* play.expect(Locator.text("Who corrects the map?")).toExist();
+
+    yield* play.fire(Locator.testId("bar-trailing"), "select", {
+      id: "delete",
+    });
+    yield* TestHost.settle;
+    yield* play
+      .expect(Locator.text(/This also deletes 2 highlights and 1 note\./))
+      .toExist();
+    yield* play.fire(Locator.testId("sheet-done"), "activate", { id: "done" });
 
     yield* play.fire(Locator.testId("bar-trailing"), "select", { id: "save" });
     yield* TestHost.settle;
     expect(saved).toContain("savedArticles:unsave");
     expect(play.root.model()?.article?.saved).toBe(false);
+  }).pipe(Effect.provide(platform), Effect.scoped),
+);
+
+it.effect("arrives at a passage, marks it briefly and opens its note", () =>
+  Effect.gen(function* () {
+    const play = yield* Play.make(ArticleScreen, {
+      articleId: "article",
+      canGoBack: true,
+      active: true,
+      quote: "The second paragraph.",
+      note: "note",
+    });
+    yield* TestHost.settle;
+    expect(play.root.model()?.open).toBe(1);
+    expect(play.root.model()?.jump?.row).toBe(2);
+    yield* play.expect(Locator.testId("arrival")).toExist();
+    yield* TestClock.adjust("2 seconds");
+    expect(play.root.model()?.arrival).toBeNull();
+  }).pipe(Effect.provide(platform), Effect.scoped),
+);
+
+it.effect("opens the article normally when the passage is gone", () =>
+  Effect.gen(function* () {
+    const play = yield* Play.make(ArticleScreen, {
+      articleId: "article",
+      canGoBack: true,
+      active: true,
+      quote: "Words that were removed.",
+      paragraph: 1,
+    });
+    yield* TestHost.settle;
+    expect(play.root.model()?.article).not.toBeNull();
+    expect(play.root.model()?.jump).toBeNull();
+    expect(play.root.model()?.open).toBeNull();
+  }).pipe(Effect.provide(platform), Effect.scoped),
+);
+
+const chapter: typeof AccountApi.Service = {
+  ...api,
+  query: (path, args, result) =>
+    path === "readerBootstrap:get"
+      ? Schema.decodeUnknownEffect(result)({
+          article: { title: "Chapter", content: "One paragraph." },
+          feed: null,
+          isBook: true,
+          unitIndex: 0,
+          unitTitle: "One",
+        }).pipe(Effect.orDie)
+      : path === "books:get" || path === "readerBootstrap:progress"
+        ? Schema.decodeUnknownEffect(result)(null).pipe(Effect.orDie)
+        : api.query(path, args, result),
+};
+
+const opened = (articleId: string) =>
+  Play.make(ArticleScreen, { articleId, canGoBack: true, active: true }).pipe(
+    Effect.tap(() => TestHost.settle),
+  );
+
+it.effect("asks before Done archives a whole book", () =>
+  Effect.gen(function* () {
+    const device = yield* TestDevice.TestDevice;
+    const play = yield* opened("book");
+    saved.length = 0;
+    yield* play.fire(Locator.testId("bar-trailing"), "select", { id: "done" });
+    yield* TestHost.settle;
+    expect(saved).not.toContain("articles:archive");
+    device.answerAlert("Archive book");
+    yield* TestHost.settle;
+    expect(saved).toContain("articles:archive");
+  }).pipe(
+    Effect.provideService(AccountApi, chapter),
+    Effect.provide(platform),
+    Effect.scoped,
+  ),
+);
+
+it.effect("keeps a failed answer when a later rating saves", () =>
+  Effect.gen(function* () {
+    const play = yield* opened("article");
+    yield* play.fire(Locator.testId("closing-answer"), "input", {
+      value: "The council",
+    });
+    yield* TestClock.adjust("1 second");
+    yield* play.fire(Locator.testId("closing-star-4"), "press", press);
+    yield* TestHost.settle;
+    expect(play.root.model()?.closing).toMatchObject({
+      answerUnsaved: true,
+      answerProblem: "No signal",
+      ratingUnsaved: false,
+    });
+  }).pipe(
+    Effect.provideService(AccountApi, {
+      ...api,
+      mutation: (path, args, result) =>
+        path === "reflections:saveResponse"
+          ? Effect.fail(
+              new AccountApiError({ reason: "offline", message: "No signal" }),
+            )
+          : api.mutation(path, args, result),
+    }),
+    Effect.provide(platform),
+    Effect.scoped,
+  ),
+);
+
+it.effect("saves a reflection after the reader is left", () =>
+  Effect.gen(function* () {
+    saved.length = 0;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* opened("article");
+        yield* play.fire(Locator.testId("closing-answer"), "input", {
+          value: "The council",
+        });
+      }),
+    );
+    expect(saved).not.toContain("reflections:saveResponse");
+    yield* TestClock.adjust("1 second");
+    expect(saved).toContain("reflections:saveResponse");
   }).pipe(Effect.provide(platform), Effect.scoped),
 );

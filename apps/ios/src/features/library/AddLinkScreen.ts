@@ -1,8 +1,16 @@
 import { Native } from "@effect/ui-native";
 import { Segmented } from "@effect/ui-native/kit";
-import { Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
+import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
+import {
+  addTextProblemText,
+  SaveGuestText,
+  saveGuestTextResultFields,
+} from "../../intake/AddTextCommand";
+import { StoryId } from "../../story/SwiftPrimitives";
+import { nativeButtons } from "../../ui/native";
 import {
   filledButton,
   loading,
@@ -16,7 +24,6 @@ import {
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 import { addFields, SaveLink, SaveText } from "./AddCommands";
-import { ImportFileButton } from "./ImportFileButton";
 import { sheetBar } from "./libraryPieces";
 
 const Message = UiSchema.TaggedEnum({
@@ -31,8 +38,24 @@ const Message = UiSchema.TaggedEnum({
   SubmitLink: {},
   SubmitText: {},
   Open: { articleId: Schema.String },
+  Started: { status: AccountStatus },
+  KeepIn: { item: Schema.String },
   ...addFields,
+  ...saveGuestTextResultFields,
 });
+
+class Start extends Command.Service<Start>()("Add.start", {
+  success: Message.cases.Started,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        Effect.map(api.start, (status) => Message.Started({ status })),
+    ),
+  );
+}
 
 const leave = (canGoBack: boolean) =>
   (canGoBack
@@ -54,23 +77,42 @@ const AddView = Native.component({
     addedId: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
+    signedIn: Schema.Boolean,
+    deviceOnly: Schema.Boolean,
+    storyId: Schema.NullOr(Schema.Redacted(StoryId)),
   }),
   message: Message,
   restore: false,
 }).make({
-  init: () => ({
-    pasting: false,
-    leaving: false,
-    url: "",
-    title: "",
-    text: "",
-    linkedId: null,
-    savedId: null,
-    addedId: null,
-    saving: false,
-    problem: null,
-  }),
+  init: ($) =>
+    $.set({
+      pasting: false,
+      leaving: false,
+      url: "",
+      title: "",
+      text: "",
+      linkedId: null,
+      savedId: null,
+      addedId: null,
+      saving: false,
+      problem: null,
+      signedIn: false,
+      deviceOnly: false,
+      storyId: null,
+    }).run(Start.make({})),
   update: {
+    Started: ($, { status }) => $.evolve({ signedIn: status === "signed_in" }),
+    KeepIn: ($, { item }) =>
+      $.model.saving
+        ? $
+        : $.evolve({ deviceOnly: item === "device", problem: null }),
+    Saved: ($) => $.run(leave($.props.canGoBack)),
+    NotSaved: ($, { storyId, problem }) =>
+      $.evolve({
+        saving: false,
+        storyId,
+        problem: addTextProblemText[problem],
+      }),
     Cancel: ($) => {
       const { url, title, text } = $.model;
       return [url, title, text].some((value) => value.trim() !== "")
@@ -80,16 +122,17 @@ const AddView = Native.component({
     Stop: ($) =>
       $.evolve({ saving: false })
         .run(Command.interrupt(SaveLink))
-        .run(Command.interrupt(SaveText)),
+        .run(Command.interrupt(SaveText))
+        .run(Command.interrupt(SaveGuestText)),
     Discard: ($) => $.run(leave($.props.canGoBack)),
     KeepWriting: ($) => $.evolve({ leaving: false }),
     Source: ($, { pasting }) =>
       $.model.saving ? $ : $.evolve({ pasting, problem: null }),
     UrlChanged: ($, { url }) => ($.model.saving ? $ : $.evolve({ url })),
     TitleChanged: ($, { title }) =>
-      $.model.saving ? $ : $.evolve({ title, savedId: null }),
+      $.model.saving ? $ : $.evolve({ title, savedId: null, storyId: null }),
     TextChanged: ($, { text }) =>
-      $.model.saving ? $ : $.evolve({ text, savedId: null }),
+      $.model.saving ? $ : $.evolve({ text, savedId: null, storyId: null }),
     SubmitLink: ($) => {
       const url = $.model.url.trim();
       if ($.model.saving || url === "") return $;
@@ -109,7 +152,17 @@ const AddView = Native.component({
     SubmitText: ($) => {
       const { saving, title, text, linkedId, savedId } = $.model;
       if (saving || text.trim() === "") return $;
-      return $.evolve({ saving: true, problem: null, addedId: null }).run(
+      const next = $.evolve({ saving: true, problem: null, addedId: null });
+      const { signedIn, deviceOnly, linkedId: linked, storyId } = $.model;
+      if (linked === null && (deviceOnly || !signedIn)) {
+        return next.run(
+          SaveGuestText.make({
+            storyId,
+            draft: Redacted.make({ title: title.trim(), text }),
+          }),
+        );
+      }
+      return next.run(
         SaveText.make({ title: title.trim(), text, linkedId, savedId }),
       );
     },
@@ -139,7 +192,7 @@ const AddView = Native.component({
     const draft = model.pasting ? model.text : model.url;
     const divided = {
       borderTopWidth: 1,
-      borderColor: theme.rule,
+      borderColor: theme.separator,
     } as const;
     const input = (label: string, value: string, placeholder: string) =>
       h.input
@@ -207,6 +260,51 @@ const AddView = Native.component({
                   .prop("accessibilityLabel", "Source"),
               ),
               model.pasting &&
+                model.signedIn &&
+                model.linkedId === null &&
+                h.view
+                  .style({
+                    ...divided,
+                    minHeight: 56,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  })
+                  .children(
+                    text(h, "Keep in"),
+                    nativeButtons(h, {
+                      id: "add-keep-in",
+                      look: "text",
+                      items: [
+                        {
+                          id: "keep-in",
+                          title: model.deviceOnly
+                            ? "This device only"
+                            : "Your account",
+                          label: "Keep in",
+                          disabled: model.saving,
+                          menu: [
+                            {
+                              items: [
+                                {
+                                  id: "account",
+                                  title: "Your account",
+                                  checked: !model.deviceOnly,
+                                },
+                                {
+                                  id: "device",
+                                  title: "This device only",
+                                  checked: model.deviceOnly,
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                      onSelect: (item) => Message.KeepIn({ item }),
+                    }),
+                  ),
+              model.pasting &&
                 input("Title", model.title, "Title").on("input", ({ value }) =>
                   Message.TitleChanged({ title: value }),
                 ),
@@ -242,7 +340,13 @@ const AddView = Native.component({
               type.subheadline,
               theme.muted,
             ),
-          model.saving && loading(h, "Saving to your account"),
+          model.saving &&
+            loading(
+              h,
+              model.pasting && (model.deviceOnly || !model.signedIn)
+                ? "Saving…"
+                : "Saving to your account",
+            ),
           model.problem !== null && problem(h, model.problem),
           model.addedId !== null &&
             text(h, "Saved to your account.", type.subheadline, theme.muted),
@@ -251,7 +355,6 @@ const AddView = Native.component({
               label: "Open it",
               onPress: Message.Open({ articleId: model.addedId }),
             }),
-          ImportFileButton(h, { key: "import", props: {} }),
         ),
     );
   },
@@ -259,5 +362,5 @@ const AddView = Native.component({
 
 export const AddLinkScreen = Component.provide(
   AddView,
-  Layer.mergeAll(SaveLink.layer, SaveText.layer),
+  Layer.mergeAll(Start.layer, SaveLink.layer, SaveText.layer),
 );

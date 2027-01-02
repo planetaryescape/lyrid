@@ -18,7 +18,6 @@ import { nativeButtons } from "../ui/native";
 import {
   emptyState,
   filledButton,
-  loading,
   problem,
   screen,
   screenScroll,
@@ -186,7 +185,7 @@ function renderStoryRow(
       paddingVertical: 20,
       gap: 8,
       borderBottomWidth: 1,
-      borderColor: theme.rule,
+      borderColor: theme.separator,
     })
     .children(
       h.view

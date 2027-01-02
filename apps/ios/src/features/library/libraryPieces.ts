@@ -133,6 +133,7 @@ export function articleRow<M>(
     readonly rating?: number | null;
     readonly note?: string;
     readonly book?: boolean;
+    readonly offline?: string | undefined;
     readonly onPress: M;
     readonly onOptions: M;
   },
@@ -144,8 +145,9 @@ export function articleRow<M>(
     .style({
       flexDirection: "row",
       alignItems: "center",
+      gap: 8,
       borderBottomWidth: 1,
-      borderColor: theme.rule,
+      borderColor: theme.separator,
     })
     .children(
       Pressable(h, {
@@ -157,18 +159,23 @@ export function articleRow<M>(
         .prop("role", "button")
         .prop(
           "accessibilityLabel",
-          [options.title, options.detail, note].filter(Boolean).join(", "),
+          [options.title, options.detail, note, options.offline]
+            .filter(Boolean)
+            .join(", "),
         )
-        .style({
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingVertical: 22,
-        })
+        .style({ flex: 1, paddingVertical: 22 })
         .children(
-          h.view.style({ flex: 1, gap: 6 }).children(
-            text(h, options.title, type.rowTitle),
+          h.view.style({ gap: 6 }).children(
+            h.view
+              .style({ flexDirection: "row", alignItems: "center", gap: 8 })
+              .children(
+                text(h, options.title, { ...type.rowTitle, flex: 1 }),
+                options.book === true &&
+                  symbol(h, "chevron.forward", {
+                    size: 13,
+                    color: theme.chevron,
+                  }),
+              ),
             rating >= 1 &&
               h.view
                 .prop("accessible", true)
@@ -189,9 +196,17 @@ export function articleRow<M>(
                 "numberOfLines",
                 2,
               ),
+            options.offline !== undefined &&
+              h.view
+                .style({ flexDirection: "row", alignItems: "center", gap: 6 })
+                .children(
+                  symbol(h, "checkmark.circle", {
+                    size: 13,
+                    color: theme.muted,
+                  }),
+                  text(h, options.offline, type.footnote, theme.muted),
+                ),
           ),
-          options.book === true &&
-            symbol(h, "chevron.forward", { size: 13, color: theme.muted }),
         ),
       iconButton(h, {
         symbol: "ellipsis",

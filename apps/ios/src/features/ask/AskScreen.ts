@@ -1,28 +1,30 @@
 import { Native } from "@effect/ui-native";
-import { Keyboard } from "@effect/ui-native/kit";
+import { Keyboard, Modal, Pressable } from "@effect/ui-native/kit";
 import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { firstText } from "../../firstText";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
+import { firstText } from "../../firstText";
+import { nativeButtons } from "../../ui/native";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  row,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  hairlineRow,
+  loading,
+  problem,
+  quietButton,
+  screen,
+  screenScroll,
+  text,
+  title,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
+import { answerView } from "./AnswerView";
 import {
   clipText,
   extractCitedArticleIds,
-  formatAnswerText,
   postSiteEndpoint,
 } from "./AskTransport";
 
@@ -118,10 +120,16 @@ const Message = UiSchema.TaggedEnum({
   DraftChanged: { text: Schema.String },
   Submit: {},
   SubmitStarter: { question: Schema.String },
+  StopAsking: {},
   Answered: { exchange: LibraryExchange },
-  AskFailed: { question: Schema.String, message: Schema.String },
+  AskFailed: {
+    exchangeId: Schema.String,
+    question: Schema.String,
+    message: Schema.String,
+  },
   RetryAsk: {},
-  NewConversation: {},
+  MenuChosen: { item: Schema.String },
+  ClosePast: {},
   OpenArticle: { articleId: Schema.String },
   OpenArticleAsk: { articleId: Schema.String },
   OpenSignIn: {},
@@ -245,7 +253,7 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
             exchange: {
               id: exchangeId,
               question,
-              answer: formatAnswerText(reply.text),
+              answer: reply.text,
               rawAnswer: reply.text,
               articles,
             },
@@ -254,7 +262,11 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
           Effect.provideService(AccountSessionHost, host),
           Effect.catch((error) =>
             Effect.succeed(
-              Message.AskFailed({ question, message: error.message }),
+              Message.AskFailed({
+                exchangeId,
+                question,
+                message: error.message,
+              }),
             ),
           ),
         );
@@ -284,8 +296,10 @@ const AskView = Native.component({
     loadingPast: Schema.Boolean,
     past: Schema.Array(PastConversation),
     pastProblem: Schema.NullOr(Schema.String),
+    showingPast: Schema.Boolean,
     draft: Schema.String,
     asking: Schema.Boolean,
+    activeExchangeId: Schema.NullOr(Schema.String),
     waitingQuestion: Schema.NullOr(Schema.String),
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
@@ -301,8 +315,10 @@ const AskView = Native.component({
       loadingPast: false,
       past: [],
       pastProblem: null,
+      showingPast: false,
       draft: "",
       asking: false,
+      activeExchangeId: null,
       waitingQuestion: null,
       askProblem: null,
       lastFailedQuestion: null,
@@ -327,7 +343,7 @@ const AskView = Native.component({
       $.evolve({ loadingPast: false, past: items, pastProblem: null }),
     PastFailed: ($, { message }) =>
       $.evolve({ loadingPast: false, pastProblem: message }),
-    DraftChanged: ($, { text }) => $.evolve({ draft: text }),
+    DraftChanged: ($, { text: value }) => $.evolve({ draft: value }),
     Submit: ($) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const trimmed = clipText($.model.draft.trim(), 2000);
@@ -336,6 +352,7 @@ const AskView = Native.component({
       return $.evolve({
         draft: "",
         asking: true,
+        activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
         askProblem: null,
         lastFailedQuestion: null,
@@ -357,6 +374,7 @@ const AskView = Native.component({
       return $.evolve({
         draft: "",
         asking: true,
+        activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
         askProblem: null,
         lastFailedQuestion: null,
@@ -370,22 +388,40 @@ const AskView = Native.component({
         }),
       );
     },
+    StopAsking: ($) =>
+      !$.model.asking
+        ? $
+        : $.evolve({
+            asking: false,
+            activeExchangeId: null,
+            waitingQuestion: null,
+            draft:
+              $.model.draft.trim().length > 0
+                ? $.model.draft
+                : ($.model.waitingQuestion ?? ""),
+          }),
     Answered: ($, { exchange }) =>
-      $.evolve({
-        asking: false,
-        waitingQuestion: null,
-        askProblem: null,
-        lastFailedQuestion: null,
-        exchanges: [...$.model.exchanges, exchange],
-      }),
-    AskFailed: ($, { question, message }) =>
-      $.evolve({
-        asking: false,
-        waitingQuestion: null,
-        askProblem: message,
-        lastFailedQuestion: question,
-        draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
-      }),
+      exchange.id !== $.model.activeExchangeId
+        ? $
+        : $.evolve({
+            asking: false,
+            activeExchangeId: null,
+            waitingQuestion: null,
+            askProblem: null,
+            lastFailedQuestion: null,
+            exchanges: [...$.model.exchanges, exchange],
+          }),
+    AskFailed: ($, { exchangeId, question, message }) =>
+      exchangeId !== $.model.activeExchangeId
+        ? $
+        : $.evolve({
+            asking: false,
+            activeExchangeId: null,
+            waitingQuestion: null,
+            askProblem: message,
+            lastFailedQuestion: question,
+            draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
+          }),
     RetryAsk: ($) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const question = clipText(
@@ -397,6 +433,7 @@ const AskView = Native.component({
       return $.evolve({
         draft: "",
         asking: true,
+        activeExchangeId: exchangeId,
         waitingQuestion: question,
         askProblem: null,
         lastFailedQuestion: null,
@@ -409,207 +446,377 @@ const AskView = Native.component({
         }),
       );
     },
-    NewConversation: ($) =>
-      $.model.asking
-        ? $
-        : $.evolve({
-            exchanges: [],
-            askProblem: null,
-            lastFailedQuestion: null,
-            waitingQuestion: null,
-          }),
+    MenuChosen: ($, { item }) => {
+      if (item === "past") {
+        const opened = $.evolve({ showingPast: true });
+        return $.model.past.length === 0 && !$.model.loadingPast
+          ? opened
+              .evolve({ loadingPast: true, pastProblem: null })
+              .run(LoadPastConversations.make({}))
+          : opened;
+      }
+      if (item === "new" && !$.model.asking) {
+        return $.evolve({
+          exchanges: [],
+          askProblem: null,
+          lastFailedQuestion: null,
+          waitingQuestion: null,
+        });
+      }
+      return $;
+    },
+    ClosePast: ($) => $.evolve({ showingPast: false }),
     OpenArticle: ($, { articleId }) =>
       $.run(
-        Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
-          Command.asNoop,
-        ),
+        Router.replace(
+          AppRoute,
+          AppRoute.Article({ params: { articleId } }),
+        ).pipe(Command.asNoop),
       ),
     OpenArticleAsk: ($, { articleId }) =>
-      $.run(
-        Router.push(
+      $.evolve({ showingPast: false }).run(
+        Router.replace(
           AppRoute,
           AppRoute.ArticleAsk({ params: { articleId } }),
         ).pipe(Command.asNoop),
       ),
     OpenSignIn: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
+      $.run(Router.replace(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
     OpenServer: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
+      $.run(Router.replace(AppRoute, AppRoute.Server()).pipe(Command.asNoop)),
     RetryStart: ($) =>
       $.evolve({ status: null, pastProblem: null }).run(StartAsk.make({})),
   },
-  view: (h, model) =>
-    page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Ask your library"),
-        model.status === null && caption(h, "Opening your library..."),
-        model.status === "no_server" &&
-          button(h, "Connect your account", Message.OpenServer(), {
-            primary: true,
-          }),
-        model.status === "signed_out" &&
-          button(h, "Sign in", Message.OpenSignIn(), { primary: true }),
-        model.status === "offline" &&
-          h.view
-            .style({ gap: 12 })
-            .children(
-              alert(
-                h,
-                "Could not reach your server. Check your connection and try again.",
-              ),
-              button(h, "Try again", Message.RetryStart()),
+  view: (h, model) => {
+    const signedIn = model.status === "signed_in";
+    const canSend = !model.asking && model.draft.trim().length > 0;
+
+    return screen(h).children(
+      h.view.style({ paddingTop: 14 }).children(
+        topBar(h, {
+          title: "Ask your library",
+          ...(h.props.canGoBack
+            ? {
+                leading: [{ id: "close", title: "Close", label: "Close" }],
+                onPress: () => Message.Back(),
+              }
+            : {}),
+          ...(signedIn
+            ? {
+                trailing: [
+                  {
+                    id: "ask-menu",
+                    symbol: "ellipsis",
+                    label: "More options",
+                    menu: [
+                      {
+                        items: [
+                          {
+                            id: "past",
+                            title: "Past conversations",
+                            symbol: "clock",
+                          },
+                          {
+                            id: "new",
+                            title: "New conversation",
+                            symbol: "square.and.pencil",
+                            disabled:
+                              model.exchanges.length === 0 || model.asking,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                onSelect: (item) => Message.MenuChosen({ item }),
+              }
+            : {}),
+        }),
+      ),
+      h.scroll
+        .prop("automaticallyAdjustKeyboardInsets", true)
+        .keyboardShouldPersistTaps("handled")
+        .prop("keyboardDismissMode", "interactive")
+        .prop("contentContainerStyle", {
+          padding: 24,
+          gap: 28,
+        })
+        .style({ flex: 1 })
+        .children(
+          model.status === null && loading(h, "Opening your library…"),
+          model.status === "no_server" &&
+            emptyState(h, {
+              symbol: "person.crop.circle",
+              title: "Connect your account",
+              detail: "Connect your account to ask about your library.",
+              action: {
+                label: "Connect your account",
+                onPress: Message.OpenServer(),
+              },
+            }),
+          model.status === "signed_out" &&
+            emptyState(h, {
+              symbol: "person.crop.circle",
+              title: "You’re signed out.",
+              detail: "Sign in to ask about your library.",
+              action: {
+                label: "Sign in",
+                onPress: Message.OpenSignIn(),
+              },
+            }),
+          model.status === "offline" &&
+            problem(
+              h,
+              "Could not reach your server. Check your connection and try again.",
+              { onPress: Message.RetryStart() },
             ),
-        model.status === "signed_in" &&
-          h.view.style({ gap: 18 }).children(
-            caption(h, "Ask about what you saved, read, rated and noted."),
-            h.view.style({ gap: 10 }).children(
-              h.input
-                .prop("testID", "ask-library-input")
-                .prop("accessibilityLabel", "Your question")
-                .prop("placeholder", "Your question")
-                .prop("placeholderTextColor", colors.soft)
-                .prop("value", model.draft)
-                .prop("multiline", true)
-                .prop("editable", !model.asking)
-                .style({
-                  ...inputStyle,
-                  minHeight: 72,
-                  textAlignVertical: "top",
-                })
-                .on("input", ({ value }) =>
-                  Message.DraftChanged({ text: value }),
-                ),
-              h.view
-                .style({ flexDirection: "row", gap: 12, flexWrap: "wrap" })
-                .children(
-                  button(
-                    h,
-                    model.asking ? "Asking..." : "Ask",
-                    Message.Submit(),
-                    {
-                      primary: true,
-                      disabled: model.asking || model.draft.trim().length === 0,
-                    },
-                  ),
-                  model.exchanges.length > 0 &&
-                    button(h, "New conversation", Message.NewConversation(), {
-                      disabled: model.asking,
-                    }),
-                ),
-            ),
+          signedIn &&
             model.exchanges.length === 0 &&
-              !model.asking &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  caption(h, "Try asking:"),
-                  ...STARTERS.map((starter) =>
-                    button(
-                      h,
-                      starter,
-                      Message.SubmitStarter({ question: starter }),
-                    ).key(starter),
-                  ),
-                ),
-            ...model.exchanges.map((exchange) =>
-              h.view
-                .key(exchange.id)
-                .style({
-                  gap: 12,
-                  paddingTop: 14,
-                  borderTopWidth: 1,
-                  borderColor: colors.line,
-                })
-                .children(
-                  section(h, exchange.question),
-                  h.view
-                    .style({
-                      paddingLeft: 14,
-                      borderLeftWidth: 2,
-                      borderColor: colors.line,
-                    })
-                    .children(body(h, exchange.answer)),
-                  exchange.articles.length > 0 &&
-                    h.view.style({ gap: 4 }).children(
-                      caption(h, "Sources"),
-                      ...exchange.articles.map((article) => {
-                        const note = citedNote(article);
-                        return row(h, {
-                          id: `${exchange.id}-${article.articleId}`,
-                          title: article.title,
-                          ...(note !== undefined ? { note } : {}),
-                          onPress: Message.OpenArticle({
-                            articleId: article.articleId,
-                          }),
-                        });
-                      }),
-                    ),
-                ),
+            model.waitingQuestion === null &&
+            h.view.style({ gap: 18, alignItems: "flex-start" }).children(
+              title(h, "What are you\nlooking for?", type.largeTitle),
+              text(
+                h,
+                "Ask about what you saved, read, rated and noted.",
+                type.subheadline,
+                theme.pencil,
+              ),
+              ...STARTERS.map((starter) =>
+                quietButton(h, {
+                  label: starter,
+                  onPress: Message.SubmitStarter({ question: starter }),
+                }).key(starter),
+              ),
             ),
-            model.waitingQuestion !== null &&
-              h.view
-                .style({
-                  gap: 8,
-                  paddingTop: 14,
-                  borderTopWidth: 1,
-                  borderColor: colors.line,
-                })
-                .children(
-                  section(h, model.waitingQuestion),
-                  caption(h, "Looking through your library..."),
-                ),
-            model.askProblem !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  alert(h, model.askProblem),
-                  button(h, "Try again", Message.RetryAsk()),
-                ),
+          ...model.exchanges.map((exchange) =>
             h.view
-              .style({
-                gap: 10,
-                paddingTop: 18,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              })
+              .key(exchange.id)
+              .style({ gap: 14 })
               .children(
-                section(h, "Past conversations"),
-                model.loadingPast &&
-                  caption(h, "Loading past conversations..."),
-                model.pastProblem !== null &&
-                  h.view
-                    .style({ gap: 8 })
-                    .children(
-                      alert(h, model.pastProblem),
-                      button(h, "Try again", Message.LoadPast()),
-                    ),
-                !model.loadingPast &&
-                  model.pastProblem === null &&
-                  model.past.length === 0 &&
-                  caption(h, "No saved conversations yet."),
-                ...model.past.map((item) => {
-                  const noteParts: Array<string> = [];
-                  if (item.articleTitle) noteParts.push(item.articleTitle);
-                  if (item.questionCount > 1) {
-                    noteParts.push(`${item.questionCount} questions`);
-                  }
-                  const note =
-                    noteParts.length > 0 ? noteParts.join(" · ") : undefined;
-                  return row(h, {
-                    id: item.id,
-                    title: item.title,
-                    ...(note !== undefined ? { note } : {}),
-                    ...(item.preview ? { detail: item.preview } : {}),
-                    onPress: Message.OpenArticleAsk({
-                      articleId: item.articleId,
+                title(h, exchange.question, {
+                  fontFamily: serif,
+                  fontSize: 20,
+                  lineHeight: 26,
+                }),
+                h.view
+                  .style({
+                    paddingLeft: 14,
+                    borderLeftWidth: 2,
+                    borderColor: theme.rule,
+                  })
+                  .children(
+                    answerView(h, {
+                      id: exchange.id,
+                      text: exchange.answer,
+                      lead: false,
                     }),
-                  });
+                  ),
+                ...exchange.articles.map((article) => {
+                  const note = citedNote(article);
+                  return Pressable(h, {
+                    props: { pressedStyle: { opacity: 0.55 } },
+                    onPress: Message.OpenArticle({
+                      articleId: article.articleId,
+                    }),
+                  })
+                    .key(`${exchange.id}-${article.articleId}`)
+                    .prop("accessible", true)
+                    .prop("role", "button")
+                    .prop(
+                      "accessibilityLabel",
+                      [article.title, note].filter(Boolean).join(", "),
+                    )
+                    .style({
+                      minHeight: 44,
+                      justifyContent: "center",
+                      gap: 4,
+                    })
+                    .children(
+                      text(
+                        h,
+                        article.title,
+                        {
+                          fontFamily: serif,
+                          fontSize: 17,
+                          fontWeight: "600",
+                          lineHeight: 22,
+                        },
+                        theme.ink,
+                      ),
+                      note !== undefined &&
+                        text(h, note, type.footnote, theme.muted),
+                    );
                 }),
               ),
           ),
-      ),
-    ),
+          model.waitingQuestion !== null &&
+            h.view.style({ gap: 12 }).children(
+              title(h, model.waitingQuestion, {
+                fontFamily: serif,
+                fontSize: 20,
+                lineHeight: 26,
+              }),
+              loading(h, "Looking through your library"),
+            ),
+          model.askProblem !== null &&
+            problem(h, model.askProblem, { onPress: Message.RetryAsk() }),
+        ),
+      signedIn &&
+        h.view
+          .style({
+            paddingHorizontal: 24,
+            paddingTop: 8,
+            paddingBottom: 10,
+            backgroundColor: theme.page,
+          })
+          .children(
+            h.view
+              .style({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingLeft: 16,
+                paddingRight: 8,
+                minHeight: 50,
+                borderRadius: 10,
+                backgroundColor: theme.surface,
+                borderWidth: 1,
+                borderColor: theme.rule,
+              })
+              .children(
+                h.input
+                  .prop("testID", "ask-library-input")
+                  .prop("accessibilityLabel", "Ask about your reading")
+                  .prop("placeholder", "Your question")
+                  .prop("placeholderTextColor", theme.muted)
+                  .prop("value", model.draft)
+                  .prop("multiline", true)
+                  .prop("editable", !model.asking)
+                  .prop("returnKeyType", "send")
+                  .style({
+                    flex: 1,
+                    minHeight: 44,
+                    maxHeight: 112,
+                    paddingVertical: 10,
+                    color: theme.ink,
+                    fontSize: 17,
+                  })
+                  .on("input", ({ value }) =>
+                    Message.DraftChanged({ text: value }),
+                  )
+                  .on("submit", () => Message.Submit()),
+                model.asking
+                  ? Pressable(h, {
+                      props: { pressedStyle: { opacity: 0.55 } },
+                      onPress: Message.StopAsking(),
+                    })
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", "Stop")
+                      .style({
+                        minHeight: 44,
+                        paddingHorizontal: 8,
+                        justifyContent: "center",
+                      })
+                      .children(text(h, "Stop", type.subheadline, theme.ink))
+                  : Pressable(h, {
+                      props: {
+                        disabled: !canSend,
+                        pressedStyle: { opacity: 0.55 },
+                      },
+                      onPress: Message.Submit(),
+                    })
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", "Ask")
+                      .style({
+                        minHeight: 44,
+                        paddingHorizontal: 8,
+                        justifyContent: "center",
+                      })
+                      .children(
+                        text(
+                          h,
+                          "Ask",
+                          type.button,
+                          canSend ? theme.ink : theme.muted,
+                        ),
+                      ),
+              ),
+          ),
+      model.showingPast &&
+        Modal(h, {
+          presentationStyle: "pageSheet",
+          animationType: "slide",
+          allowSwipeDismissal: true,
+          onRequestClose: Message.ClosePast(),
+        }).children(
+          h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+            h.view.style({
+              alignSelf: "center",
+              marginTop: 6,
+              width: 36,
+              height: 5,
+              borderRadius: 3,
+              backgroundColor: theme.rule,
+            }),
+            h.view
+              .style({
+                minHeight: 60,
+                paddingHorizontal: 16,
+                flexDirection: "row",
+                alignItems: "center",
+              })
+              .children(
+                h.view.style({ width: 72 }),
+                h.view
+                  .style({ flex: 1, alignItems: "center" })
+                  .children(title(h, "Past conversations", type.headline)),
+                h.view.style({ width: 72, alignItems: "flex-end" }).children(
+                  nativeButtons(h, {
+                    id: "sheet-done",
+                    items: [{ id: "done", title: "Done", label: "Done" }],
+                    onPress: () => Message.ClosePast(),
+                  }),
+                ),
+              ),
+            screenScroll(h, { gap: 16 }).children(
+              model.loadingPast && loading(h, "Loading past conversations…"),
+              model.pastProblem !== null &&
+                problem(h, model.pastProblem, { onPress: Message.LoadPast() }),
+              !model.loadingPast &&
+                model.pastProblem === null &&
+                model.past.length === 0 &&
+                emptyState(h, {
+                  symbol: "text.bubble",
+                  title: "No saved conversations yet.",
+                }),
+              ...model.past.map((item) => {
+                const meta: Array<string> = [];
+                if (item.articleTitle) meta.push(item.articleTitle);
+                if (item.questionCount > 1) {
+                  meta.push(`${item.questionCount} questions`);
+                }
+                const detailParts = [
+                  meta.length > 0 ? meta.join(" · ") : undefined,
+                  item.preview || undefined,
+                ].filter((part): part is string => part !== undefined);
+                return hairlineRow(h, {
+                  id: item.id,
+                  title: item.title,
+                  ...(detailParts.length > 0
+                    ? { detail: detailParts.join("\n") }
+                    : {}),
+                  onPress: Message.OpenArticleAsk({
+                    articleId: item.articleId,
+                  }),
+                });
+              }),
+            ),
+          ),
+        ),
+    );
+  },
 });
 
 export const AskScreen = Component.provide(

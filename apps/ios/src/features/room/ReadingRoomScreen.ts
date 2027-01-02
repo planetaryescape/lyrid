@@ -1,26 +1,43 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Modal, Progress, Segmented } from "@effect/ui-native/kit";
+import { Alert, Modal, Pressable } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi, AccountStatus } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
+import { nativeButtons } from "../../ui/native";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  row,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  hairline,
+  loading,
+  problem,
+  screenScroll,
+  symbol,
+  text,
+  textButton,
+  title,
+  topBar,
+  edgeScreen,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
 import {
-  computeStreaks,
+  ArticleOption,
+  DictionarySummary,
+  DictModelFields,
+  EnglishMeaning,
+  HeadwordsResult,
+  initialDictState,
+  loadArticlesEffect,
+  MonthCountResult,
+  PrepareResult,
+  renderDictionarySheets,
+  renderRoomDictionary,
+  SensesResult,
+} from "./RoomDictionary";
+import {
   currentRoomDate,
   daysInPeriod,
+  extractEnglishHeadword,
   formatDayLabel,
   formatPages,
   formatReadingSummary,
@@ -28,11 +45,12 @@ import {
   formatTodayPages,
   parseGoalPages,
   periodDays,
-  periodFromIndex,
-  periodIndex,
+  periodLabel,
   plural,
   ROOM_PERIODS,
   RoomPeriod,
+  splitSummary,
+  utf8ByteLength,
 } from "./roomHelpers";
 
 const LengthSplit = Schema.Struct({
@@ -149,11 +167,15 @@ const PanelResult = <A extends Schema.Top>(schema: A) =>
     error: Schema.NullOr(Schema.String),
   });
 
+const isPeriod = Schema.is(RoomPeriod);
+
 const Message = UiSchema.TaggedEnum({
   Back: {},
-  OpenDictionary: {},
+  ToggleDictionary: {},
+  DictMenuChosen: { item: Schema.String },
   OpenSources: {},
   OpenArticle: { articleId: Schema.String },
+  OpenAddLink: {},
   OpenSignIn: {},
   OpenServer: {},
   AccountState: { status: AccountStatus },
@@ -166,8 +188,8 @@ const Message = UiSchema.TaggedEnum({
     linger: PanelResult(RoomLinger),
     engagement: PanelResult(RoomEngagement),
   },
-  SelectPeriod: { index: Schema.Finite },
-  SelectMeasure: { index: Schema.Finite },
+  SelectPeriod: { period: Schema.String },
+  SelectMeasure: { measure: Schema.String },
   Refresh: {},
   ToggleDailyHistory: {},
   ToggleFeeds: {},
@@ -179,18 +201,63 @@ const Message = UiSchema.TaggedEnum({
   TurnOffGoalConfirmed: { confirmed: Schema.Boolean },
   GoalSaved: {},
   GoalSaveFailed: { message: Schema.String },
-  AskMergeTopics: {
+  ReviewMerge: {
     suggestionId: Schema.String,
     from: Schema.String,
     into: Schema.String,
   },
-  MergeTopicsConfirmed: {
+  MergeChoiceConfirmed: {
     suggestionId: Schema.String,
-    confirmed: Schema.Boolean,
+    choice: Schema.Literals(["merge", "keep", "cancel"]),
   },
-  KeepBothTopics: { suggestionId: Schema.String },
   MergeDecided: {},
   MergeFailed: { message: Schema.String },
+  DictSummaryLoaded: {
+    summary: DictionarySummary,
+    monthStart: Schema.Finite,
+    monthEnd: Schema.Finite,
+  },
+  DictSummaryFailed: { message: Schema.String },
+  DictRefresh: {},
+  DictSearchDraftChanged: { text: Schema.String },
+  DictSubmitSearch: {},
+  DictClearSearch: {},
+  DictSelectLetter: { letter: Schema.String },
+  DictHeadwordsLoaded: { result: HeadwordsResult },
+  DictHeadwordsFailed: { message: Schema.String },
+  DictNextHeadwords: {},
+  DictPrevHeadwords: {},
+  DictToggleHeadword: { wordKey: Schema.String },
+  DictSensesLoaded: { wordKey: Schema.String, result: SensesResult },
+  DictSensesFailed: { wordKey: Schema.String, message: Schema.String },
+  DictNextSenses: {},
+  DictPrevSenses: {},
+  DictFallbackPageLoaded: { result: SensesResult },
+  DictFallbackPageFailed: { message: Schema.String },
+  DictNextFallbackPage: {},
+  DictPrevFallbackPage: {},
+  DictCountMoreMonth: {},
+  DictMonthCounted: { result: MonthCountResult },
+  DictMonthCountFailed: { message: Schema.String },
+  DictSortMoreWords: {},
+  DictWordsSorted: {},
+  DictSortFailed: { message: Schema.String },
+  DictCloseSheet: {},
+  DictLookupDraftChanged: { text: Schema.String },
+  DictSubmitLookup: {},
+  DictLookupSucceeded: { meaning: EnglishMeaning },
+  DictLookupFailed: { message: Schema.String },
+  DictPrefillAddWord: { word: Schema.String, sense: Schema.String },
+  DictArticlesLoaded: { articles: Schema.Array(ArticleOption) },
+  DictArticlesFailed: { message: Schema.String },
+  DictRetryArticles: {},
+  DictSelectAddArticle: { articleId: Schema.String },
+  DictAddWordChanged: { text: Schema.String },
+  DictAddSenseChanged: { text: Schema.String },
+  DictAddSentenceChanged: { text: Schema.String },
+  DictSubmitAddWord: {},
+  DictWordAdded: { word: Schema.String },
+  DictAddWordFailed: { message: Schema.String },
 });
 
 const runPanel = <A>(request: Effect.Effect<A, { readonly message: string }>) =>
@@ -292,7 +359,7 @@ class SaveGoal extends Command.Service<SaveGoal>()("ReadingRoom.saveGoal", {
                 onSuccess: () => Message.GoalSaved(),
                 onFailure: ({ message }) =>
                   Message.GoalSaveFailed({
-                    message: `Could not save your goal. ${message}`,
+                    message: `Couldn’t save your goal. ${message}`,
                   }),
               }),
             ),
@@ -330,7 +397,317 @@ class DecideMerge extends Command.Service<DecideMerge>()(
                 onSuccess: () => Message.MergeDecided(),
                 onFailure: ({ message }) =>
                   Message.MergeFailed({
-                    message: `Could not save your choice. ${message}`,
+                    message: `Couldn’t save your choice. ${message}`,
+                  }),
+              }),
+            ),
+    ),
+  );
+}
+
+class LoadDictSummary extends Command.Service<LoadDictSummary>()(
+  "ReadingRoom.dictSummary",
+  {
+    args: { monthStart: Schema.Finite, monthEnd: Schema.Finite },
+    success: Schema.Union([
+      Message.cases.DictSummaryLoaded,
+      Message.cases.DictSummaryFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ monthStart, monthEnd }) =>
+          api
+            .query(
+              "dictionary:summary",
+              { monthStart, monthEnd },
+              DictionarySummary,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: (summary) =>
+                  Message.DictSummaryLoaded({ summary, monthStart, monthEnd }),
+                onFailure: ({ message }) =>
+                  Message.DictSummaryFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+class LoadDictHeadwords extends Command.Service<LoadDictHeadwords>()(
+  "ReadingRoom.dictHeadwords",
+  {
+    args: {
+      query: Schema.String,
+      letter: Schema.String,
+      after: Schema.NullOr(Schema.String),
+      delayMs: Schema.Finite,
+    },
+    success: Schema.Union([
+      Message.cases.DictHeadwordsLoaded,
+      Message.cases.DictHeadwordsFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ query, letter, after, delayMs }) =>
+          (delayMs > 0 ? Effect.sleep(delayMs) : Effect.void).pipe(
+            Effect.andThen(
+              api.query(
+                "dictionary:headwords",
+                {
+                  query,
+                  after,
+                  ...(letter.length > 0 ? { letter } : {}),
+                },
+                HeadwordsResult,
+              ),
+            ),
+            Effect.match({
+              onSuccess: (result) => Message.DictHeadwordsLoaded({ result }),
+              onFailure: ({ message }) =>
+                Message.DictHeadwordsFailed({ message }),
+            }),
+          ),
+    ),
+  );
+}
+
+class LoadDictSenses extends Command.Service<LoadDictSenses>()(
+  "ReadingRoom.dictSenses",
+  {
+    args: { wordKey: Schema.String, cursor: Schema.NullOr(Schema.String) },
+    success: Schema.Union([
+      Message.cases.DictSensesLoaded,
+      Message.cases.DictSensesFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ wordKey, cursor }) =>
+          api
+            .query(
+              "dictionary:senses",
+              { wordKey, paginationOpts: { cursor, numItems: 4 } },
+              SensesResult,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: (result) =>
+                  Message.DictSensesLoaded({ wordKey, result }),
+                onFailure: ({ message }) =>
+                  Message.DictSensesFailed({ wordKey, message }),
+              }),
+            ),
+    ),
+  );
+}
+
+class LoadDictFallback extends Command.Service<LoadDictFallback>()(
+  "ReadingRoom.dictFallback",
+  {
+    args: { cursor: Schema.NullOr(Schema.String) },
+    success: Schema.Union([
+      Message.cases.DictFallbackPageLoaded,
+      Message.cases.DictFallbackPageFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ cursor }) =>
+          api
+            .query(
+              "dictionary:page",
+              { paginationOpts: { cursor, numItems: 40 } },
+              SensesResult,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: (result) =>
+                  Message.DictFallbackPageLoaded({ result }),
+                onFailure: ({ message }) =>
+                  Message.DictFallbackPageFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+class LoadDictMonthCount extends Command.Service<LoadDictMonthCount>()(
+  "ReadingRoom.dictMonthCount",
+  {
+    args: {
+      monthStart: Schema.Finite,
+      monthEnd: Schema.Finite,
+      cursor: Schema.String,
+    },
+    success: Schema.Union([
+      Message.cases.DictMonthCounted,
+      Message.cases.DictMonthCountFailed,
+    ]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ monthStart, monthEnd, cursor }) =>
+          api
+            .query(
+              "dictionary:monthCount",
+              {
+                monthStart,
+                monthEnd,
+                paginationOpts: { cursor, numItems: 256 },
+              },
+              MonthCountResult,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: (result) => Message.DictMonthCounted({ result }),
+                onFailure: ({ message }) =>
+                  Message.DictMonthCountFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+class PrepareDictWords extends Command.Service<PrepareDictWords>()(
+  "ReadingRoom.dictPrepare",
+  {
+    success: Schema.Union([
+      Message.cases.DictWordsSorted,
+      Message.cases.DictSortFailed,
+    ]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        api.mutation("dictionary:preparePage", {}, PrepareResult).pipe(
+          Effect.match({
+            onSuccess: () => Message.DictWordsSorted(),
+            onFailure: ({ message }) =>
+              Message.DictSortFailed({
+                message: `Couldn’t sort your words. ${message}`,
+              }),
+          }),
+        ),
+    ),
+  );
+}
+
+class LookupEnglishWord extends Command.Service<LookupEnglishWord>()(
+  "ReadingRoom.dictLookup",
+  {
+    args: { word: Schema.String },
+    success: Schema.Union([
+      Message.cases.DictLookupSucceeded,
+      Message.cases.DictLookupFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ word }) =>
+          api
+            .action("actions/bible:defineEnglishWord", { word }, EnglishMeaning)
+            .pipe(
+              Effect.match({
+                onSuccess: (meaning) =>
+                  Message.DictLookupSucceeded({ meaning }),
+                onFailure: ({ message }) =>
+                  Message.DictLookupFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+class LoadArticlesForAdd extends Command.Service<LoadArticlesForAdd>()(
+  "ReadingRoom.dictArticles",
+  {
+    success: Schema.Union([
+      Message.cases.DictArticlesLoaded,
+      Message.cases.DictArticlesFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => () =>
+        loadArticlesEffect(api).pipe(
+          Effect.map((outcome) =>
+            outcome.ok
+              ? Message.DictArticlesLoaded({ articles: outcome.articles })
+              : Message.DictArticlesFailed({
+                  message: outcome.error ?? "Could not load articles.",
+                }),
+          ),
+        ),
+    ),
+  );
+}
+
+class RecordLookupWord extends Command.Service<RecordLookupWord>()(
+  "ReadingRoom.dictRecord",
+  {
+    args: {
+      articleId: Schema.String,
+      word: Schema.String,
+      sense: Schema.String,
+      sentence: Schema.String,
+    },
+    success: Schema.Union([
+      Message.cases.DictWordAdded,
+      Message.cases.DictAddWordFailed,
+    ]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ articleId, word, sense, sentence }) =>
+          api
+            .mutation(
+              "lookups:record",
+              { articleId, word, sense, sentence },
+              Schema.String,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: () => Message.DictWordAdded({ word }),
+                onFailure: ({ message }) =>
+                  Message.DictAddWordFailed({
+                    message: `Couldn’t save this word. ${message}`,
                   }),
               }),
             ),
@@ -348,6 +725,14 @@ const makeLoadCommand = (period: RoomPeriod) => {
     timeZone: date.timeZone,
     today: date.today,
     days: periodDays(period),
+  });
+};
+
+const makeDictSummaryCommand = () => {
+  const date = currentRoomDate();
+  return LoadDictSummary.make({
+    monthStart: date.monthStart,
+    monthEnd: date.monthEnd,
   });
 };
 
@@ -379,25 +764,6 @@ const daySummaryText = (pages: typeof RoomPages.Type, day: string): string => {
   return `${count} of ${formatPages(entry.goalWords)}${reached}`;
 };
 
-const divider = <M>(h: Native.H<M>) =>
-  h.view.style({ height: 1, backgroundColor: colors.line });
-
-const statPair = <M>(h: Native.H<M>, label: string, value: string) =>
-  h.view
-    .style({
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      paddingVertical: 4,
-      gap: 12,
-    })
-    .children(
-      body(h, label),
-      h.text
-        .style({ color: colors.soft, fontSize: 16, fontWeight: "500" })
-        .children(value),
-    );
-
 function heatFor(
   time: typeof RoomTime.Type | null,
   measure: number,
@@ -407,11 +773,181 @@ function heatFor(
   return measure === 2 ? time.longSlots : time.heat;
 }
 
+function roomSection<M>(
+  h: Native.H<M>,
+  headingText: string,
+  children: ReadonlyArray<Native.NoTextInput<M>>,
+) {
+  return h.view.style({ gap: 12 }).children(
+    hairline(h),
+    title(h, headingText, {
+      fontFamily: serif,
+      fontSize: 22,
+      fontWeight: "600",
+    }),
+    ...children,
+  );
+}
+
+function foldRow<M>(
+  h: Native.H<M>,
+  options: {
+    readonly id: string;
+    readonly label: string;
+    readonly expanded: boolean;
+    readonly onPress: M;
+  },
+) {
+  return Pressable(h, {
+    props: { pressedStyle: { opacity: 0.6 } },
+    onPress: options.onPress,
+  })
+    .key(options.id)
+    .prop("testID", options.id)
+    .prop("accessible", true)
+    .prop("role", "button")
+    .prop("accessibilityLabel", options.label)
+    .style({
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      minHeight: 44,
+      gap: 12,
+    })
+    .children(
+      text(h, options.label, type.body, theme.ink),
+      symbol(h, options.expanded ? "chevron.down" : "chevron.right", {
+        size: 13,
+        color: theme.muted,
+      }),
+    );
+}
+
+function roomyTextButton<M>(
+  h: Native.H<M>,
+  options: {
+    readonly label: string;
+    readonly onPress: M;
+    readonly disabled?: boolean;
+    readonly danger?: boolean;
+    readonly serifTitle?: boolean;
+  },
+) {
+  return Pressable(h, {
+    props: {
+      disabled: options.disabled === true,
+      pressedStyle: { opacity: 0.55 },
+    },
+    onPress: options.onPress,
+  })
+    .prop("accessible", true)
+    .prop("role", "button")
+    .prop("accessibilityLabel", options.label)
+    .style({ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" })
+    .children(
+      text(
+        h,
+        options.label,
+        options.serifTitle === true
+          ? { fontFamily: serif, fontSize: 17, fontWeight: "600" }
+          : type.body,
+        options.disabled === true
+          ? theme.muted
+          : options.danger === true
+            ? theme.loud
+            : theme.ink,
+      ),
+    );
+}
+
+function labeledRow<M>(
+  h: Native.H<M>,
+  key: string,
+  label: string,
+  value: string,
+) {
+  return h.view
+    .key(key)
+    .style({
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingVertical: 4,
+      gap: 12,
+    })
+    .children(
+      text(h, label, type.body, theme.ink),
+      text(h, value, type.body, theme.muted),
+    );
+}
+
+function thinBar<M>(h: Native.H<M>, ratio: number) {
+  const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+  const width: `${number}%` = `${pct}%`;
+  return h.view
+    .style({
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: theme.rule,
+      overflow: "hidden",
+    })
+    .children(
+      h.view.style({
+        height: 4,
+        borderRadius: 2,
+        width,
+        backgroundColor: theme.ink,
+      }),
+    );
+}
+
+function splitBarRow<M>(
+  h: Native.H<M>,
+  name: string,
+  split: typeof LengthSplit.Type,
+) {
+  const info = splitSummary(split);
+  const shortWidth: `${number}%` =
+    info.total > 0 ? `${(split.short / info.total) * 100}%` : "0%";
+  const longWidth: `${number}%` =
+    info.total > 0 ? `${(split.long / info.total) * 100}%` : "0%";
+  return h.view.style({ gap: 6 }).children(
+    text(h, name, type.subheadline, theme.ink),
+    info.total > 0 &&
+      h.view
+        .style({
+          height: 8,
+          borderRadius: 4,
+          backgroundColor: theme.chip,
+          overflow: "hidden",
+          flexDirection: "row",
+        })
+        .children(
+          split.short > 0 &&
+            h.view.style({
+              width: shortWidth,
+              height: 8,
+              backgroundColor: theme.ink,
+              opacity: 0.8,
+            }),
+          split.long > 0 &&
+            h.view.style({
+              width: longWidth,
+              height: 8,
+              backgroundColor: theme.ink,
+              opacity: 0.28,
+            }),
+        ),
+    text(h, info.text, type.footnote, theme.muted),
+  );
+}
+
 const ReadingRoomView = Native.component({
   name: "ReadingRoomView",
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: Schema.Struct({
     status: Schema.NullOr(AccountStatus),
+    dictionary: Schema.Boolean,
     period: RoomPeriod,
     measure: Schema.Finite,
     loading: Schema.Boolean,
@@ -437,13 +973,16 @@ const ReadingRoomView = Native.component({
     goalSaveError: Schema.NullOr(Schema.String),
     decidingMerge: Schema.Boolean,
     mergeError: Schema.NullOr(Schema.String),
+    ...DictModelFields,
   }),
   message: Message,
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
+  init: ($) => {
+    const date = currentRoomDate();
+    return $.set({
       status: null,
+      dictionary: false,
       period: "month",
       measure: 0,
       loading: true,
@@ -469,11 +1008,52 @@ const ReadingRoomView = Native.component({
       goalSaveError: null,
       decidingMerge: false,
       mergeError: null,
-    }).run(makeLoadCommand("month")),
+      ...initialDictState(date.monthStart, date.monthEnd),
+    }).run(makeLoadCommand("month"));
+  },
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    OpenDictionary: ($) =>
-      $.run(Router.push(AppRoute, AppRoute.Dictionary()).pipe(Command.asNoop)),
+    ToggleDictionary: ($) => {
+      const nextDict = !$.model.dictionary;
+      if (nextDict && !$.model.dictLoaded && !$.model.dictLoadingSummary) {
+        return $.evolve({
+          dictionary: true,
+          dictLoadingSummary: true,
+          dictSummaryError: null,
+        }).run(makeDictSummaryCommand());
+      }
+      return $.evolve({ dictionary: nextDict, dictSheet: "none" });
+    },
+    DictMenuChosen: ($, { item }) => {
+      if (item === "lookup") {
+        return $.evolve({ dictSheet: "lookup" });
+      }
+      if (item === "add-word") {
+        const needsArticles =
+          $.model.status === "signed_in" &&
+          !$.model.dictArticlesLoaded &&
+          !$.model.dictLoadingArticles;
+        const next = $.evolve({
+          dictSheet: "add",
+          ...(needsArticles
+            ? { dictLoadingArticles: true, dictArticlesError: null }
+            : {}),
+        });
+        return needsArticles ? next.run(LoadArticlesForAdd.make({})) : next;
+      }
+      if (item === "refresh") {
+        return $.evolve({
+          dictLoadingSummary: true,
+          dictSummaryError: null,
+          dictHeadwordsError: null,
+          dictSensesError: null,
+          dictFallbackError: null,
+          dictSortError: null,
+          dictMonthCountError: null,
+        }).run(makeDictSummaryCommand());
+      }
+      return $;
+    },
     OpenSources: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Sources()).pipe(Command.asNoop)),
     OpenArticle: ($, { articleId }) =>
@@ -482,6 +1062,8 @@ const ReadingRoomView = Native.component({
           Command.asNoop,
         ),
       ),
+    OpenAddLink: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.AddLink()).pipe(Command.asNoop)),
     OpenSignIn: ($) =>
       $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
     OpenServer: ($) =>
@@ -509,11 +1091,10 @@ const ReadingRoomView = Native.component({
         engagement: engagement.value,
         engagementError: engagement.error,
       }),
-    SelectPeriod: ($, { index }) => {
-      const next = periodFromIndex(index);
-      if (next === $.model.period) return $;
+    SelectPeriod: ($, { period }) => {
+      if (!isPeriod(period) || period === $.model.period) return $;
       return $.evolve({
-        period: next,
+        period,
         loading: true,
         timeError: null,
         pagesError: null,
@@ -522,10 +1103,15 @@ const ReadingRoomView = Native.component({
         mergesError: null,
         lingerError: null,
         engagementError: null,
-      }).run(makeLoadCommand(next));
+      }).run(makeLoadCommand(period));
     },
-    SelectMeasure: ($, { index }) =>
-      $.evolve({ measure: index >= 0 && index < MEASURES.length ? index : 0 }),
+    SelectMeasure: ($, { measure }) => {
+      const idx = Number(measure);
+      return $.evolve({
+        measure:
+          Number.isInteger(idx) && idx >= 0 && idx < MEASURES.length ? idx : 0,
+      });
+    },
     Refresh: ($) =>
       $.evolve({
         loading: true,
@@ -557,10 +1143,10 @@ const ReadingRoomView = Native.component({
       $.model.savingGoal
         ? $
         : $.evolve({ editingGoal: false, goalSaveError: null }),
-    GoalDraftChanged: ($, { text }) =>
+    GoalDraftChanged: ($, { text: draft }) =>
       $.model.savingGoal
         ? $
-        : $.evolve({ goalDraft: text, goalSaveError: null }),
+        : $.evolve({ goalDraft: draft, goalSaveError: null }),
     SaveGoal: ($) => {
       if ($.model.savingGoal || $.model.pages === null) return $;
       const parsed = parseGoalPages($.model.goalDraft);
@@ -578,8 +1164,7 @@ const ReadingRoomView = Native.component({
       return $.run(
         Alert.Alert.make({
           title: "Turn off daily goal?",
-          message:
-            "Turning off your goal hides it now and keeps your daily history.",
+          message: "Turning off your goal hides it now and keeps your history.",
           buttons: [
             { id: "cancel", text: "Keep goal", style: "cancel" },
             { id: "off", text: "Turn off goal", style: "destructive" },
@@ -608,36 +1193,31 @@ const ReadingRoomView = Native.component({
       }).run(makeLoadCommand($.model.period)),
     GoalSaveFailed: ($, { message }) =>
       $.evolve({ savingGoal: false, goalSaveError: message }),
-    AskMergeTopics: ($, { suggestionId, from, into }) => {
+    ReviewMerge: ($, { suggestionId, from, into }) => {
       if ($.model.decidingMerge) return $;
       return $.run(
         Alert.Alert.make({
-          title: `Merge "${from}" into "${into}"?`,
-          message: `Merging moves article links to "${into}" and cannot be undone.`,
+          title: `Merge “${from}” into “${into}”?`,
+          message: `Merging moves article links to “${into}” and can’t be undone. Keeping both dismisses this suggestion for good.`,
           buttons: [
-            { id: "cancel", text: "Cancel", style: "cancel" },
             { id: "merge", text: "Merge topics", style: "destructive" },
+            { id: "keep", text: "Keep both" },
+            { id: "cancel", text: "Decide later", style: "cancel" },
           ],
         }).pipe(
-          Command.map((pressed) =>
-            Message.MergeTopicsConfirmed({
-              suggestionId,
-              confirmed: Result.getOrUndefined(pressed) === "merge",
-            }),
-          ),
+          Command.map((pressed) => {
+            const id = Result.getOrUndefined(pressed);
+            const choice =
+              id === "merge" ? "merge" : id === "keep" ? "keep" : "cancel";
+            return Message.MergeChoiceConfirmed({ suggestionId, choice });
+          }),
         ),
       );
     },
-    MergeTopicsConfirmed: ($, { suggestionId, confirmed }) => {
-      if (!confirmed || $.model.decidingMerge) return $;
+    MergeChoiceConfirmed: ($, { suggestionId, choice }) => {
+      if (choice === "cancel" || $.model.decidingMerge) return $;
       return $.evolve({ decidingMerge: true, mergeError: null }).run(
-        DecideMerge.make({ suggestionId, merge: true }),
-      );
-    },
-    KeepBothTopics: ($, { suggestionId }) => {
-      if ($.model.decidingMerge) return $;
-      return $.evolve({ decidingMerge: true, mergeError: null }).run(
-        DecideMerge.make({ suggestionId, merge: false }),
+        DecideMerge.make({ suggestionId, merge: choice === "merge" }),
       );
     },
     MergeDecided: ($) =>
@@ -646,6 +1226,498 @@ const ReadingRoomView = Native.component({
       ),
     MergeFailed: ($, { message }) =>
       $.evolve({ decidingMerge: false, mergeError: message }),
+    DictSummaryLoaded: ($, { summary, monthStart, monthEnd }) => {
+      const base = $.evolve({
+        dictLoaded: true,
+        dictLoadingSummary: false,
+        dictSummary: summary,
+        dictSummaryError: null,
+        dictMonthStart: monthStart,
+        dictMonthEnd: monthEnd,
+        dictExtraMonthCount: 0,
+        dictMonthCursor: summary.monthCursor,
+        dictMonthComplete: summary.monthComplete,
+        dictMonthCountError: null,
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+      });
+      if (summary.complete && summary.total === 0) {
+        return base.evolve({
+          dictLoadingHeadwords: false,
+          dictHeadwords: null,
+          dictLoadingFallback: false,
+          dictFallbackPage: null,
+        });
+      }
+      if (summary.complete) {
+        const after =
+          $.model.dictHeadwordCursors[$.model.dictHeadwordCursors.length - 1] ??
+          null;
+        return base
+          .evolve({ dictLoadingHeadwords: true, dictHeadwordsError: null })
+          .run(
+            LoadDictHeadwords.make({
+              query: $.model.dictAppliedQuery,
+              letter: $.model.dictSelectedLetter,
+              after,
+              delayMs: 0,
+            }),
+          );
+      }
+      const cursor =
+        $.model.dictFallbackCursors[$.model.dictFallbackCursors.length - 1] ??
+        null;
+      return base
+        .evolve({ dictLoadingFallback: true, dictFallbackError: null })
+        .run(LoadDictFallback.make({ cursor }));
+    },
+    DictSummaryFailed: ($, { message }) =>
+      $.evolve({ dictLoadingSummary: false, dictSummaryError: message }),
+    DictRefresh: ($) =>
+      $.evolve({
+        dictLoadingSummary: true,
+        dictSummaryError: null,
+        dictHeadwordsError: null,
+        dictSensesError: null,
+        dictFallbackError: null,
+        dictSortError: null,
+        dictMonthCountError: null,
+      }).run(makeDictSummaryCommand()),
+    DictSearchDraftChanged: ($, { text: draft }) => {
+      if (utf8ByteLength(draft) > 256) {
+        return $.evolve({ dictSearchDraft: draft });
+      }
+      if ($.model.dictSummary === null || !$.model.dictSummary.complete) {
+        return $.evolve({ dictSearchDraft: draft, dictAppliedQuery: draft });
+      }
+      return $.evolve({
+        dictSearchDraft: draft,
+        dictAppliedQuery: draft,
+        dictHeadwordCursors: [],
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query: draft,
+          letter: $.model.dictSelectedLetter,
+          after: null,
+          delayMs: 300,
+        }),
+      );
+    },
+    DictSubmitSearch: ($) => {
+      const query = $.model.dictSearchDraft;
+      if (utf8ByteLength(query) > 256) return $;
+      if ($.model.dictSummary === null || !$.model.dictSummary.complete) {
+        return $.evolve({ dictAppliedQuery: query });
+      }
+      return $.evolve({
+        dictAppliedQuery: query,
+        dictHeadwordCursors: [],
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query,
+          letter: $.model.dictSelectedLetter,
+          after: null,
+          delayMs: 0,
+        }),
+      );
+    },
+    DictClearSearch: ($) => {
+      if ($.model.dictSummary === null || !$.model.dictSummary.complete) {
+        return $.evolve({ dictSearchDraft: "", dictAppliedQuery: "" });
+      }
+      return $.evolve({
+        dictSearchDraft: "",
+        dictAppliedQuery: "",
+        dictHeadwordCursors: [],
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query: "",
+          letter: $.model.dictSelectedLetter,
+          after: null,
+          delayMs: 0,
+        }),
+      );
+    },
+    DictSelectLetter: ($, { letter }) => {
+      if (letter === $.model.dictSelectedLetter) return $;
+      return $.evolve({
+        dictSelectedLetter: letter,
+        dictHeadwordCursors: [],
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query: $.model.dictAppliedQuery,
+          letter,
+          after: null,
+          delayMs: 0,
+        }),
+      );
+    },
+    DictHeadwordsLoaded: ($, { result }) =>
+      $.evolve({
+        dictLoadingHeadwords: false,
+        dictHeadwords: result,
+        dictHeadwordsError: null,
+      }),
+    DictHeadwordsFailed: ($, { message }) =>
+      $.evolve({ dictLoadingHeadwords: false, dictHeadwordsError: message }),
+    DictNextHeadwords: ($) => {
+      if (
+        $.model.dictLoadingHeadwords ||
+        $.model.dictHeadwords === null ||
+        $.model.dictHeadwords.done ||
+        $.model.dictHeadwords.after === null
+      ) {
+        return $;
+      }
+      const nextCursor = $.model.dictHeadwords.after;
+      return $.evolve({
+        dictHeadwordCursors: [...$.model.dictHeadwordCursors, nextCursor],
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query: $.model.dictAppliedQuery,
+          letter: $.model.dictSelectedLetter,
+          after: nextCursor,
+          delayMs: 0,
+        }),
+      );
+    },
+    DictPrevHeadwords: ($) => {
+      if (
+        $.model.dictLoadingHeadwords ||
+        $.model.dictHeadwordCursors.length === 0
+      ) {
+        return $;
+      }
+      const nextStack = $.model.dictHeadwordCursors.slice(0, -1);
+      const after = nextStack[nextStack.length - 1] ?? null;
+      return $.evolve({
+        dictHeadwordCursors: nextStack,
+        dictExpandedWordKey: null,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingHeadwords: true,
+        dictHeadwordsError: null,
+      }).run(
+        LoadDictHeadwords.make({
+          query: $.model.dictAppliedQuery,
+          letter: $.model.dictSelectedLetter,
+          after,
+          delayMs: 0,
+        }),
+      );
+    },
+    DictToggleHeadword: ($, { wordKey }) => {
+      if ($.model.dictExpandedWordKey === wordKey) {
+        return $.evolve({
+          dictExpandedWordKey: null,
+          dictSenseCursors: [],
+          dictSenses: null,
+          dictSensesError: null,
+          dictLoadingSenses: false,
+        });
+      }
+      return $.evolve({
+        dictExpandedWordKey: wordKey,
+        dictSenseCursors: [],
+        dictSenses: null,
+        dictSensesError: null,
+        dictLoadingSenses: true,
+      }).run(LoadDictSenses.make({ wordKey, cursor: null }));
+    },
+    DictSensesLoaded: ($, { wordKey, result }) =>
+      $.model.dictExpandedWordKey === wordKey
+        ? $.evolve({
+            dictLoadingSenses: false,
+            dictSenses: result,
+            dictSensesError: null,
+          })
+        : $,
+    DictSensesFailed: ($, { wordKey, message }) =>
+      $.model.dictExpandedWordKey === wordKey
+        ? $.evolve({ dictLoadingSenses: false, dictSensesError: message })
+        : $,
+    DictNextSenses: ($) => {
+      if (
+        $.model.dictLoadingSenses ||
+        $.model.dictExpandedWordKey === null ||
+        $.model.dictSenses === null ||
+        $.model.dictSenses.isDone
+      ) {
+        return $;
+      }
+      const nextCursor = $.model.dictSenses.continueCursor;
+      return $.evolve({
+        dictSenseCursors: [...$.model.dictSenseCursors, nextCursor],
+        dictLoadingSenses: true,
+        dictSensesError: null,
+      }).run(
+        LoadDictSenses.make({
+          wordKey: $.model.dictExpandedWordKey,
+          cursor: nextCursor,
+        }),
+      );
+    },
+    DictPrevSenses: ($) => {
+      if (
+        $.model.dictLoadingSenses ||
+        $.model.dictExpandedWordKey === null ||
+        $.model.dictSenseCursors.length === 0
+      ) {
+        return $;
+      }
+      const nextStack = $.model.dictSenseCursors.slice(0, -1);
+      const cursor = nextStack[nextStack.length - 1] ?? null;
+      return $.evolve({
+        dictSenseCursors: nextStack,
+        dictLoadingSenses: true,
+        dictSensesError: null,
+      }).run(
+        LoadDictSenses.make({
+          wordKey: $.model.dictExpandedWordKey,
+          cursor,
+        }),
+      );
+    },
+    DictFallbackPageLoaded: ($, { result }) =>
+      $.evolve({
+        dictLoadingFallback: false,
+        dictFallbackPage: result,
+        dictFallbackError: null,
+      }),
+    DictFallbackPageFailed: ($, { message }) =>
+      $.evolve({ dictLoadingFallback: false, dictFallbackError: message }),
+    DictNextFallbackPage: ($) => {
+      if (
+        $.model.dictLoadingFallback ||
+        $.model.dictFallbackPage === null ||
+        $.model.dictFallbackPage.isDone
+      ) {
+        return $;
+      }
+      const nextCursor = $.model.dictFallbackPage.continueCursor;
+      return $.evolve({
+        dictFallbackCursors: [...$.model.dictFallbackCursors, nextCursor],
+        dictLoadingFallback: true,
+        dictFallbackError: null,
+      }).run(LoadDictFallback.make({ cursor: nextCursor }));
+    },
+    DictPrevFallbackPage: ($) => {
+      if (
+        $.model.dictLoadingFallback ||
+        $.model.dictFallbackCursors.length === 0
+      ) {
+        return $;
+      }
+      const nextStack = $.model.dictFallbackCursors.slice(0, -1);
+      const cursor = nextStack[nextStack.length - 1] ?? null;
+      return $.evolve({
+        dictFallbackCursors: nextStack,
+        dictLoadingFallback: true,
+        dictFallbackError: null,
+      }).run(LoadDictFallback.make({ cursor }));
+    },
+    DictCountMoreMonth: ($) => {
+      if ($.model.dictCountingMonth || $.model.dictMonthCursor === null) {
+        return $;
+      }
+      return $.evolve({
+        dictCountingMonth: true,
+        dictMonthCountError: null,
+      }).run(
+        LoadDictMonthCount.make({
+          monthStart: $.model.dictMonthStart,
+          monthEnd: $.model.dictMonthEnd,
+          cursor: $.model.dictMonthCursor,
+        }),
+      );
+    },
+    DictMonthCounted: ($, { result }) =>
+      $.evolve({
+        dictCountingMonth: false,
+        dictExtraMonthCount: $.model.dictExtraMonthCount + result.count,
+        dictMonthCursor: result.cursor,
+        dictMonthComplete: result.done && !result.partial,
+        dictMonthCountError: null,
+      }),
+    DictMonthCountFailed: ($, { message }) =>
+      $.evolve({ dictCountingMonth: false, dictMonthCountError: message }),
+    DictSortMoreWords: ($) => {
+      if ($.model.dictSortingWords) return $;
+      return $.evolve({ dictSortingWords: true, dictSortError: null }).run(
+        PrepareDictWords.make({}),
+      );
+    },
+    DictWordsSorted: ($) =>
+      $.evolve({
+        dictSortingWords: false,
+        dictSortError: null,
+        dictLoadingSummary: true,
+      }).run(makeDictSummaryCommand()),
+    DictSortFailed: ($, { message }) =>
+      $.evolve({ dictSortingWords: false, dictSortError: message }),
+    DictCloseSheet: ($) => $.evolve({ dictSheet: "none" }),
+    DictLookupDraftChanged: ($, { text: draft }) =>
+      $.evolve({ dictLookupDraft: draft, dictLookupError: null }),
+    DictSubmitLookup: ($) => {
+      if ($.model.dictLookingUp) return $;
+      const headword = extractEnglishHeadword($.model.dictLookupDraft);
+      if (headword === null) {
+        return $.evolve({
+          dictLookupResult: null,
+          dictLookupError:
+            "Choose one English word. The dictionary cannot look up a phrase.",
+        });
+      }
+      return $.evolve({
+        dictLookingUp: true,
+        dictLookupResult: null,
+        dictLookupError: null,
+      }).run(LookupEnglishWord.make({ word: headword }));
+    },
+    DictLookupSucceeded: ($, { meaning }) =>
+      $.evolve({
+        dictLookingUp: false,
+        dictLookupResult: meaning,
+        dictLookupError: null,
+      }),
+    DictLookupFailed: ($, { message }) =>
+      $.evolve({ dictLookingUp: false, dictLookupError: message }),
+    DictPrefillAddWord: ($, { word, sense }) => {
+      const needsArticles =
+        $.model.status === "signed_in" &&
+        !$.model.dictArticlesLoaded &&
+        !$.model.dictLoadingArticles;
+      const updated = $.evolve({
+        dictSheet: "add",
+        dictAddWord: word,
+        dictAddSense: sense,
+        dictSaveWordError: null,
+        dictSavedWordNotice: null,
+        ...(needsArticles
+          ? { dictLoadingArticles: true, dictArticlesError: null }
+          : {}),
+      });
+      return needsArticles ? updated.run(LoadArticlesForAdd.make({})) : updated;
+    },
+    DictArticlesLoaded: ($, { articles }) =>
+      $.evolve({
+        dictLoadingArticles: false,
+        dictArticlesLoaded: true,
+        dictArticles: articles,
+        dictArticlesError: null,
+        dictAddArticleId:
+          $.model.dictAddArticleId !== null &&
+          articles.some((item) => item._id === $.model.dictAddArticleId)
+            ? $.model.dictAddArticleId
+            : (articles[0]?._id ?? null),
+      }),
+    DictArticlesFailed: ($, { message }) =>
+      $.evolve({ dictLoadingArticles: false, dictArticlesError: message }),
+    DictRetryArticles: ($) =>
+      $.model.dictLoadingArticles
+        ? $
+        : $.evolve({ dictLoadingArticles: true, dictArticlesError: null }).run(
+            LoadArticlesForAdd.make({}),
+          ),
+    DictSelectAddArticle: ($, { articleId }) =>
+      $.evolve({ dictAddArticleId: articleId }),
+    DictAddWordChanged: ($, { text: value }) =>
+      $.model.dictSavingWord
+        ? $
+        : $.evolve({
+            dictAddWord: value,
+            dictSaveWordError: null,
+            dictSavedWordNotice: null,
+          }),
+    DictAddSenseChanged: ($, { text: value }) =>
+      $.model.dictSavingWord
+        ? $
+        : $.evolve({
+            dictAddSense: value,
+            dictSaveWordError: null,
+            dictSavedWordNotice: null,
+          }),
+    DictAddSentenceChanged: ($, { text: value }) =>
+      $.model.dictSavingWord
+        ? $
+        : $.evolve({
+            dictAddSentence: value,
+            dictSaveWordError: null,
+            dictSavedWordNotice: null,
+          }),
+    DictSubmitAddWord: ($) => {
+      if ($.model.dictSavingWord) return $;
+      const word = $.model.dictAddWord.trim();
+      const sense = $.model.dictAddSense.trim();
+      if (word.length === 0) {
+        return $.evolve({ dictSaveWordError: "Enter a word to save." });
+      }
+      if (sense.length === 0) {
+        return $.evolve({ dictSaveWordError: "Enter a definition to save." });
+      }
+      if ($.model.dictAddArticleId === null) {
+        return $.evolve({
+          dictSaveWordError: "Choose an article from your library first.",
+        });
+      }
+      return $.evolve({
+        dictSavingWord: true,
+        dictSaveWordError: null,
+        dictSavedWordNotice: null,
+      }).run(
+        RecordLookupWord.make({
+          articleId: $.model.dictAddArticleId,
+          word,
+          sense,
+          sentence: $.model.dictAddSentence.trim(),
+        }),
+      );
+    },
+    DictWordAdded: ($, { word }) =>
+      $.evolve({
+        dictSavingWord: false,
+        dictAddWord: "",
+        dictAddSense: "",
+        dictAddSentence: "",
+        dictSaveWordError: null,
+        dictSavedWordNotice: `Saved “${word}” to your dictionary.`,
+        dictLoadingSummary: true,
+      }).run(makeDictSummaryCommand()),
+    DictAddWordFailed: ($, { message }) =>
+      $.evolve({ dictSavingWord: false, dictSaveWordError: message }),
   },
   view: (h, model) => {
     const errors = [
@@ -661,137 +1733,231 @@ const ReadingRoomView = Native.component({
 
     const heatValues = heatFor(model.time, model.measure);
     const heatPeak = heatValues.reduce((max, value) => Math.max(max, value), 0);
-
     const pagesDay = model.pages !== null ? currentDayOf(model.pages) : null;
-    const streaks =
-      model.pages !== null
-        ? computeStreaks(model.pages.today, model.pages.history)
-        : null;
     const firstMerge = model.merges?.[0] ?? null;
     const maxTopicMinutes = Math.max(0.1, model.topics?.[0]?.minutes ?? 0);
     const parsedDraft = parseGoalPages(model.goalDraft);
 
-    return page(h).children(
-      scrollBody(h).children(
-        h.view
-          .style({
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-          })
-          .children(
-            h.view
-              .style({ flexDirection: "row", gap: 12 })
-              .children(
-                h.props.canGoBack && button(h, "Back", Message.Back()),
-                button(h, "Dictionary", Message.OpenDictionary()),
-              ),
-            button(h, "Refresh", Message.Refresh(), {
-              disabled: model.loading,
-            }),
-          ),
-        heading(h, "Your reading"),
+    const dictActions = {
+      onSearchInput: (value: string) =>
+        Message.DictSearchDraftChanged({ text: value }),
+      onSearchSubmit: Message.DictSubmitSearch(),
+      onSearchClear: Message.DictClearSearch(),
+      onRefresh: Message.DictRefresh(),
+      onSelectLetter: (letter: string) => Message.DictSelectLetter({ letter }),
+      onToggleHeadword: (wordKey: string) =>
+        Message.DictToggleHeadword({ wordKey }),
+      onPrevHeadwords: Message.DictPrevHeadwords(),
+      onNextHeadwords: Message.DictNextHeadwords(),
+      onPrevSenses: Message.DictPrevSenses(),
+      onNextSenses: Message.DictNextSenses(),
+      onPrevFallback: Message.DictPrevFallbackPage(),
+      onNextFallback: Message.DictNextFallbackPage(),
+      onCountMoreMonth: Message.DictCountMoreMonth(),
+      onSortMoreWords: Message.DictSortMoreWords(),
+      onOpenArticle: (articleId: string) => Message.OpenArticle({ articleId }),
+      onOpenAddLink: Message.OpenAddLink(),
+      onCloseSheet: Message.DictCloseSheet(),
+      onLookupInput: (value: string) =>
+        Message.DictLookupDraftChanged({ text: value }),
+      onLookupSubmit: Message.DictSubmitLookup(),
+      onPrefillAddWord: (word: string, sense: string) =>
+        Message.DictPrefillAddWord({ word, sense }),
+      onRetryArticles: Message.DictRetryArticles(),
+      onSelectAddArticle: (articleId: string) =>
+        Message.DictSelectAddArticle({ articleId }),
+      onAddWordInput: (value: string) =>
+        Message.DictAddWordChanged({ text: value }),
+      onAddSenseInput: (value: string) =>
+        Message.DictAddSenseChanged({ text: value }),
+      onAddSentenceInput: (value: string) =>
+        Message.DictAddSentenceChanged({ text: value }),
+      onSubmitAddWord: Message.DictSubmitAddWord(),
+    };
+
+    return edgeScreen(h).children(
+      topBar(h, {
+        title: model.dictionary ? "Dictionary" : "Your reading",
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+        ...(model.status === "signed_in"
+          ? {
+              trailing: model.dictionary
+                ? [
+                    {
+                      id: "toggle-dict",
+                      title: "Your reading",
+                      label: "Your reading",
+                    },
+                    {
+                      id: "dict-menu",
+                      symbol: "ellipsis",
+                      label: "More",
+                      menu: [
+                        {
+                          items: [
+                            {
+                              id: "lookup",
+                              title: "Look up a word",
+                              symbol: "magnifyingglass",
+                            },
+                            {
+                              id: "add-word",
+                              title: "Add a word",
+                              symbol: "plus",
+                            },
+                            {
+                              id: "refresh",
+                              title: "Refresh",
+                              symbol: "arrow.clockwise",
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ]
+                : [
+                    {
+                      id: "toggle-dict",
+                      title: "Dictionary",
+                      label: "Dictionary",
+                    },
+                  ],
+              onPress: (id) =>
+                id === "toggle-dict" ? Message.ToggleDictionary() : undefined,
+              onSelect: (item) => Message.DictMenuChosen({ item }),
+            }
+          : {}),
+      }),
+      screenScroll(h, { gap: 24 }).children(
         model.status === null &&
           model.loading &&
-          caption(h, "Loading your reading..."),
+          loading(h, "Loading your reading…"),
         model.status === "no_server" &&
-          h.view.style({ gap: 12 }).children(
-            body(h, "Connect your account to see your reading."),
-            button(h, "Connect your account", Message.OpenServer(), {
-              primary: true,
-            }),
-          ),
+          emptyState(h, {
+            symbol: "book.closed",
+            title: "Connect your account to see your reading",
+            action: {
+              label: "Connect your account",
+              onPress: Message.OpenServer(),
+            },
+          }),
         model.status === "signed_out" &&
-          h.view
-            .style({ gap: 12 })
-            .children(
-              body(h, "Sign in to see your reading."),
-              button(h, "Sign in", Message.OpenSignIn(), { primary: true }),
-            ),
+          emptyState(h, {
+            symbol: "book.closed",
+            title: "Sign in to see your reading",
+            action: { label: "Sign in", onPress: Message.OpenSignIn() },
+          }),
         model.status === "offline" &&
-          h.view
-            .style({ gap: 12 })
-            .children(
-              alert(
-                h,
-                "Could not reach your server. Check your connection and try again.",
-              ),
-              button(h, "Try again", Message.Refresh()),
-            ),
+          problem(
+            h,
+            "Couldn’t reach your server. Check your connection and try again.",
+            { onPress: Message.Refresh() },
+          ),
         model.status === "signed_in" &&
-          h.view.style({ gap: 20 }).children(
-            Segmented(h, {
-              props: {
-                segments: ROOM_PERIODS.map((item) => item.label),
-                selected: periodIndex(model.period),
-                disabled: model.loading,
-              },
-              onChange: ({ index }) => Message.SelectPeriod({ index }),
-            }),
-            model.loading && caption(h, "Loading reading reports..."),
+          model.dictionary &&
+          renderRoomDictionary(h, model, dictActions),
+        model.status === "signed_in" &&
+          !model.dictionary &&
+          h.view.style({ gap: 24 }).children(
+            h.view.style({ alignItems: "flex-start" }).children(
+              nativeButtons(h, {
+                id: "reading-period",
+                look: "text",
+                items: [
+                  {
+                    id: "period",
+                    title: periodLabel(model.period),
+                    label: "Reading period",
+                    disabled: model.loading,
+                    menu: [
+                      {
+                        items: ROOM_PERIODS.map((item) => ({
+                          id: item.value,
+                          title: item.label,
+                          checked: item.value === model.period,
+                        })),
+                      },
+                    ],
+                  },
+                ],
+                onSelect: (period) => Message.SelectPeriod({ period }),
+              }),
+            ),
             widespreadFailure &&
-              h.view
-                .style({ gap: 10 })
-                .children(
-                  alert(h, "Could not load your reading. Try again."),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(h, "Couldn’t load your reading. Try again.", {
+                onPress: Message.Refresh(),
+              }),
+            model.loading && model.time === null && loading(h, "Reading time"),
             !widespreadFailure &&
               model.timeError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  alert(h, `Could not load reading time. ${model.timeError}`),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(h, `Couldn’t load reading time. ${model.timeError}`, {
+                onPress: Message.Refresh(),
+              }),
             model.time !== null &&
-              h.view.style({ gap: 14 }).children(
-                h.text
-                  .style({
-                    color: colors.ink,
-                    fontSize: 22,
-                    lineHeight: 30,
-                    fontWeight: "500",
-                  })
-                  .children(
-                    formatReadingSummary(
-                      model.time.activeTimeMs,
-                      model.time.readingDays,
-                      model.period,
-                    ),
+              h.view.style({ gap: 18 }).children(
+                text(
+                  h,
+                  formatReadingSummary(
+                    model.time.activeTimeMs,
+                    model.time.readingDays,
+                    model.period,
+                    {
+                      heat: model.time.heat,
+                      shortSlots: model.time.shortSlots,
+                      longSlots: model.time.longSlots,
+                    },
                   ),
+                  { fontFamily: serif, fontSize: 28, lineHeight: 36 },
+                  theme.ink,
+                ),
                 (model.time.partial || model.time.readsPartial) &&
-                  caption(
+                  text(
                     h,
                     model.time.partial
                       ? "This period has more visits than the room reads, so it shows the most recent ones. Choose a shorter period for every visit."
                       : "Short against long counts your most recent reads only.",
+                    type.footnote,
+                    theme.muted,
                   ),
                 model.time.readingDays > 0 &&
-                  h.view.style({ gap: 12 }).children(
-                    divider(h),
-                    section(h, "When you read"),
-                    Segmented(h, {
-                      props: {
-                        segments: MEASURES,
-                        selected: model.measure,
-                      },
-                      onChange: ({ index }) => Message.SelectMeasure({ index }),
-                    }),
+                  roomSection(h, "When you read", [
+                    h.view.style({ alignItems: "flex-start" }).children(
+                      nativeButtons(h, {
+                        id: "reading-measure",
+                        look: "text",
+                        items: [
+                          {
+                            id: "measure",
+                            title: MEASURES[model.measure] ?? "Minutes",
+                            label: "Show",
+                            menu: [
+                              {
+                                items: MEASURES.map((label, idx) => ({
+                                  id: String(idx),
+                                  title: label,
+                                  checked: idx === model.measure,
+                                })),
+                              },
+                            ],
+                          },
+                        ],
+                        onSelect: (measure) =>
+                          Message.SelectMeasure({ measure }),
+                      }),
+                    ),
                     heatValues.length === 168 && heatPeak > 0
-                      ? h.view.style({ gap: 4 }).children(
+                      ? h.view.style({ gap: 3 }).children(
                           h.view
                             .style({
                               flexDirection: "row",
-                              paddingLeft: 40,
-                              justifyContent: "space-between",
+                              paddingLeft: 42,
                             })
                             .children(
-                              caption(h, "0"),
-                              caption(h, "6"),
-                              caption(h, "12"),
-                              caption(h, "18"),
+                              ...["0", "6", "12", "18"].map((hour) =>
+                                text(h, hour, type.caption, theme.ink)
+                                  .key(`hour-${hour}`)
+                                  .style({ flex: 1 }),
+                              ),
                             ),
                           ...WEEKDAYS.map((dayName, dayIndex) => {
                             const rowValues = heatValues.slice(
@@ -806,461 +1972,440 @@ const ReadingRoomView = Native.component({
                                 gap: 2,
                               })
                               .children(
-                                h.text
-                                  .style({
-                                    width: 38,
-                                    color: colors.soft,
-                                    fontSize: 12,
-                                  })
-                                  .children(dayName),
+                                text(h, dayName, type.caption, theme.ink).style(
+                                  { width: 42 },
+                                ),
                                 ...rowValues.map((value, hour) =>
                                   h.view.key(`${dayName}-${hour}`).style({
                                     flex: 1,
-                                    height: 18,
+                                    height: 21,
                                     borderRadius: 2,
-                                    backgroundColor: colors.ink,
+                                    backgroundColor: theme.ink,
                                     opacity:
                                       value === 0
-                                        ? 0.08
+                                        ? 0.07
                                         : 0.22 + (0.78 * value) / heatPeak,
                                   }),
                                 ),
                               );
                           }),
                         )
-                      : caption(h, "No activity for this measure."),
-                    caption(
+                      : text(
+                          h,
+                          "No activity for this measure.",
+                          type.body,
+                          theme.muted,
+                        ),
+                    text(
                       h,
                       "Stronger color means more activity. Each visit counts toward the hour it began.",
+                      type.footnote,
+                      theme.muted,
                     ),
-                    statPair(
-                      h,
-                      "Weekdays (short / medium / long)",
-                      `${model.time.weekday.short} / ${model.time.weekday.middle} / ${model.time.weekday.long}`,
-                    ),
-                    statPair(
-                      h,
-                      "Weekends (short / medium / long)",
-                      `${model.time.weekend.short} / ${model.time.weekend.middle} / ${model.time.weekend.long}`,
-                    ),
-                  ),
+                    h.view
+                      .style({ gap: 12, paddingTop: 4 })
+                      .children(
+                        title(h, "Short against long", type.headline),
+                        text(
+                          h,
+                          "Short is 10 minutes or less, long is 20 or more. In between isn’t drawn.",
+                          type.footnote,
+                          theme.muted,
+                        ),
+                        splitBarRow(h, "Weekdays", model.time.weekday),
+                        splitBarRow(h, "Weekends", model.time.weekend),
+                      ),
+                  ]),
                 model.time.feeds.length > 0 &&
-                  h.view.style({ gap: 10 }).children(
-                    divider(h),
-                    section(h, "Your sources"),
-                    caption(h, "All time"),
-                    button(
-                      h,
-                      model.showFeeds ? "Hide feeds" : "Show feeds",
-                      Message.ToggleFeeds(),
-                    ),
+                  roomSection(h, "Your sources", [
+                    text(h, "All time", type.body, theme.muted),
+                    foldRow(h, {
+                      id: "room-feeds-toggle",
+                      label: "From your feeds",
+                      expanded: model.showFeeds,
+                      onPress: Message.ToggleFeeds(),
+                    }),
                     model.showFeeds &&
                       h.view.style({ gap: 12 }).children(
                         ...model.time.feeds.map((feed) =>
                           h.view
                             .key(feed.feedId)
-                            .style({
-                              gap: 4,
-                              paddingBottom: 10,
-                              borderBottomWidth: 1,
-                              borderColor: colors.line,
-                            })
+                            .style({ gap: 4, paddingVertical: 6 })
                             .children(
-                              h.text
-                                .style({
-                                  color: colors.ink,
-                                  fontSize: 17,
-                                  fontWeight: "600",
-                                })
-                                .children(feed.title),
-                              caption(
+                              text(h, feed.title, type.headline, theme.ink),
+                              text(
                                 h,
                                 `${feed.offered} offered · ${feed.opened} opened · ${feed.finished} finished`,
+                                type.body,
+                                theme.ink,
                               ),
                               feed.skipsMost &&
-                                caption(h, "You rarely open this source."),
+                                text(
+                                  h,
+                                  "You rarely open this source.",
+                                  type.body,
+                                  theme.muted,
+                                ),
                             ),
                         ),
-                        button(h, "Manage feeds", Message.OpenSources()),
+                        roomyTextButton(h, {
+                          label: "Manage feeds",
+                          onPress: Message.OpenSources(),
+                        }),
                       ),
-                  ),
+                  ]),
               ),
+            model.loading &&
+              model.pages === null &&
+              loading(h, "Estimated pages"),
             !widespreadFailure &&
               model.pagesError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  divider(h),
-                  alert(
-                    h,
-                    `Could not load estimated pages. ${model.pagesError}`,
-                  ),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(h, `Couldn’t load estimated pages. ${model.pagesError}`, {
+                onPress: Message.Refresh(),
+              }),
             model.pages !== null &&
               pagesDay !== null &&
-              streaks !== null &&
-              h.view.style({ gap: 12 }).children(
-                divider(h),
-                section(h, "Reading goal and streak"),
+              roomSection(h, "Estimated pages", [
                 model.pages.visible &&
-                  pagesDay.goalWords !== null &&
-                  pagesDay.goalWords > 0
+                pagesDay.goalWords !== null &&
+                pagesDay.goalWords > 0
                   ? h.view.style({ gap: 8 }).children(
-                      body(
+                      text(
                         h,
                         formatTodayPages(
                           pagesDay.creditedWords,
                           pagesDay.goalWords,
                         ),
+                        type.body,
+                        theme.ink,
                       ),
-                      Progress(h, {
-                        props: {
-                          value: Math.min(
-                            1,
-                            pagesDay.creditedWords / pagesDay.goalWords,
-                          ),
-                          shape: "bar",
-                          tint: colors.ink,
-                        },
-                      }),
+                      thinBar(h, pagesDay.creditedWords / pagesDay.goalWords),
                       pagesDay.creditedWords >= pagesDay.goalWords &&
-                        h.text
+                        h.view
                           .style({
-                            color: colors.ink,
-                            fontSize: 15,
-                            fontWeight: "600",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 8,
                           })
-                          .children("Goal reached today"),
+                          .children(
+                            symbol(h, "checkmark.circle", {
+                              size: 17,
+                              color: theme.ink,
+                            }),
+                            text(h, "Goal reached", type.body, theme.ink),
+                          ),
                     )
-                  : body(h, formatTodayPages(pagesDay.creditedWords, null)),
-                statPair(
-                  h,
-                  "Reading streak",
-                  plural(streaks.readingStreak, "day"),
-                ),
-                model.pages.visible &&
-                  statPair(h, "Goal streak", plural(streaks.goalStreak, "day")),
-                statPair(
-                  h,
-                  "Active days in period",
-                  plural(streaks.activeDays, "day"),
-                ),
-                model.pages.visible &&
-                  statPair(
-                    h,
-                    "Goal days reached",
-                    plural(streaks.goalDays, "day"),
-                  ),
+                  : text(
+                      h,
+                      formatTodayPages(pagesDay.creditedWords, null),
+                      type.body,
+                      theme.ink,
+                    ),
                 model.pages.pendingGoalDay !== undefined &&
                   model.pages.pendingGoalDay !== null &&
                   model.pages.pendingGoalDay > model.pages.today &&
                   (model.pages.pendingGoalWords ?? null) !==
                     pagesDay.goalWords &&
-                  caption(
+                  text(
                     h,
                     model.pages.pendingGoalWords !== undefined &&
                       model.pages.pendingGoalWords !== null
                       ? `${formatPages(model.pages.pendingGoalWords)} pages a day from ${formatDayLabel(model.pages.pendingGoalDay, false)}`
                       : `Daily goal off from ${formatDayLabel(model.pages.pendingGoalDay, false)}`,
+                    type.body,
+                    theme.muted,
                   ),
-                button(
+                roomyTextButton(h, {
+                  label: model.pages.visible
+                    ? "Edit daily goal"
+                    : "Set a daily goal",
+                  onPress: Message.OpenGoalEditor(),
+                }),
+                text(
                   h,
-                  model.pages.visible ? "Edit daily goal" : "Set a daily goal",
-                  Message.OpenGoalEditor(),
-                  { primary: !model.pages.visible },
+                  "One page is 300 words. Downloads count when their paragraphs match the web article. Visible article text counts once, even if you stop partway through. Rereading, listening alone and books don’t add pages.",
+                  type.footnote,
+                  theme.muted,
                 ),
-                caption(
-                  h,
-                  "One page is 300 words. Downloads count when their paragraphs match the web article. Visible article text counts once, even if you stop partway through. Rereading, listening alone and books do not add pages.",
-                ),
-                caption(
+                text(
                   h,
                   model.pages.trackedFrom !== null
                     ? `Tracking began ${formatDayLabel(model.pages.trackedFrom, true)} in ${model.pages.timeZone}.`
-                    : "Page tracking has not started yet.",
+                    : "Page tracking hasn’t started yet.",
+                  type.footnote,
+                  theme.muted,
                 ),
-                button(
-                  h,
-                  model.showDailyHistory
-                    ? "Hide daily history"
-                    : "Show daily history",
-                  Message.ToggleDailyHistory(),
-                ),
+                foldRow(h, {
+                  id: "room-daily-history-toggle",
+                  label: "Daily history",
+                  expanded: model.showDailyHistory,
+                  onPress: Message.ToggleDailyHistory(),
+                }),
                 model.showDailyHistory &&
-                  h.view.style({ gap: 6 }).children(
-                    ...daysInPeriod(model.pages.today, model.period).map(
-                      (day) =>
-                        h.view
-                          .key(day)
-                          .style({
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            paddingVertical: 6,
-                            borderBottomWidth: 1,
-                            borderColor: colors.line,
-                          })
-                          .children(
-                            caption(h, formatDayLabel(day, true)),
-                            caption(
-                              h,
-                              model.pages !== null
-                                ? daySummaryText(model.pages, day)
-                                : "0",
-                            ),
+                  h.view
+                    .style({ gap: 4 })
+                    .children(
+                      ...daysInPeriod(model.pages.today, model.period).map(
+                        (day) =>
+                          labeledRow(
+                            h,
+                            day,
+                            formatDayLabel(day, true),
+                            model.pages !== null
+                              ? daySummaryText(model.pages, day)
+                              : "0",
                           ),
+                      ),
                     ),
-                  ),
-              ),
+              ]),
             !widespreadFailure &&
               model.habitsError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  divider(h),
-                  alert(
-                    h,
-                    `Could not load reading habits. ${model.habitsError}`,
-                  ),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(h, `Couldn’t load reading habits. ${model.habitsError}`, {
+                onPress: Message.Refresh(),
+              }),
             model.habits !== null &&
-              h.view
-                .style({ gap: 10 })
-                .children(
-                  divider(h),
-                  section(h, "How you read"),
-                  ...model.habits.timesChosen.map((choice) =>
-                    h.view
-                      .key(`time-${choice.minutes}`)
-                      .children(
-                        statPair(
-                          h,
-                          `${choice.minutes} min`,
-                          `Chosen ${plural(choice.count, "time")}`,
-                        ),
-                      ),
-                  ),
-                  statPair(
+              roomSection(h, "How you read", [
+                ...model.habits.timesChosen.map((choice) =>
+                  labeledRow(
                     h,
-                    "Asked for another",
-                    String(model.habits.anotherPresses),
+                    `time-${choice.minutes}`,
+                    `${choice.minutes} min`,
+                    `Chosen ${choice.count}×`,
                   ),
-                  statPair(h, "Finished", String(model.habits.finishes)),
-                  statPair(
-                    h,
-                    "Left unfinished",
-                    String(model.habits.leftUnfinished),
-                  ),
-                  model.habits.partial &&
-                    caption(
-                      h,
-                      "Only recent activity is included. Try a shorter period.",
-                    ),
                 ),
+                labeledRow(
+                  h,
+                  "another",
+                  "Asked for another",
+                  String(model.habits.anotherPresses),
+                ),
+                labeledRow(
+                  h,
+                  "finished",
+                  "Finished",
+                  String(model.habits.finishes),
+                ),
+                labeledRow(
+                  h,
+                  "unfinished",
+                  "Left unfinished",
+                  String(model.habits.leftUnfinished),
+                ),
+                model.habits.partial &&
+                  text(
+                    h,
+                    "Only recent activity is included. Try a shorter period.",
+                    type.footnote,
+                    theme.muted,
+                  ),
+              ]),
             !widespreadFailure &&
               model.topicsError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  divider(h),
-                  alert(h, `Could not load topics. ${model.topicsError}`),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(h, `Couldn’t load topics. ${model.topicsError}`, {
+                onPress: Message.Refresh(),
+              }),
             model.topics !== null &&
-              h.view.style({ gap: 12 }).children(
-                divider(h),
-                section(h, "What held your attention"),
+              roomSection(h, "What held your attention", [
                 model.topics.length === 0 &&
-                  caption(h, "No reading time on tagged articles yet."),
+                  text(
+                    h,
+                    "No reading time on tagged articles yet.",
+                    type.body,
+                    theme.muted,
+                  ),
                 ...model.topics.map((topic) =>
                   h.view
                     .key(topic.name)
-                    .style({ gap: 6, paddingBottom: 8 })
+                    .style({ gap: 6, paddingBottom: 4 })
                     .children(
-                      h.text
-                        .style({
-                          color: colors.ink,
-                          fontSize: 17,
-                          fontWeight: "600",
-                        })
-                        .children(topic.name),
-                      Progress(h, {
-                        props: {
-                          value: Math.min(1, topic.minutes / maxTopicMinutes),
-                          shape: "bar",
-                          tint: colors.ink,
-                        },
-                      }),
-                      caption(
+                      text(h, topic.name, type.headline, theme.ink),
+                      thinBar(h, topic.minutes / maxTopicMinutes),
+                      text(
                         h,
                         `${topic.minutes} min · ${topic.articles} read · ${topic.finished}${topic.outcomesPartial ? "+" : ""} finished · ${topic.skipped}${topic.outcomesPartial ? "+" : ""} skipped`,
+                        type.subheadline,
+                        theme.muted,
                       ),
                     ),
                 ),
                 model.topics.some((topic) => topic.outcomesPartial) &&
-                  caption(h, "Some finishes and skips are missing."),
-              ),
+                  text(
+                    h,
+                    "Some finishes and skips are missing.",
+                    type.footnote,
+                    theme.muted,
+                  ),
+              ]),
             firstMerge !== null &&
-              h.view.style({ gap: 10 }).children(
-                divider(h),
-                section(h, "Related topics"),
+              roomSection(h, "Related topics", [
                 firstMerge.merging
-                  ? h.view
-                      .style({ gap: 8 })
-                      .children(
-                        body(
-                          h,
-                          `Merging "${firstMerge.from}" into "${firstMerge.into}".`,
-                        ),
-                        button(h, "Refresh", Message.Refresh()),
-                      )
-                  : h.view.style({ gap: 10 }).children(
-                      body(
+                  ? h.view.style({ gap: 8 }).children(
+                      text(
                         h,
-                        `Do "${firstMerge.from}" and "${firstMerge.into}" mean the same thing?`,
+                        `Merging “${firstMerge.from}” into “${firstMerge.into}”.`,
+                        type.body,
+                        theme.ink,
                       ),
-                      h.view.style({ flexDirection: "row", gap: 12 }).children(
-                        button(
-                          h,
-                          "Merge topics",
-                          Message.AskMergeTopics({
-                            suggestionId: firstMerge.suggestionId,
-                            from: firstMerge.from,
-                            into: firstMerge.into,
-                          }),
-                          { danger: true, disabled: model.decidingMerge },
-                        ),
-                        button(
-                          h,
-                          "Keep both",
-                          Message.KeepBothTopics({
-                            suggestionId: firstMerge.suggestionId,
-                          }),
-                          { disabled: model.decidingMerge },
-                        ),
+                      roomyTextButton(h, {
+                        label: "Refresh",
+                        onPress: Message.Refresh(),
+                      }),
+                    )
+                  : h.view.style({ gap: 8 }).children(
+                      text(
+                        h,
+                        `Do “${firstMerge.from}” and “${firstMerge.into}” mean the same thing?`,
+                        type.body,
+                        theme.ink,
                       ),
-                      model.decidingMerge &&
-                        caption(h, "Saving your choice..."),
-                      model.mergeError !== null && alert(h, model.mergeError),
+                      roomyTextButton(h, {
+                        label: "Review suggestion",
+                        onPress: Message.ReviewMerge({
+                          suggestionId: firstMerge.suggestionId,
+                          from: firstMerge.from,
+                          into: firstMerge.into,
+                        }),
+                        disabled: model.decidingMerge,
+                      }),
+                      model.decidingMerge && loading(h, "Saving your choice"),
+                      model.mergeError !== null && problem(h, model.mergeError),
                     ),
-              ),
+              ]),
             !widespreadFailure &&
               model.lingerError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  divider(h),
-                  alert(
-                    h,
-                    `Could not load where you linger. ${model.lingerError}`,
-                  ),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(
+                h,
+                `Couldn’t load where you linger. ${model.lingerError}`,
+                { onPress: Message.Refresh() },
+              ),
             model.linger !== null &&
-              h.view.style({ gap: 10 }).children(
-                divider(h),
-                section(h, "Where you linger"),
-                caption(
+              roomSection(h, "Where you linger", [
+                text(
                   h,
                   "Average time on paragraphs you paused over for at least a second. A topic needs eight such paragraphs.",
+                  type.footnote,
+                  theme.muted,
                 ),
                 model.linger.topics.length === 0 &&
-                  caption(h, "No topics have enough paragraphs yet."),
+                  text(
+                    h,
+                    "No topics have enough paragraphs yet.",
+                    type.body,
+                    theme.ink,
+                  ),
                 ...model.linger.topics.map((topic) =>
                   h.view
                     .key(topic.name)
-                    .style({ gap: 4, paddingBottom: 8 })
+                    .style({ gap: 4 })
                     .children(
-                      h.text
-                        .style({
-                          color: colors.ink,
-                          fontSize: 17,
-                          fontWeight: "600",
-                        })
-                        .children(topic.name),
-                      body(
+                      text(h, topic.name, type.headline, theme.ink),
+                      text(
                         h,
                         `${topic.secondsPerParagraph} seconds per paragraph`,
+                        type.body,
+                        theme.ink,
                       ),
-                      caption(
+                      text(
                         h,
                         `${plural(topic.paragraphs, "paragraph")} · ${plural(topic.articles, "article")}`,
+                        type.footnote,
+                        theme.muted,
                       ),
                     ),
                 ),
                 model.linger.partial &&
-                  caption(
+                  text(
                     h,
                     "Only recent activity is included. Try a shorter period.",
+                    type.footnote,
+                    theme.muted,
                   ),
-              ),
+              ]),
             !widespreadFailure &&
               model.engagementError !== null &&
-              h.view
-                .style({ gap: 8 })
-                .children(
-                  divider(h),
-                  alert(
-                    h,
-                    `Could not load marks and notes. ${model.engagementError}`,
-                  ),
-                  button(h, "Try again", Message.Refresh()),
-                ),
+              problem(
+                h,
+                `Couldn’t load marks and notes. ${model.engagementError}`,
+                { onPress: Message.Refresh() },
+              ),
             model.engagement !== null &&
-              h.view.style({ gap: 10 }).children(
-                divider(h),
-                section(h, "Marks and notes"),
+              roomSection(h, "Marks and notes", [
                 model.engagement.articles.length === 0 &&
                   !model.engagement.partial &&
                   !model.engagement.articlesPartial &&
-                  caption(h, "No marks or notes in this period."),
-                ...model.engagement.articles.map((article) => {
-                  const detailParts = [
-                    `${plural(article.personalHighlights, "highlight")} · ${plural(article.personalUnderlines, "underline")} · ${plural(article.notes, "note")}`,
-                  ];
-                  if (
-                    article.personalMarksPerThousandWords !== null &&
-                    article.wordCount !== null
-                  ) {
-                    detailParts.push(
-                      `${article.personalMarksPerThousandWords} marks per 1,000 words`,
-                    );
-                  }
-                  if (article.aiMarginNotes > 0) {
-                    detailParts.push(
-                      `Lyrid notes opened: ${article.aiMarginNotes}`,
-                    );
-                  }
-                  if (article.lastImportedAt !== null) {
-                    detailParts.push(
-                      `Imported ${article.importedHighlights} highlights and ${article.importedUnderlines} underlines`,
-                    );
-                  }
-                  return row(h, {
-                    id: article.articleId,
-                    title: article.title,
-                    ...(article.lastPersonalAt !== null
-                      ? {
-                          note: `Last marked ${formatTimestampDate(article.lastPersonalAt)}`,
-                        }
-                      : {}),
-                    detail: detailParts.join(" · "),
-                    onPress: Message.OpenArticle({
-                      articleId: article.articleId,
-                    }),
-                  });
-                }),
+                  text(
+                    h,
+                    "No marks or notes in this period.",
+                    type.body,
+                    theme.muted,
+                  ),
+                ...model.engagement.articles.map((article) =>
+                  h.view
+                    .key(article.articleId)
+                    .style({ gap: 6, paddingBottom: 8 })
+                    .children(
+                      roomyTextButton(h, {
+                        label: article.title,
+                        serifTitle: true,
+                        onPress: Message.OpenArticle({
+                          articleId: article.articleId,
+                        }),
+                      }),
+                      text(
+                        h,
+                        `${plural(article.personalHighlights, "highlight")} · ${plural(article.personalUnderlines, "underline")} · ${plural(article.notes, "note")}`,
+                        type.subheadline,
+                        theme.ink,
+                      ),
+                      article.personalMarksPerThousandWords !== null &&
+                        article.wordCount !== null &&
+                        text(
+                          h,
+                          `${article.personalMarksPerThousandWords} marks per 1,000 words · ${article.wordCount} words`,
+                          type.subheadline,
+                          theme.ink,
+                        ),
+                      article.lastPersonalAt !== null &&
+                        text(
+                          h,
+                          `Last marked ${formatTimestampDate(article.lastPersonalAt)}`,
+                          type.subheadline,
+                          theme.ink,
+                        ),
+                      article.aiMarginNotes > 0 &&
+                        text(
+                          h,
+                          `Lyrid’s notes opened · ${article.aiMarginNotes}`,
+                          type.subheadline,
+                          theme.ink,
+                        ),
+                      article.lastImportedAt !== null &&
+                        text(
+                          h,
+                          `Readwise imported ${article.importedHighlights} highlights and ${article.importedUnderlines} underlines. Last import ${formatTimestampDate(article.lastImportedAt)}.`,
+                          type.subheadline,
+                          theme.ink,
+                        ),
+                    ),
+                ),
                 model.engagement.articlesPartial &&
-                  caption(h, "Only some articles are shown."),
+                  text(
+                    h,
+                    "Only some articles are shown.",
+                    type.footnote,
+                    theme.muted,
+                  ),
                 model.engagement.partial &&
-                  caption(
+                  text(
                     h,
                     "Only recent activity is included. Try a shorter period.",
+                    type.footnote,
+                    theme.muted,
                   ),
-              ),
+              ]),
           ),
       ),
+      model.dictionary && renderDictionarySheets(h, model, dictActions),
       model.editingGoal &&
         Modal(h, {
           onRequestClose: Message.CloseGoalEditor(),
@@ -1268,56 +2413,118 @@ const ReadingRoomView = Native.component({
           presentationStyle: "pageSheet",
           allowSwipeDismissal: !model.savingGoal,
         }).children(
-          page(h).children(
-            scrollBody(h).children(
-              h.view
-                .style({
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                })
-                .children(
-                  button(h, "Cancel", Message.CloseGoalEditor(), {
-                    disabled: model.savingGoal,
+          h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+            h.view.style({
+              alignSelf: "center",
+              marginTop: 6,
+              width: 36,
+              height: 5,
+              borderRadius: 3,
+              backgroundColor: theme.rule,
+            }),
+            h.view
+              .style({
+                minHeight: 60,
+                paddingHorizontal: 16,
+                flexDirection: "row",
+                alignItems: "center",
+              })
+              .children(
+                h.view.style({ width: 88, alignItems: "flex-start" }).children(
+                  nativeButtons(h, {
+                    id: "goal-cancel",
+                    items: [
+                      {
+                        id: "cancel",
+                        title: "Cancel",
+                        label: "Cancel",
+                        disabled: model.savingGoal,
+                      },
+                    ],
+                    onPress: () => Message.CloseGoalEditor(),
                   }),
-                  button(
-                    h,
-                    model.savingGoal ? "Saving..." : "Save",
-                    Message.SaveGoal(),
-                    {
-                      primary: true,
-                      disabled: model.savingGoal || parsedDraft === null,
-                    },
-                  ),
                 ),
-              heading(h, "Daily goal"),
-              body(h, "Pages a day"),
-              h.input
-                .prop("testID", "goal-pages-input")
-                .prop("accessibilityLabel", "Pages a day")
-                .prop("value", model.goalDraft)
-                .prop("placeholder", "10")
-                .prop("placeholderTextColor", colors.soft)
-                .prop("keyboardType", "number-pad")
-                .prop("editable", !model.savingGoal)
-                .style(inputStyle)
-                .on("input", ({ value }) =>
-                  Message.GoalDraftChanged({ text: value }),
+                h.view
+                  .style({ flex: 1, alignItems: "center" })
+                  .children(title(h, "Daily goal", type.headline)),
+                h.view.style({ width: 88, alignItems: "flex-end" }).children(
+                  nativeButtons(h, {
+                    id: "goal-save",
+                    items: [
+                      {
+                        id: "save",
+                        title: "Save",
+                        label: "Save",
+                        disabled: model.savingGoal || parsedDraft === null,
+                      },
+                    ],
+                    onPress: () => Message.SaveGoal(),
+                  }),
                 ),
-              caption(
-                h,
-                parsedDraft === null && model.goalDraft.trim().length > 0
-                  ? "Enter a whole number from 1 to 1,000."
-                  : "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history.",
               ),
-              model.goalSaveError !== null && alert(h, model.goalSaveError),
-              model.savingGoal && caption(h, "Saving goal..."),
+            screenScroll(h, { gap: 16 }).children(
+              h.view.style({ gap: 8 }).children(
+                h.view
+                  .style({
+                    backgroundColor: theme.surface,
+                    borderRadius: 26,
+                    paddingHorizontal: 16,
+                    minHeight: 52,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  })
+                  .children(
+                    text(h, "Pages a day", type.body, theme.ink),
+                    h.input
+                      .key("goal-pages-input")
+                      .prop("testID", "goal-pages-input")
+                      .prop("accessibilityLabel", "Pages a day")
+                      .prop("value", model.goalDraft)
+                      .prop("placeholder", "1")
+                      .prop("placeholderTextColor", theme.muted)
+                      .prop("keyboardType", "number-pad")
+                      .prop("editable", !model.savingGoal)
+                      .style({
+                        flex: 1,
+                        minHeight: 44,
+                        fontSize: 17,
+                        color: theme.ink,
+                        textAlign: "right",
+                      })
+                      .on("input", ({ value }) =>
+                        Message.GoalDraftChanged({ text: value }),
+                      ),
+                  ),
+                text(
+                  h,
+                  parsedDraft === null && model.goalDraft.trim().length > 0
+                    ? "Enter a whole number from 1 to 1,000."
+                    : "Your first goal starts today. Changes start tomorrow. Turning off your goal hides it now and keeps your history.",
+                  { ...type.footnote, paddingHorizontal: 16 },
+                  theme.muted,
+                ),
+              ),
+              model.goalSaveError !== null && problem(h, model.goalSaveError),
+              model.savingGoal && loading(h, "Saving goal"),
               model.pages !== null &&
                 model.pages.visible &&
-                button(h, "Turn off goal", Message.AskTurnOffGoal(), {
-                  danger: true,
-                  disabled: model.savingGoal,
-                }),
+                h.view
+                  .style({
+                    backgroundColor: theme.surface,
+                    borderRadius: 26,
+                    paddingHorizontal: 16,
+                    overflow: "hidden",
+                  })
+                  .children(
+                    textButton(h, {
+                      label: "Turn off goal",
+                      onPress: Message.AskTurnOffGoal(),
+                      danger: true,
+                      disabled: model.savingGoal,
+                    }),
+                  ),
             ),
           ),
         ),
@@ -1327,5 +2534,18 @@ const ReadingRoomView = Native.component({
 
 export const ReadingRoomScreen = Component.provide(
   ReadingRoomView,
-  Layer.mergeAll(LoadRoom.layer, SaveGoal.layer, DecideMerge.layer),
+  Layer.mergeAll(
+    LoadRoom.layer,
+    SaveGoal.layer,
+    DecideMerge.layer,
+    LoadDictSummary.layer,
+    LoadDictHeadwords.layer,
+    LoadDictSenses.layer,
+    LoadDictFallback.layer,
+    LoadDictMonthCount.layer,
+    PrepareDictWords.layer,
+    LookupEnglishWord.layer,
+    LoadArticlesForAdd.layer,
+    RecordLookupWord.layer,
+  ),
 );

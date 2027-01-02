@@ -1,6 +1,8 @@
+import { Native } from "@effect/ui-native";
+import { Alert } from "@effect/ui-native/kit";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { Locator, Play, Scene, Story, TestHost } from "effect/ui/testing";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -11,6 +13,7 @@ import {
   ReadingAppearanceEvents,
   ReadingAppearanceMessage,
   ReadingAppearancePanel,
+  SaveAppearance,
 } from "../../src/reader/appearance/ReadingAppearancePanel";
 import {
   ParagraphTheme,
@@ -53,11 +56,14 @@ function choose(
   if (menu) scene.fire(control(menu[0]), "select", { id: menu[1] });
   else if (name === "justify")
     scene.fire(control(name), "change", { value: true });
+  else if (name.startsWith("size-"))
+    scene.fire(control("size"), "change", { value: Number(name.slice(5)) });
   else scene.fire(control(name), "press", press);
   const shown = scene.get(preview).props ?? {};
   scene.emitted(
     changed(
       Schema.decodeUnknownSync(ReadingAppearance)({
+        ...DEFAULT_READING_APPEARANCE,
         theme: shown.theme,
         typeface: shown.typeface,
         sizeStep: shown.fontSize,
@@ -67,11 +73,15 @@ function choose(
       }),
     ),
   );
+  scene.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
   if (ParagraphTheme.literals.some((theme) => theme === name))
     scene.resolve(SetTheme, undefined);
 }
 
-const makeScene = () => Scene.make(ReadingAppearancePanel, {});
+const makeScene = () =>
+  Scene.make(ReadingAppearancePanel, {
+    appearance: DEFAULT_READING_APPEARANCE,
+  });
 
 it.effect(
   "shows only supported controls and sends their values to the real paragraph preview",
@@ -128,9 +138,6 @@ it.effect(
       expect(scene.get(preview).props?.justified).toBe(true);
       choose(scene, "justify");
       expect(scene.get(preview).props?.justified).toBe(false);
-      for (const unsupported of ["Width", "Drop cap"]) {
-        scene.expect(Locator.text(unsupported)).toBeAbsent();
-      }
       scene.expectExact();
     }),
 );
@@ -146,27 +153,20 @@ it.effect(
       choose(scene, "airy");
       choose(scene, "indented");
       choose(scene, "justify");
-      for (let count = 0; count < 4; count += 1) {
-        choose(scene, "size--1");
-      }
+      choose(scene, "size-16");
       expect(scene.get(preview).props?.fontSize).toBe(16);
-      expect(scene.get(control("size--1")).props?.accessibilityState).toEqual({
-        disabled: true,
+      expect(scene.get(control("size")).props).toMatchObject({
+        value: 16,
+        minimum: 16,
+        maximum: 32,
+        valueText: "80 percent",
       });
-      expect(scene.get(control("size")).props?.accessibilityValue).toEqual({
-        min: 80,
-        max: 160,
-        now: 80,
-        text: "80 percent",
-      });
-      for (let count = 0; count < 16; count += 1) {
-        choose(scene, "size-1");
-      }
+      choose(scene, "size-32");
       expect(scene.get(preview).props?.fontSize).toBe(32);
-      expect(scene.get(control("size-1")).props?.accessibilityState).toEqual({
-        disabled: true,
-      });
-      choose(scene, "reset text settings");
+      scene.fire(control("reset text settings"), "press", press);
+      scene.resolve(Alert.Alert, Result.succeed("reset"));
+      scene.emitted(changed({ ...DEFAULT_READING_APPEARANCE, theme: "night" }));
+      scene.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
       expect(scene.get(preview).props).toMatchObject({
         theme: "night",
         typeface: "serif",
@@ -193,8 +193,9 @@ it.effect(
   "owns independent ephemeral state and reports each change to its host",
   () =>
     Effect.gen(function* () {
-      const first = yield* Story.make(ReadingAppearancePanel, {});
-      const second = yield* Story.make(ReadingAppearancePanel, {});
+      const props = { appearance: DEFAULT_READING_APPEARANCE };
+      const first = yield* Story.make(ReadingAppearancePanel, props);
+      const second = yield* Story.make(ReadingAppearancePanel, props);
       for (const message of [
         ...ParagraphTheme.literals.map((theme) =>
           ReadingAppearanceMessage.ThemeSelected({ theme }),
@@ -213,15 +214,18 @@ it.effect(
       ]) {
         first.send(message);
         first.emitted(changed(first.model.appearance));
+        first.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
         if (message._tag === "ThemeSelected")
           first.resolve(SetTheme, undefined);
         first.expectExact();
       }
       expect(second.model.appearance).toEqual(DEFAULT_READING_APPEARANCE);
-      first.send(ReadingAppearanceMessage.TextReset());
-      first.emitted(changed(first.model.appearance)).expectExact();
+      first.send(ReadingAppearanceMessage.ResetConfirmed());
+      first.emitted(changed(first.model.appearance));
+      first.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
+      first.expectExact();
       expect(first.model.appearance.theme).toBe("ink");
-      const reopened = yield* Story.make(ReadingAppearancePanel, {});
+      const reopened = yield* Story.make(ReadingAppearancePanel, props);
       expect(reopened.model.appearance).toEqual(DEFAULT_READING_APPEARANCE);
     }),
 );
@@ -242,4 +246,41 @@ it.effect("changes the whole app when a theme is chosen", () =>
     Effect.provide(Layer.mergeAll(TestHost.layer(), TestDevice.layer("ios"))),
     Effect.scoped,
   ),
+);
+
+it.effect("keeps the text settings on the device", () =>
+  Effect.gen(function* () {
+    const stored: Record<string, unknown> = {};
+    const settings = {
+      getConstants: () => ({ settings: stored }),
+      setValues: (values: Record<string, unknown>) =>
+        Object.assign(stored, values),
+    };
+    yield* Effect.gen(function* () {
+      const play = yield* Play.make(ReadingAppearancePanel, {});
+      yield* TestHost.settle;
+      yield* play.fire(control("width"), "select", { id: "800" });
+      yield* play.fire(control("numbers"), "change", { value: true });
+      yield* TestHost.settle;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestHost.layer(),
+          Layer.effect(
+            Native.Device,
+            Effect.map(Native.Device, (base): Native.Device => ({
+              ...base,
+              module: (name) =>
+                name === "SettingsManager" ? settings : base.module(name),
+            })),
+          ).pipe(Layer.provideMerge(TestDevice.layer("ios"))),
+        ),
+      ),
+      Effect.scoped,
+    );
+    expect(JSON.parse(String(stored.lyridReadingType))).toMatchObject({
+      width: 800,
+      numbers: true,
+    });
+  }),
 );

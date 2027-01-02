@@ -1,23 +1,36 @@
 import type { Native } from "@effect/ui-native";
-import { Pressable, Segmented } from "@effect/ui-native/kit";
+import { ActivityIndicator, Pressable, Segmented } from "@effect/ui-native/kit";
+import { type MenuSection, nativeButtons } from "../../ui/native";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  row,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  field,
+  filledButton,
+  group,
+  hairline,
+  hairlineRow,
+  loading,
+  problem,
+  quietButton,
+  screenScroll,
+  searchField,
+  sectionLabel,
+  sheet,
+  text,
+  textButton,
+  title,
+  topBar,
+  edgeScreen,
+  tabBarClearance,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
 import {
   adjacentChapters,
   BIBLE_BOOKS,
   coverageLabel,
+  editionMatches,
   findBookById,
+  languageName,
   lensLabel,
   parseBibleReference,
   parseReferenceFromKey,
@@ -29,29 +42,12 @@ import {
 import {
   BibleMessage,
   type BibleModel,
-  type BibleTab,
   type HighlightItem,
   type LoadedPassage,
   type LoadedStudyBundle,
   type StudyFinding,
   type VerseItem,
 } from "./BibleSchemas";
-
-const TABS: ReadonlyArray<BibleTab> = [
-  "browse",
-  "read",
-  "kept",
-  "study",
-  "words",
-];
-
-const TAB_LABELS: ReadonlyArray<string> = [
-  "Browse",
-  "Read",
-  "Kept",
-  "Study",
-  "Words",
-];
 
 function chip<M>(
   h: Native.H<M>,
@@ -63,10 +59,11 @@ function chip<M>(
     readonly onPress: M;
   },
 ) {
+  const selected = options.selected === true;
   return Pressable(h, {
     props: {
       disabled: options.disabled === true,
-      pressedStyle: { opacity: 0.7 },
+      pressedStyle: { opacity: 0.65 },
     },
     onPress: options.onPress,
   })
@@ -77,30 +74,24 @@ function chip<M>(
     .style({
       paddingVertical: 8,
       paddingHorizontal: 12,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: options.selected === true ? colors.ink : colors.line,
-      backgroundColor: options.selected === true ? colors.ink : colors.paper,
+      borderRadius: 6,
+      backgroundColor: selected ? theme.ink : theme.chip,
     })
     .children(
-      h.text
-        .style({
-          color: options.selected === true ? colors.paper : colors.ink,
-          fontSize: 15,
-          fontWeight: options.selected === true ? "600" : "400",
-        })
-        .children(options.label),
+      text(h, options.label, type.button, selected ? theme.page : theme.soft),
     );
 }
 
-function card<M>(h: Native.H<M>, key: string) {
+function surfaceCard<M>(h: Native.H<M>, key: string) {
   return h.view.key(key).style({
-    padding: 14,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: 10,
+    backgroundColor: theme.surface,
+    borderRadius: 26,
+    overflow: "hidden",
   });
+}
+
+function insetHairline<M>(h: Native.H<M>) {
+  return h.view.style({ paddingHorizontal: 16 }).children(hairline(h));
 }
 
 function highlightForVerse(
@@ -114,16 +105,253 @@ function highlightForVerse(
   );
 }
 
-function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
-  const editionNeedle = model.editionQuery.trim().toLowerCase();
-  const visibleTranslations = model.translations.filter(
-    (item) =>
-      editionNeedle.length === 0 ||
-      item.title.toLowerCase().includes(editionNeedle) ||
-      item.shortName.toLowerCase().includes(editionNeedle) ||
-      item.language.toLowerCase().includes(editionNeedle),
+function editionButtonRow(
+  h: Native.H<BibleMessage>,
+  options: {
+    readonly id: number;
+    readonly title: string;
+    readonly subtitle: string;
+    readonly opening: boolean;
+    readonly disabled: boolean;
+  },
+) {
+  return Pressable(h, {
+    props: {
+      disabled: options.disabled,
+      pressedStyle: { backgroundColor: theme.lit },
+    },
+    onPress: BibleMessage.OpenEdition({ translationId: options.id }),
+  })
+    .key(`edition-${options.id}`)
+    .prop("testID", `edition-${options.id}`)
+    .prop("accessible", true)
+    .prop("role", "button")
+    .prop("accessibilityLabel", `${options.title}, ${options.subtitle}`)
+    .style({
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      minHeight: 58,
+      gap: 12,
+    })
+    .children(
+      h.view
+        .style({ flex: 1, gap: 3 })
+        .children(
+          text(
+            h,
+            options.title,
+            { fontFamily: serif, fontSize: 17 },
+            theme.ink,
+          ),
+          text(h, options.subtitle, type.caption, theme.muted),
+        ),
+      options.opening &&
+        ActivityIndicator(h, { props: { color: theme.muted } }),
+    );
+}
+
+function renderShelf(h: Native.H<BibleMessage>, model: BibleModel) {
+  const licensed = model.translations.filter((item) => item.id !== 0);
+  const languages = Array.from(
+    new Set(licensed.map((item) => item.language)),
+  ).sort();
+  const matches = licensed.filter((item) =>
+    editionMatches(item, model.editionQuery, model.selectedLanguage),
   );
 
+  return h.view.style({ gap: 20 }).children(
+    h.view.style({ gap: 8 }).children(
+      surfaceCard(h, "bible-reference-card").children(
+        h.view
+          .style({
+            paddingHorizontal: 16,
+            minHeight: 52,
+            justifyContent: "center",
+          })
+          .children(
+            h.input
+              .key("bible-reference-input")
+              .prop("testID", "bible-reference-input")
+              .prop("value", model.referenceInput)
+              .prop("placeholder", "Passage, for example John 3:16–21")
+              .prop("placeholderTextColor", theme.muted)
+              .prop("accessibilityLabel", "Passage, for example John 3:16–21")
+              .prop("autoCorrect", false)
+              .prop("returnKeyType", "go")
+              .prop("editable", !model.readingLoading)
+              .style({
+                minHeight: 44,
+                fontSize: 17,
+                color: theme.ink,
+              })
+              .on("input", ({ value }) =>
+                BibleMessage.ReferenceInputChanged({ value }),
+              )
+              .on("submit", () =>
+                BibleMessage.OpenEdition({ translationId: 0 }),
+              ),
+          ),
+        model.askedReference &&
+          model.referenceInput.trim().length === 0 &&
+          h.view
+            .style({ gap: 0 })
+            .children(
+              insetHairline(h),
+              h.view
+                .style({ paddingHorizontal: 16, paddingVertical: 12 })
+                .children(
+                  problem(h, "Type a passage first, then choose an edition."),
+                ),
+            ),
+        model.referenceProblem !== null &&
+          h.view
+            .style({ gap: 0 })
+            .children(
+              insetHairline(h),
+              h.view
+                .style({ paddingHorizontal: 16, paddingVertical: 12 })
+                .children(problem(h, model.referenceProblem)),
+            ),
+        insetHairline(h),
+        editionButtonRow(h, {
+          id: 0,
+          title: "World English Bible",
+          subtitle: "WEB · English",
+          opening: model.openingEditionId === 0,
+          disabled: model.readingLoading,
+        }),
+      ),
+      text(
+        h,
+        "Enter a reference and choose an edition. Study notes and summaries use the public-domain World English Bible. Licensed text stays online.",
+        { ...type.footnote, paddingHorizontal: 16 },
+        theme.muted,
+      ),
+    ),
+
+    model.readingProblem !== null &&
+      surfaceCard(h, "bible-open-problem").children(
+        h.view.style({ padding: 16, gap: 8 }).children(
+          problem(h, model.readingProblem, {
+            onPress: BibleMessage.RetryPassage(),
+          }),
+          model.selectedTranslationId !== 0 &&
+            textButton(h, {
+              label: "Read in World English Bible",
+              onPress: BibleMessage.SwitchToWeb(),
+            }),
+        ),
+      ),
+
+    model.catalogueNotice !== null &&
+      surfaceCard(h, "bible-catalogue-notice").children(
+        h.view.style({ padding: 16 }).children(
+          problem(h, model.catalogueNotice, {
+            onPress: BibleMessage.RetryStart(),
+          }),
+        ),
+      ),
+
+    surfaceCard(h, "bible-filter-card").children(
+      h.view
+        .style({
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 16,
+          minHeight: 52,
+          gap: 12,
+        })
+        .children(
+          text(h, "Language", type.body, theme.ink),
+          nativeButtons(h, {
+            id: "bible-language",
+            look: "text",
+            items: [
+              {
+                id: "language",
+                title:
+                  model.selectedLanguage === ""
+                    ? "All languages"
+                    : languageName(model.selectedLanguage),
+                label: "Language",
+                menu: [
+                  {
+                    items: [
+                      {
+                        id: "",
+                        title: "All languages",
+                        checked: model.selectedLanguage === "",
+                      },
+                      ...languages.map((code) => ({
+                        id: code,
+                        title: languageName(code),
+                        checked: model.selectedLanguage === code,
+                      })),
+                    ],
+                  },
+                ],
+              },
+            ],
+            onSelect: (language) => BibleMessage.SelectLanguage({ language }),
+          }),
+        ),
+      insetHairline(h),
+      h.view
+        .style({
+          paddingHorizontal: 16,
+          minHeight: 52,
+          justifyContent: "center",
+        })
+        .children(
+          h.input
+            .key("bible-edition-search")
+            .prop("testID", "bible-edition-search")
+            .prop("value", model.editionQuery)
+            .prop("placeholder", "Find an edition")
+            .prop("placeholderTextColor", theme.muted)
+            .prop("accessibilityLabel", "Find an edition")
+            .prop("autoCorrect", false)
+            .style({
+              minHeight: 44,
+              fontSize: 17,
+              color: theme.ink,
+            })
+            .on("input", ({ value }) =>
+              BibleMessage.EditionQueryChanged({ value }),
+            ),
+        ),
+    ),
+
+    surfaceCard(h, "bible-editions-card").children(
+      matches.length === 0
+        ? h.view
+            .style({ paddingHorizontal: 16, paddingVertical: 14 })
+            .children(
+              text(h, "No editions match your search.", type.body, theme.muted),
+            )
+        : h.view.children(
+            ...matches.map((edition, index) =>
+              h.view.key(`licensed-${edition.id}`).children(
+                index > 0 && insetHairline(h),
+                editionButtonRow(h, {
+                  id: edition.id,
+                  title: edition.title,
+                  subtitle: `${edition.shortName} · ${languageName(edition.language)}`,
+                  opening: model.openingEditionId === edition.id,
+                  disabled: model.readingLoading,
+                }),
+              ),
+            ),
+          ),
+    ),
+  );
+}
+
+function renderBooks(h: Native.H<BibleMessage>, model: BibleModel) {
   const bookNeedle = model.bookQuery.trim().toLowerCase();
   const visibleBooks = BIBLE_BOOKS.filter((book) => {
     if (bookNeedle.length > 0) {
@@ -148,86 +376,22 @@ function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
     chapterNumbers.push(chapter);
   }
 
-  const parsedQuick = parseBibleReference(model.referenceInput);
-
   return h.view.style({ gap: 20 }).children(
     h.view.style({ gap: 10 }).children(
-      section(h, "Translation"),
-      model.catalogueNotice !== null && caption(h, model.catalogueNotice),
-      model.translations.length > 4 &&
-        h.input
-          .prop("value", model.editionQuery)
-          .prop("placeholder", "Filter translations")
-          .prop("autoCorrect", false)
-          .style(inputStyle)
-          .on("input", ({ value }) =>
-            BibleMessage.EditionQueryChanged({ value }),
-          ),
-      visibleTranslations.length === 0 &&
-        caption(h, "No translations match your filter."),
-      h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
-        ...visibleTranslations.map((item) =>
-          chip(h, {
-            id: `translation-${item.id}`,
-            label:
-              item.id === 0
-                ? `${item.shortName} (${item.title})`
-                : `${item.shortName} (${item.language})`,
-            selected: model.selectedTranslationId === item.id,
-            disabled: model.readingLoading,
-            onPress: BibleMessage.SelectTranslation({
-              translationId: item.id,
-            }),
-          }),
-        ),
-      ),
-      model.passage !== null &&
-        button(
-          h,
-          `Open ${model.passage.reference} in selected translation`,
-          BibleMessage.OpenChapter({ reference: model.passage.reference }),
-          { disabled: model.readingLoading },
-        ),
-    ),
-
-    h.view.style({ gap: 10 }).children(
-      section(h, "Go to a passage"),
-      h.input
-        .prop("value", model.referenceInput)
-        .prop("placeholder", "For example John 3 or Romans 8:1-17")
-        .prop("autoCorrect", false)
-        .prop("returnKeyType", "go")
-        .prop("editable", !model.readingLoading)
-        .style(inputStyle)
-        .on("input", ({ value }) =>
-          BibleMessage.ReferenceInputChanged({ value }),
-        )
-        .on("submit", () => BibleMessage.SubmitReference()),
-      model.referenceProblem !== null && alert(h, model.referenceProblem),
-      button(
-        h,
-        openLabel(model.readingLoading, parsedQuick?.reference),
-        BibleMessage.SubmitReference(),
-        { primary: true, disabled: model.readingLoading },
-      ),
-    ),
-
-    h.view.style({ gap: 10 }).children(
-      section(h, "Quick start"),
+      sectionLabel(h, "Quick start"),
       h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
         ...STARTER_PASSAGES.map((item) =>
           chip(h, {
             id: `starter-${item.reference}`,
-            label: `${item.reference} (${item.minutes} min)`,
+            label: `${item.reference} · ${item.minutes} min`,
             disabled: model.readingLoading,
             onPress: BibleMessage.OpenChapter({ reference: item.reference }),
           }),
         ),
       ),
     ),
-
+    hairline(h),
     h.view.style({ gap: 12 }).children(
-      section(h, "Book and chapter"),
       Segmented(h, {
         props: {
           segments: ["Old Testament", "New Testament"],
@@ -238,13 +402,15 @@ function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
             testament: index === 0 ? "old" : "new",
           }),
       }),
-      h.input
-        .prop("value", model.bookQuery)
-        .prop("placeholder", "Filter books")
-        .prop("autoCorrect", false)
-        .style(inputStyle)
-        .on("input", ({ value }) => BibleMessage.BookQueryChanged({ value })),
-      visibleBooks.length === 0 && caption(h, "No books match your filter."),
+      searchField(h, {
+        id: "bible-book-search",
+        value: model.bookQuery,
+        placeholder: "Filter books",
+        onInput: (value) => BibleMessage.BookQueryChanged({ value }),
+        onClear: BibleMessage.BookQueryChanged({ value: "" }),
+      }),
+      visibleBooks.length === 0 &&
+        text(h, "No books match your search.", type.subheadline, theme.muted),
       h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
         ...visibleBooks.map((book) =>
           chip(h, {
@@ -255,7 +421,10 @@ function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
           }),
         ),
       ),
-      section(h, `${selectedBook.name} chapters`),
+    ),
+    hairline(h),
+    h.view.style({ gap: 10 }).children(
+      title(h, `${selectedBook.name} chapters`, type.title2),
       h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
         ...chapterNumbers.map((chapter) =>
           chip(h, {
@@ -278,106 +447,89 @@ function renderBrowse(h: Native.H<BibleMessage>, model: BibleModel) {
 
 function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
   if (model.readingLoading && model.passage === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        caption(
-          h,
-          model.lastRequestedRef !== null
-            ? `Opening ${model.lastRequestedRef}...`
-            : "Opening passage...",
-        ),
-      );
+    return loading(
+      h,
+      model.lastRequestedRef !== null
+        ? `Opening ${model.lastRequestedRef}…`
+        : "Opening passage…",
+    );
   }
 
   if (model.readingProblem !== null && model.passage === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        alert(h, model.readingProblem),
-        button(h, "Try again", BibleMessage.RetryPassage(), { primary: true }),
-        model.selectedTranslationId !== 0 &&
-          button(h, "Read in World English Bible", BibleMessage.SwitchToWeb()),
-        button(
-          h,
-          "Pick another chapter",
-          BibleMessage.SelectTab({ tab: "browse" }),
-        ),
-      );
+    return h.view.style({ gap: 12 }).children(
+      problem(h, model.readingProblem, {
+        onPress: BibleMessage.RetryPassage(),
+      }),
+      model.selectedTranslationId !== 0 &&
+        quietButton(h, {
+          label: "Read in World English Bible",
+          onPress: BibleMessage.SwitchToWeb(),
+        }),
+    );
   }
 
   if (model.passage === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        caption(
-          h,
-          "No chapter open yet. Pick a book and chapter to start reading.",
-        ),
-        button(
-          h,
-          "Browse books and chapters",
-          BibleMessage.SelectTab({ tab: "browse" }),
-          { primary: true },
-        ),
-        button(
-          h,
-          "Read John 3",
-          BibleMessage.OpenChapter({ reference: "John 3" }),
-        ),
-      );
+    return emptyState(h, {
+      symbol: "book.closed",
+      title: "No chapter open",
+      detail: "Choose a passage to start reading.",
+      action: {
+        label: "Choose a passage",
+        onPress: BibleMessage.SelectTab({ tab: "browse" }),
+      },
+    });
   }
 
   const passage: LoadedPassage = model.passage;
   const nav = adjacentChapters(passage.reference);
 
   return h.view.style({ gap: 16 }).children(
-    h.view
-      .style({ gap: 6 })
-      .children(
-        section(h, passage.reference),
-        caption(h, passage.translationTitle),
-      ),
-    model.readingLoading && caption(h, "Loading chapter..."),
-    model.readingProblem !== null &&
-      h.view
-        .style({ gap: 8 })
-        .children(
-          alert(h, model.readingProblem),
-          button(h, "Try again", BibleMessage.RetryPassage()),
-          model.selectedTranslationId !== 0 &&
-            button(
-              h,
-              "Read in World English Bible",
-              BibleMessage.SwitchToWeb(),
-            ),
-        ),
-    model.keepProblem !== null && alert(h, model.keepProblem),
-    h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
-      button(
-        h,
-        nav.previous !== null ? `Previous (${nav.previous})` : "Previous",
-        BibleMessage.PreviousChapter(),
-        { disabled: model.readingLoading || nav.previous === null },
-      ),
-      button(
-        h,
-        nav.next !== null ? `Next (${nav.next})` : "Next",
-        BibleMessage.NextChapter(),
-        { disabled: model.readingLoading || nav.next === null },
-      ),
-      button(h, "Study chapter", BibleMessage.SelectTab({ tab: "study" }), {
-        disabled: model.readingLoading,
-      }),
-      button(
-        h,
-        "Change book or translation",
-        BibleMessage.SelectTab({ tab: "browse" }),
+    h.view.style({ gap: 4 }).children(
+      title(h, passage.reference, type.heading),
+      h.view.style({ alignItems: "flex-start" }).children(
+        nativeButtons(h, {
+          id: "read-edition",
+          look: "text",
+          items: [
+            {
+              id: "edition",
+              title: passage.translationTitle,
+              label: "Edition",
+              menu: [
+                {
+                  items: model.translations.map((item) => ({
+                    id: `edition-${item.id}`,
+                    title: `${item.title} (${item.shortName})`,
+                    checked: item.id === passage.translationId,
+                  })),
+                },
+              ],
+            },
+          ],
+          onSelect: (item) => BibleMessage.MenuChosen({ item }),
+        }),
       ),
     ),
-    caption(h, "Tap a verse to keep it, study it, or look up its words."),
+    model.readingLoading && loading(h, "Loading chapter…"),
+    model.readingProblem !== null &&
+      h.view.style({ gap: 8 }).children(
+        problem(h, model.readingProblem, {
+          onPress: BibleMessage.RetryPassage(),
+        }),
+        model.selectedTranslationId !== 0 &&
+          textButton(h, {
+            label: "Read in World English Bible",
+            onPress: BibleMessage.SwitchToWeb(),
+          }),
+      ),
+    model.keepProblem !== null && problem(h, model.keepProblem),
     passage.verses.length === 0 &&
-      caption(h, "No verses were returned for this passage."),
+      text(
+        h,
+        "No verses were returned for this passage.",
+        type.subheadline,
+        theme.muted,
+      ),
     ...passage.verses.map((verse, index) => {
       const kept = highlightForVerse(passage.chapterHighlights, verse);
       const isSelected = model.selectedVerseId === verse.verseId;
@@ -393,15 +545,15 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
           gap: 8,
           paddingVertical: 10,
           paddingLeft: kept !== undefined ? 12 : 0,
-          borderLeftWidth: kept !== undefined ? 3 : 0,
-          borderLeftColor: colors.ink,
+          borderLeftWidth: kept !== undefined ? 2 : 0,
+          borderLeftColor: theme.pencil,
           borderBottomWidth: 1,
-          borderBottomColor: colors.line,
+          borderBottomColor: theme.rule,
         })
         .children(
-          verse.heading !== null && section(h, verse.heading),
+          verse.heading !== null && title(h, verse.heading, type.rowTitle),
           Pressable(h, {
-            props: { pressedStyle: { opacity: 0.7 } },
+            props: { pressedStyle: { opacity: 0.65 } },
             onPress: BibleMessage.ToggleVerse({ verseId: verse.verseId }),
           })
             .prop("accessible", true)
@@ -409,93 +561,99 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
             .prop("accessibilityLabel", `${verseRef} ${verse.text}`)
             .style({ gap: 4 })
             .children(
-              caption(
+              text(
                 h,
                 kept !== undefined ? `${verse.label} · Kept` : verse.label,
+                type.caption,
+                theme.muted,
               ),
-              body(h, verse.text),
+              text(
+                h,
+                verse.text,
+                { fontFamily: serif, fontSize: 18, lineHeight: 28 },
+                theme.ink,
+              ),
             ),
           ...verse.notes.map((note, noteIndex) =>
-            caption(h, `Note ${noteIndex + 1}: ${note}`).key(
-              `${verse.verseId}-note-${noteIndex}`,
-            ),
+            text(
+              h,
+              `Note ${noteIndex + 1}: ${note}`,
+              type.footnote,
+              theme.muted,
+            ).key(`${verse.verseId}-note-${noteIndex}`),
           ),
           isSelected &&
-            h.view.style({ gap: 10, paddingTop: 6 }).children(
+            h.view.style({ gap: 10, paddingTop: 4 }).children(
               h.view
-                .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
+                .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
                 .children(
                   kept === undefined
-                    ? button(
-                        h,
-                        isKeeping ? "Keeping..." : "Keep verse",
-                        BibleMessage.KeepSelectedVerse({ verse }),
-                        { primary: true, disabled: isKeeping },
-                      )
-                    : button(
-                        h,
-                        isRemoving ? "Removing..." : "Remove kept verse",
-                        BibleMessage.AskRemoveHighlight({
+                    ? filledButton(h, {
+                        label: isKeeping ? "Keeping…" : "Keep verse",
+                        onPress: BibleMessage.KeepSelectedVerse({ verse }),
+                        disabled: isKeeping,
+                      })
+                    : quietButton(h, {
+                        label: isRemoving ? "Removing…" : "Remove kept verse",
+                        onPress: BibleMessage.AskRemoveHighlight({
                           highlightId: kept._id,
                           label: `${verseRef}: ${verse.text.slice(0, 80)}`,
                         }),
-                        { danger: true, disabled: isRemoving },
-                      ),
-                  button(
-                    h,
-                    "Word study",
-                    BibleMessage.OpenWordStudyFromVerse({
+                        danger: true,
+                        disabled: isRemoving,
+                      }),
+                  quietButton(h, {
+                    label: "Word study",
+                    onPress: BibleMessage.OpenWordStudyFromVerse({
                       reference: verseRef,
                       word: words[0] ?? "",
                     }),
-                  ),
-                  button(
-                    h,
-                    "Study from verse",
-                    BibleMessage.OpenStudyFromVerse({ verseIndex: index }),
-                  ),
+                  }),
+                  quietButton(h, {
+                    label: "Deep study",
+                    onPress: BibleMessage.OpenStudyFromVerse({
+                      verseIndex: index,
+                    }),
+                  }),
                 ),
               words.length > 0 &&
-                h.view.style({ gap: 6 }).children(
-                  caption(h, "Look up a word from this verse:"),
-                  h.view
-                    .style({ flexDirection: "row", flexWrap: "wrap", gap: 6 })
-                    .children(
-                      ...words.slice(0, 12).map((word) =>
-                        chip(h, {
-                          id: `${verse.verseId}-word-${word}`,
-                          label: word,
-                          onPress: BibleMessage.OpenWordStudyFromVerse({
-                            reference: verseRef,
-                            word,
-                          }),
+                h.view
+                  .style({ flexDirection: "row", flexWrap: "wrap", gap: 6 })
+                  .children(
+                    ...words.slice(0, 12).map((word) =>
+                      chip(h, {
+                        id: `${verse.verseId}-word-${word}`,
+                        label: word,
+                        onPress: BibleMessage.OpenWordStudyFromVerse({
+                          reference: verseRef,
+                          word,
                         }),
-                      ),
+                      }),
                     ),
-                ),
+                  ),
             ),
         );
     }),
-    h.view.style({ flexDirection: "row", flexWrap: "wrap", gap: 8 }).children(
-      button(
-        h,
-        nav.previous !== null
-          ? `Previous chapter (${nav.previous})`
-          : "Previous chapter",
-        BibleMessage.PreviousChapter(),
-        { disabled: model.readingLoading || nav.previous === null },
-      ),
-      button(
-        h,
-        nav.next !== null ? `Next chapter (${nav.next})` : "Next chapter",
-        BibleMessage.NextChapter(),
-        {
-          primary: true,
+    h.view
+      .style({
+        flexDirection: "row",
+        justifyContent: "space-between",
+        gap: 12,
+        paddingTop: 4,
+      })
+      .children(
+        quietButton(h, {
+          label: nav.previous !== null ? nav.previous : "Previous",
+          onPress: BibleMessage.PreviousChapter(),
+          disabled: model.readingLoading || nav.previous === null,
+        }),
+        filledButton(h, {
+          label: nav.next !== null ? nav.next : "Next",
+          onPress: BibleMessage.NextChapter(),
           disabled: model.readingLoading || nav.next === null,
-        },
+        }),
       ),
-    ),
-    caption(h, passage.copyright),
+    text(h, passage.copyright, type.footnote, theme.muted),
   );
 }
 
@@ -503,111 +661,123 @@ function renderKept(h: Native.H<BibleMessage>, model: BibleModel) {
   const hasAnything =
     model.keptVerses.length > 0 || model.keptPassages.length > 0;
 
-  return h.view.style({ gap: 18 }).children(
-    h.view
-      .style({
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
-      })
-      .children(
-        section(h, "Kept verses and passages"),
-        button(
-          h,
-          model.keptLoading ? "Loading..." : "Refresh",
-          BibleMessage.RefreshKept(),
-          { disabled: model.keptLoading },
-        ),
-      ),
-    model.keptLoading && caption(h, "Loading kept verses..."),
+  return h.view.style({ gap: 20 }).children(
+    model.keptLoading && loading(h, "Loading kept passages…"),
     model.keptProblem !== null &&
-      h.view
-        .style({ gap: 8 })
-        .children(
-          alert(h, model.keptProblem),
-          button(h, "Try again", BibleMessage.RefreshKept()),
-        ),
+      problem(h, model.keptProblem, { onPress: BibleMessage.RefreshKept() }),
     !model.keptLoading &&
       model.keptProblem === null &&
       !hasAnything &&
-      caption(
-        h,
-        "No kept verses yet. Open a chapter and tap a verse to keep it, or keep a related passage from a study.",
-      ),
+      emptyState(h, {
+        symbol: "bookmark",
+        title: "No kept passages yet",
+        detail:
+          "Keep a verse while reading or save a related passage from a study.",
+      }),
     model.keptVerses.length > 0 &&
       h.view.style({ gap: 12 }).children(
-        section(h, `Kept verses (${model.keptVerses.length})`),
+        sectionLabel(h, "Kept verses"),
         ...model.keptVerses.map((entry) =>
-          card(h, `kept-verse-${entry.highlightId}`).children(
-            caption(h, entry.title),
-            body(h, entry.text),
-            h.view
-              .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-              .children(
+          h.view
+            .key(`kept-verse-${entry.highlightId}`)
+            .style({
+              gap: 6,
+              paddingBottom: 14,
+              borderBottomWidth: 1,
+              borderBottomColor: theme.separator,
+            })
+            .children(
+              text(h, entry.title, type.footnote, theme.muted),
+              text(
+                h,
+                entry.text,
+                { fontFamily: serif, fontSize: 17, lineHeight: 25 },
+                theme.ink,
+              ),
+              h.view.style({ flexDirection: "row", gap: 16 }).children(
                 parseBibleReference(entry.title) !== null &&
-                  button(
-                    h,
-                    "Open chapter",
-                    BibleMessage.OpenKeptPassage({ reference: entry.title }),
-                    { disabled: model.readingLoading },
-                  ),
-                button(
-                  h,
-                  model.removingHighlightId === entry.highlightId
-                    ? "Removing..."
-                    : "Remove",
-                  BibleMessage.AskRemoveHighlight({
+                  textButton(h, {
+                    label: "Open chapter",
+                    onPress: BibleMessage.OpenKeptPassage({
+                      reference: entry.title,
+                    }),
+                    disabled: model.readingLoading,
+                  }),
+                textButton(h, {
+                  label:
+                    model.removingHighlightId === entry.highlightId
+                      ? "Removing…"
+                      : "Remove",
+                  onPress: BibleMessage.AskRemoveHighlight({
                     highlightId: entry.highlightId,
                     label: `${entry.title}: ${entry.text.slice(0, 80)}`,
                   }),
-                  {
-                    danger: true,
-                    disabled: model.removingHighlightId === entry.highlightId,
-                  },
-                ),
+                  danger: true,
+                  disabled: model.removingHighlightId === entry.highlightId,
+                }),
               ),
-          ),
+            ),
         ),
       ),
     model.keptPassages.length > 0 &&
       h.view.style({ gap: 12 }).children(
-        section(h, `Kept passages (${model.keptPassages.length})`),
+        sectionLabel(h, "Kept passages"),
         ...model.keptPassages.map((item) =>
-          card(h, `kept-passage-${item._id}`).children(
-            section(h, item.reference),
-            caption(h, `${item.estimatedReadMinutes} min read`),
-            ...item.origins.map((origin, idx) =>
-              caption(
+          h.view
+            .key(`kept-passage-${item._id}`)
+            .style({
+              gap: 6,
+              paddingBottom: 14,
+              borderBottomWidth: 1,
+              borderBottomColor: theme.separator,
+            })
+            .children(
+              title(h, item.reference, type.rowTitle),
+              text(
                 h,
-                `From ${origin.sourceReference}: ${origin.reason}`,
-              ).key(`origin-${item._id}-${idx}`),
-            ),
-            h.view
-              .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-              .children(
-                button(
+                `${item.estimatedReadMinutes} min read`,
+                type.footnote,
+                theme.muted,
+              ),
+              ...item.origins.map((origin, idx) =>
+                text(
                   h,
-                  "Open passage",
-                  BibleMessage.OpenKeptPassage({ reference: item.reference }),
-                  { primary: true, disabled: model.readingLoading },
-                ),
-                button(
-                  h,
-                  model.removingKeepId === item._id ? "Removing..." : "Remove",
-                  BibleMessage.AskRemoveKeptPassage({
+                  `From ${origin.sourceReference}: ${origin.reason}`,
+                  type.footnote,
+                  theme.muted,
+                ).key(`origin-${item._id}-${idx}`),
+              ),
+              h.view.style({ flexDirection: "row", gap: 16 }).children(
+                textButton(h, {
+                  label: "Open passage",
+                  onPress: BibleMessage.OpenKeptPassage({
+                    reference: item.reference,
+                  }),
+                  disabled: model.readingLoading,
+                }),
+                textButton(h, {
+                  label:
+                    model.removingKeepId === item._id ? "Removing…" : "Remove",
+                  onPress: BibleMessage.AskRemoveKeptPassage({
                     keepId: item._id,
                     reference: item.reference,
                   }),
-                  {
-                    danger: true,
-                    disabled: model.removingKeepId === item._id,
-                  },
-                ),
+                  danger: true,
+                  disabled: model.removingKeepId === item._id,
+                }),
               ),
-          ),
+            ),
         ),
       ),
   );
+}
+
+function studyNothing(outcome: string | null): string {
+  const lead =
+    outcome === "insufficient_evidence"
+      ? "There is not enough verified evidence here for a responsible deeper assessment."
+      : "The material reviewed for these verses gave no further finding of substance.";
+  return `${lead} The coverage below describes what was reviewed, not everything that has been written about this passage.`;
 }
 
 function renderFinding(
@@ -618,72 +788,119 @@ function renderFinding(
 ) {
   const anchorRef =
     parseReferenceFromKey(finding.anchor.verseId) ?? finding.anchor.verseId;
+  const readingStyle = { fontFamily: serif, fontSize: 17, lineHeight: 26 };
 
-  return card(h, `finding-${finding.findingId}`).children(
-    caption(h, `${lensLabel(finding.lens)} · ${anchorRef}`),
-    finding.heading !== undefined && section(h, finding.heading),
-    caption(h, `"${finding.anchor.quote}"`),
-    body(h, finding.observation),
-    body(h, finding.consequence),
-    ...finding.interpretations.map((interp, idx) =>
+  return h.view
+    .key(`finding-${finding.findingId}`)
+    .style({ gap: 14 })
+    .children(
       h.view
-        .key(`interp-${finding.findingId}-${idx}`)
         .style({ gap: 4 })
         .children(
-          caption(h, `Interpretation ${idx + 1}`),
-          body(h, interp.position),
-          ...interp.limitations.map((limit, limitIdx) =>
-            caption(h, limit).key(
-              `interp-limit-${finding.findingId}-${idx}-${limitIdx}`,
-            ),
+          text(h, lensLabel(finding.lens), type.footnote, theme.muted),
+          finding.heading !== undefined &&
+            title(h, finding.heading, type.rowTitle),
+        ),
+      h.view
+        .style({
+          paddingLeft: 14,
+          borderLeftWidth: 2,
+          borderLeftColor: theme.pencil,
+          gap: 4,
+        })
+        .children(
+          text(
+            h,
+            `${anchorRef} · World English Bible`,
+            type.footnote,
+            theme.soft,
+          ),
+          text(
+            h,
+            `“${finding.anchor.quote}”`,
+            { fontFamily: serif, fontSize: 16, lineHeight: 24 },
+            theme.soft,
           ),
         ),
-    ),
-    ...finding.limitations.map((limit, idx) =>
-      caption(h, `Limit: ${limit}`).key(`limit-${finding.findingId}-${idx}`),
-    ),
-    finding.relatedPassages.length > 0 &&
-      h.view.style({ gap: 8 }).children(
-        caption(h, "Related passages"),
-        ...finding.relatedPassages.map((related) => {
-          const refLabel =
-            parseReferenceFromKey(related.referenceKey) ?? related.referenceKey;
-          const alreadyKept =
-            model.keptCitationKeys.includes(related.referenceKey) ||
-            model.keptPassages.some(
-              (kept) => kept.referenceKey === related.referenceKey,
-            );
-          const isKeeping = model.keepingCitationKey === related.referenceKey;
-          return h.view
-            .key(`related-${finding.findingId}-${related.referenceKey}`)
-            .style({ gap: 4 })
-            .children(
-              caption(h, `${refLabel} (${relationLabel(related.relation)})`),
-              body(h, related.explanation),
-              h.view
-                .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-                .children(
-                  button(
-                    h,
-                    `Open ${refLabel}`,
-                    BibleMessage.OpenChapter({ reference: refLabel }),
-                    { disabled: model.readingLoading },
-                  ),
-                  button(
-                    h,
-                    keepLabel(alreadyKept, isKeeping),
-                    BibleMessage.KeepStudyCitation({
-                      runId,
-                      findingId: finding.findingId,
-                      referenceKey: related.referenceKey,
-                    }),
-                    { disabled: alreadyKept || isKeeping },
+      text(h, finding.observation, readingStyle, theme.ink),
+      text(h, finding.consequence, readingStyle, theme.ink),
+      finding.interpretations.length > 0 &&
+        h.view.style({ gap: 8 }).children(
+          title(
+            h,
+            finding.interpretations.length > 1
+              ? "Different readings"
+              : "Reading in the sources",
+            { ...type.subheadline, fontWeight: "500" },
+          ),
+          ...finding.interpretations.map((interp, idx) =>
+            h.view
+              .key(`interp-${finding.findingId}-${idx}`)
+              .style({ gap: 6 })
+              .children(
+                text(h, interp.position, readingStyle, theme.ink),
+                ...interp.limitations.map((limit, limitIdx) =>
+                  text(h, limit, type.subheadline, theme.muted).key(
+                    `interp-limit-${finding.findingId}-${idx}-${limitIdx}`,
                   ),
                 ),
-            );
-        }),
-      ),
-  );
+              ),
+          ),
+        ),
+      finding.limitations.length > 0 &&
+        h.view
+          .style({ gap: 6 })
+          .children(
+            ...finding.limitations.map((limit, idx) =>
+              text(h, limit, type.subheadline, theme.muted).key(
+                `limit-${finding.findingId}-${idx}`,
+              ),
+            ),
+          ),
+      ...finding.relatedPassages.map((related) => {
+        const refLabel =
+          parseReferenceFromKey(related.referenceKey) ?? related.referenceKey;
+        const alreadyKept =
+          model.keptCitationKeys.includes(related.referenceKey) ||
+          model.keptPassages.some(
+            (kept) => kept.referenceKey === related.referenceKey,
+          );
+        const isKeeping = model.keepingCitationKey === related.referenceKey;
+        return h.view
+          .key(`related-${finding.findingId}-${related.referenceKey}`)
+          .style({
+            paddingLeft: 14,
+            borderLeftWidth: 2,
+            borderLeftColor: theme.rule,
+            gap: 8,
+          })
+          .children(
+            text(
+              h,
+              `${refLabel} · ${relationLabel(related.relation)}`,
+              type.subheadline,
+              theme.ink,
+            ),
+            text(h, related.explanation, readingStyle, theme.ink),
+            h.view.style({ flexDirection: "row", gap: 16 }).children(
+              textButton(h, {
+                label: `Open ${refLabel}`,
+                onPress: BibleMessage.OpenChapter({ reference: refLabel }),
+                disabled: model.readingLoading,
+              }),
+              textButton(h, {
+                label: keepLabel(alreadyKept, isKeeping),
+                onPress: BibleMessage.KeepStudyCitation({
+                  runId,
+                  findingId: finding.findingId,
+                  referenceKey: related.referenceKey,
+                }),
+                disabled: alreadyKept || isKeeping,
+              }),
+            ),
+          );
+      }),
+    );
 }
 
 function renderStudyDetail(
@@ -692,31 +909,19 @@ function renderStudyDetail(
   passage: LoadedPassage,
 ) {
   if (model.studyLoading && model.studyBundle === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        button(h, "All studies", BibleMessage.CloseStudy()),
-        caption(h, "Opening study..."),
-      );
+    return loading(h, "Opening the study…");
   }
 
   if (model.studyProblem !== null && model.studyBundle === null) {
-    return h.view.style({ gap: 12 }).children(
-      button(h, "All studies", BibleMessage.CloseStudy()),
-      alert(h, model.studyProblem),
-      button(h, "Try again", BibleMessage.RetryStudyDetail(), {
-        primary: true,
-      }),
+    return problem(
+      h,
+      "This saved study could not load. Check your connection.",
+      { onPress: BibleMessage.RetryStudyDetail() },
     );
   }
 
   if (model.studyBundle === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        button(h, "All studies", BibleMessage.CloseStudy()),
-        caption(h, "No study selected."),
-      );
+    return text(h, "No study selected.", type.subheadline, theme.muted);
   }
 
   const bundle: LoadedStudyBundle = model.studyBundle;
@@ -727,161 +932,187 @@ function renderStudyDetail(
     activeRun !== null &&
     (activeRun.status === "queued" || activeRun.status === "running");
   const isOutdated = detail.sourceHash !== passage.sourceHash;
-  const title =
-    parseReferenceFromKey(detail.selection.referenceKey) ??
-    detail.selection.referenceKey;
-
   const hasActiveFollowUp = bundle.followUps.some(
     (item) => item.status === "queued" || item.status === "running",
   );
+  const readingStyle = { fontFamily: serif, fontSize: 17, lineHeight: 26 };
 
-  return h.view.style({ gap: 18 }).children(
-    button(h, "All studies", BibleMessage.CloseStudy()),
-    section(h, title),
-
+  return h.view.style({ gap: 24 }).children(
     isRunning &&
-      card(h, "study-progress").children(
-        body(
+      h.view.style({ gap: 10 }).children(
+        loading(
           h,
           activeRun.status === "queued"
             ? "The study is waiting to start."
             : "Preparing your study.",
         ),
-        caption(
+        text(
           h,
-          "You can keep reading while this finishes. Results will appear automatically.",
+          "You can close this page and keep reading. The study finishes on its own.",
+          type.subheadline,
+          theme.ink,
         ),
         publishedRun !== null &&
-          caption(
+          text(
             h,
-            "Your previous saved result stays below until the new run is ready.",
+            "Your previous result stays below until a new one is ready.",
+            type.subheadline,
+            theme.ink,
           ),
-        button(
-          h,
-          model.studyBusy ? "Stopping..." : "Stop study",
-          BibleMessage.CancelActiveStudy(),
-          { danger: true, disabled: model.studyBusy },
-        ),
+        quietButton(h, {
+          label: model.studyBusy ? "Stopping…" : "Stop study",
+          onPress: BibleMessage.CancelActiveStudy(),
+          disabled: model.studyBusy,
+        }),
       ),
 
     !isRunning &&
       activeRun !== null &&
       (activeRun.status === "failed" || activeRun.status === "cancelled") &&
-      alert(
+      problem(
         h,
         activeRun.status === "cancelled"
           ? "The last study run was stopped."
-          : "The last study run did not finish. Try refreshing the study.",
+          : "The last study run did not finish.",
       ),
 
-    model.studyProblem !== null && alert(h, model.studyProblem),
-
-    publishedRun === null &&
-      !isRunning &&
-      caption(h, "No saved result yet. Run or retry the study below."),
+    model.studyProblem !== null && problem(h, model.studyProblem),
 
     publishedRun !== null &&
-      h.view.style({ gap: 16 }).children(
-        publishedRun.teaching !== null &&
-          card(h, "study-teaching").children(
-            section(h, publishedRun.teaching.title),
-            caption(h, "Central reading"),
-            body(h, publishedRun.teaching.centralReading.text),
-            caption(h, "Context"),
-            body(h, publishedRun.teaching.context.text),
-            caption(h, "Application"),
-            body(h, publishedRun.teaching.application.principle.text),
-            publishedRun.teaching.application.today !== null &&
-              body(h, publishedRun.teaching.application.today),
-            caption(h, "Boundary"),
-            body(h, publishedRun.teaching.application.boundary.text),
-          ),
-
+      h.view.style({ gap: 20 }).children(
         bundle.findings.length === 0 &&
-          publishedRun.teaching === null &&
-          caption(h, "No findings were recorded for this selection."),
+          text(h, studyNothing(publishedRun.outcome), readingStyle, theme.ink),
+
+        publishedRun.teaching !== null &&
+          h.view
+            .style({ gap: 12 })
+            .children(
+              title(h, publishedRun.teaching.title, type.title2),
+              text(
+                h,
+                publishedRun.teaching.centralReading.text,
+                readingStyle,
+                theme.ink,
+              ),
+              title(h, "The passage in context", type.rowTitle),
+              text(
+                h,
+                publishedRun.teaching.context.text,
+                readingStyle,
+                theme.ink,
+              ),
+            ),
 
         ...bundle.findings.map((finding) =>
           renderFinding(h, finding, publishedRun.runId, model),
         ),
 
-        h.view.style({ gap: 12 }).children(
-          section(h, "Follow-up questions"),
-          bundle.followUps.length === 0 &&
-            caption(
-              h,
-              "Ask a question about this saved study and its sources.",
-            ),
-          ...bundle.followUps.map((item) =>
-            card(h, `followup-${item.id}`).children(
-              caption(h, "Your question"),
-              body(h, item.question),
-              (item.status === "queued" || item.status === "running") &&
-                h.view.style({ gap: 8 }).children(
-                  caption(
-                    h,
-                    item.status === "queued"
-                      ? "Waiting to answer..."
-                      : "Writing answer...",
-                  ),
-                  button(
-                    h,
-                    model.cancellingFollowUpId === item.id
-                      ? "Stopping..."
-                      : "Stop answer",
-                    BibleMessage.CancelFollowUp({ id: item.id }),
-                    {
-                      danger: true,
-                      disabled: model.cancellingFollowUpId === item.id,
-                    },
-                  ),
+        publishedRun.teaching !== null &&
+          h.view
+            .style({ gap: 12 })
+            .children(
+              hairline(h),
+              title(h, "Reading this passage today", type.rowTitle),
+              text(
+                h,
+                publishedRun.teaching.application.principle.text,
+                readingStyle,
+                theme.ink,
+              ),
+              publishedRun.teaching.application.today !== null &&
+                text(
+                  h,
+                  publishedRun.teaching.application.today,
+                  readingStyle,
+                  theme.ink,
                 ),
-              item.status === "cancelled" && caption(h, "Answer stopped."),
-              item.status === "failed" &&
-                alert(h, "Could not answer this question."),
-              item.answer !== null &&
-                h.view
-                  .style({ gap: 6 })
-                  .children(
-                    caption(h, coverageLabel(item.answer.evidenceCoverage)),
-                    body(h, item.answer.answer),
+              title(h, "What this does not mean", type.rowTitle),
+              text(
+                h,
+                publishedRun.teaching.application.boundary.text,
+                readingStyle,
+                theme.ink,
+              ),
+            ),
+
+        h.view.style({ gap: 12 }).children(
+          hairline(h),
+          title(h, "Follow-up questions", type.rowTitle),
+          ...bundle.followUps.map((item) =>
+            h.view
+              .key(`followup-${item.id}`)
+              .style({
+                gap: 6,
+                paddingBottom: 12,
+                borderBottomWidth: 1,
+                borderBottomColor: theme.separator,
+              })
+              .children(
+                text(h, item.question, type.headline, theme.ink),
+                (item.status === "queued" || item.status === "running") &&
+                  h.view.style({ gap: 8 }).children(
+                    loading(
+                      h,
+                      item.status === "queued"
+                        ? "Waiting to answer…"
+                        : "Writing answer…",
+                    ),
+                    quietButton(h, {
+                      label:
+                        model.cancellingFollowUpId === item.id
+                          ? "Stopping…"
+                          : "Stop answer",
+                      onPress: BibleMessage.CancelFollowUp({ id: item.id }),
+                      disabled: model.cancellingFollowUpId === item.id,
+                    }),
                   ),
-            ),
+                item.status === "cancelled" &&
+                  text(h, "Answer stopped.", type.footnote, theme.muted),
+                item.status === "failed" &&
+                  problem(h, "Could not answer this question."),
+                item.answer !== null &&
+                  h.view
+                    .style({ gap: 6 })
+                    .children(
+                      text(
+                        h,
+                        coverageLabel(item.answer.evidenceCoverage),
+                        type.footnote,
+                        theme.muted,
+                      ),
+                      text(h, item.answer.answer, readingStyle, theme.ink),
+                    ),
+              ),
           ),
-          model.followUpProblem !== null && alert(h, model.followUpProblem),
-          h.input
-            .prop("value", model.followUpInput)
-            .prop("placeholder", "Ask a follow-up question about this study")
-            .prop("multiline", true)
-            .prop("editable", !model.followUpSending && !hasActiveFollowUp)
-            .style(inputStyle)
-            .on("input", ({ value }) =>
-              BibleMessage.FollowUpInputChanged({ value }),
-            ),
-          button(
-            h,
-            model.followUpSending ? "Sending..." : "Ask follow-up",
-            BibleMessage.SubmitFollowUp(),
-            {
-              primary: true,
-              disabled:
-                model.followUpSending ||
-                hasActiveFollowUp ||
-                isRunning ||
-                model.followUpInput.trim().length === 0,
-            },
-          ),
+          model.followUpProblem !== null && problem(h, model.followUpProblem),
+          field(h, {
+            id: "study-followup-input",
+            label: "Ask a follow-up question",
+            value: model.followUpInput,
+            placeholder: "Ask about this study and its sources",
+            multiline: true,
+            onInput: (value) => BibleMessage.FollowUpInputChanged({ value }),
+          }),
+          filledButton(h, {
+            label: model.followUpSending ? "Sending…" : "Ask follow-up",
+            onPress: BibleMessage.SubmitFollowUp(),
+            disabled:
+              model.followUpSending ||
+              hasActiveFollowUp ||
+              isRunning ||
+              model.followUpInput.trim().length === 0,
+          }),
         ),
 
         (publishedRun.sources.length > 0 || bundle.extraSources.length > 0) &&
-          h.view.style({ gap: 10 }).children(
-            section(h, "Saved sources"),
-            caption(h, "Tap a source to inspect its text and license."),
+          h.view.style({ gap: 8 }).children(
+            hairline(h),
+            title(h, "Saved sources", type.rowTitle),
             ...publishedRun.sources.map((src) =>
-              row(h, {
+              hairlineRow(h, {
                 id: `src-${src.evidenceId}`,
                 title: src.title,
-                note:
+                detail:
                   parseReferenceFromKey(src.referenceKey) ?? src.referenceKey,
                 onPress: BibleMessage.OpenEvidence({
                   evidenceId: src.evidenceId,
@@ -889,10 +1120,10 @@ function renderStudyDetail(
               }),
             ),
             ...bundle.extraSources.map((src) =>
-              row(h, {
+              hairlineRow(h, {
                 id: `extra-src-${src.evidenceId}`,
                 title: src.source.title,
-                note: `${src.locator} · Follow-up source`,
+                detail: `${src.locator} · Follow-up source`,
                 onPress: BibleMessage.OpenEvidence({
                   evidenceId: src.evidenceId,
                 }),
@@ -900,87 +1131,50 @@ function renderStudyDetail(
             ),
           ),
 
-        model.selectedEvidenceId !== null &&
-          card(h, "evidence-viewer").children(
-            section(h, "Source excerpt"),
-            model.evidenceLoading && caption(h, "Loading source..."),
-            model.evidenceProblem !== null &&
-              h.view.style({ gap: 8 }).children(
-                alert(h, model.evidenceProblem),
-                button(
-                  h,
-                  "Try again",
-                  BibleMessage.OpenEvidence({
-                    evidenceId: model.selectedEvidenceId,
-                  }),
-                ),
-              ),
-            model.loadedEvidence !== null &&
-              h.view
-                .style({ gap: 6 })
-                .children(
-                  caption(
-                    h,
-                    `${model.loadedEvidence.source.title} · ${model.loadedEvidence.locator}`,
-                  ),
-                  body(h, model.loadedEvidence.excerpt),
-                  caption(h, model.loadedEvidence.source.attribution),
-                  caption(h, `License: ${model.loadedEvidence.source.rights}`),
-                  ...model.loadedEvidence.limitations.map((limit, idx) =>
-                    caption(h, limit).key(`ev-limit-${idx}`),
-                  ),
-                ),
-            button(h, "Close source", BibleMessage.CloseEvidence()),
-          ),
-
         publishedRun.coverage.length > 0 &&
           h.view.style({ gap: 8 }).children(
-            section(h, "Coverage"),
+            hairline(h),
+            title(h, "Coverage", type.rowTitle),
             ...publishedRun.coverage.map((item) =>
               h.view
                 .key(`cov-${item.lens}`)
                 .style({ gap: 2 })
                 .children(
-                  caption(h, `${lensLabel(item.lens)}: ${item.status}`),
-                  caption(h, item.reason),
+                  text(
+                    h,
+                    `${lensLabel(item.lens)}: ${item.status}`,
+                    type.footnote,
+                    theme.ink,
+                  ),
+                  text(h, item.reason, type.footnote, theme.muted),
                 ),
             ),
           ),
       ),
 
-    card(h, "study-controls").children(
-      isOutdated &&
-        alert(
-          h,
-          "The saved text of this passage changed after this study. Start a fresh study from the list.",
-        ),
+    h.view.style({ gap: 12 }).children(
+      hairline(h),
       !isRunning &&
-        !isOutdated &&
-        button(
-          h,
-          studyLabel(model.studyBusy, publishedRun !== null),
-          BibleMessage.RefreshActiveStudy(),
-          { disabled: model.studyBusy },
-        ),
-      caption(h, "A new run can cost money."),
-      button(
-        h,
-        "Delete study",
-        BibleMessage.AskDeleteStudy({ studyId: detail.studyId }),
-        { danger: true, disabled: model.studyBusy },
-      ),
+        (isOutdated
+          ? problem(
+              h,
+              "The saved text of this passage changed after this study. The study is out of date.",
+            )
+          : quietButton(h, {
+              label: studyLabel(model.studyBusy, publishedRun !== null),
+              onPress: BibleMessage.RefreshActiveStudy(),
+              disabled: model.studyBusy,
+            })),
+      !isRunning &&
+        text(h, "A new run can cost money.", type.footnote, theme.muted),
+      textButton(h, {
+        label: "Delete study",
+        onPress: BibleMessage.AskDeleteStudy({ studyId: detail.studyId }),
+        danger: true,
+        disabled: model.studyBusy,
+      }),
     ),
   );
-}
-
-function verseRangeLabel(
-  passage: LoadedPassage,
-  start: LoadedPassage["verses"][number] | undefined,
-  end: LoadedPassage["verses"][number] | undefined,
-): string {
-  if (start === undefined || end === undefined) return passage.reference;
-  const first = `${passage.bookName} ${start.label}`;
-  return start.verse === end.verse ? first : `${first}-${end.verse}`;
 }
 
 function studyNote(published: boolean, active: boolean): string {
@@ -989,37 +1183,26 @@ function studyNote(published: boolean, active: boolean): string {
 }
 
 function studyLabel(busy: boolean, published: boolean): string {
-  if (busy) return "Starting...";
+  if (busy) return "Starting…";
   return published ? "Refresh study" : "Retry study";
-}
-
-function openLabel(loading: boolean, reference: string | undefined): string {
-  if (loading) return "Opening...";
-  return reference === undefined ? "Open passage" : `Open ${reference}`;
 }
 
 function keepLabel(kept: boolean, keeping: boolean): string {
   if (kept) return "Kept";
-  return keeping ? "Keeping..." : "Keep passage";
+  return keeping ? "Keeping…" : "Keep passage";
 }
 
 function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
   if (model.passage === null) {
-    return h.view
-      .style({ gap: 12 })
-      .children(
-        section(h, "Passage study"),
-        caption(
-          h,
-          "Open a chapter first to start a study or view saved studies for that chapter.",
-        ),
-        button(
-          h,
-          "Browse books and chapters",
-          BibleMessage.SelectTab({ tab: "browse" }),
-          { primary: true },
-        ),
-      );
+    return emptyState(h, {
+      symbol: "text.magnifyingglass",
+      title: "Deep study",
+      detail: "Deep study needs a Bible passage that is saved in your account.",
+      action: {
+        label: "Choose a passage",
+        onPress: BibleMessage.SelectTab({ tab: "browse" }),
+      },
+    });
   }
 
   const passage: LoadedPassage = model.passage;
@@ -1036,129 +1219,142 @@ function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
   );
   const startVerse = verses[startIdx];
   const endVerse = verses[endIdx];
-  const rangeLabel = verseRangeLabel(passage, startVerse, endVerse);
+  const endOptions = verses.slice(
+    startIdx,
+    Math.min(verses.length, startIdx + STUDY_VERSE_LIMIT),
+  );
 
-  return h.view.style({ gap: 20 }).children(
-    h.view.style({ gap: 10 }).children(
-      section(h, `Study ${passage.reference}`),
-      caption(
+  return h.view.style({ gap: 22 }).children(
+    h.view.style({ gap: 8 }).children(
+      title(h, "Verses to study", { ...type.headline, paddingHorizontal: 16 }),
+      verses.length > 0 &&
+        surfaceCard(h, "study-choice-card").children(
+          h.view
+            .style({
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 16,
+              minHeight: 52,
+            })
+            .children(
+              text(h, "First verse", type.body, theme.ink),
+              nativeButtons(h, {
+                id: "study-first-verse",
+                look: "text",
+                items: [
+                  {
+                    id: "first",
+                    title: startVerse !== undefined ? startVerse.label : "",
+                    label: "First verse",
+                    menu: [
+                      {
+                        items: verses.map((verse, idx) => ({
+                          id: String(idx),
+                          title: verse.label,
+                          checked: idx === startIdx,
+                        })),
+                      },
+                    ],
+                  },
+                ],
+                onSelect: (id) =>
+                  BibleMessage.SetStudyStart({ index: Number(id) }),
+              }),
+            ),
+          insetHairline(h),
+          h.view
+            .style({
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 16,
+              minHeight: 52,
+            })
+            .children(
+              text(h, "Last verse", type.body, theme.ink),
+              nativeButtons(h, {
+                id: "study-last-verse",
+                look: "text",
+                items: [
+                  {
+                    id: "last",
+                    title: endVerse !== undefined ? endVerse.label : "",
+                    label: "Last verse",
+                    menu: [
+                      {
+                        items: endOptions.map((verse, offset) => ({
+                          id: String(startIdx + offset),
+                          title: verse.label,
+                          checked: startIdx + offset === endIdx,
+                        })),
+                      },
+                    ],
+                  },
+                ],
+                onSelect: (id) =>
+                  BibleMessage.SetStudyEnd({ index: Number(id) }),
+              }),
+            ),
+          insetHairline(h),
+          h.view.style({ padding: 16, gap: 10 }).children(
+            filledButton(h, {
+              label: model.studyStarting
+                ? "Starting the study…"
+                : "Start study",
+              onPress: BibleMessage.StartNewStudy(),
+              disabled: model.studyStarting,
+            }),
+            model.studyStartProblem !== null &&
+              problem(h, model.studyStartProblem),
+          ),
+        ),
+      text(
         h,
         "A study reads the World English Bible, even when you read another edition. Each new study can cost money.",
+        { ...type.footnote, paddingHorizontal: 16 },
+        theme.muted,
       ),
-      verses.length === 0 &&
-        caption(h, "No verses are available to select in this passage."),
-      verses.length > 0 &&
-        card(h, "study-range").children(
-          section(h, rangeLabel),
-          h.view
-            .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-            .children(
-              caption(
-                h,
-                `First verse: ${startVerse !== undefined ? startVerse.label : ""}`,
-              ),
-              button(
-                h,
-                "Earlier",
-                BibleMessage.SetStudyStart({
-                  index: Math.max(0, startIdx - 1),
-                }),
-                { disabled: startIdx <= 0 },
-              ),
-              button(
-                h,
-                "Later",
-                BibleMessage.SetStudyStart({
-                  index: Math.min(maxIndex, startIdx + 1),
-                }),
-                { disabled: startIdx >= maxIndex },
-              ),
-            ),
-          h.view
-            .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-            .children(
-              caption(
-                h,
-                `Last verse: ${endVerse !== undefined ? endVerse.label : ""}`,
-              ),
-              button(
-                h,
-                "Shorter",
-                BibleMessage.SetStudyEnd({
-                  index: Math.max(startIdx, endIdx - 1),
-                }),
-                { disabled: endIdx <= startIdx },
-              ),
-              button(
-                h,
-                "Longer",
-                BibleMessage.SetStudyEnd({
-                  index: Math.min(
-                    maxIndex,
-                    startIdx + STUDY_VERSE_LIMIT - 1,
-                    endIdx + 1,
-                  ),
-                }),
-                {
-                  disabled:
-                    endIdx >= maxIndex ||
-                    endIdx >= startIdx + STUDY_VERSE_LIMIT - 1,
-                },
-              ),
-            ),
-          model.studyStartProblem !== null && alert(h, model.studyStartProblem),
-          button(
-            h,
-            model.studyStarting ? "Starting study..." : "Start study",
-            BibleMessage.StartNewStudy(),
-            { primary: true, disabled: model.studyStarting },
-          ),
-        ),
     ),
 
-    h.view.style({ gap: 10 }).children(
-      h.view
-        .style({
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-        })
-        .children(
-          section(h, "Saved studies"),
-          button(
-            h,
-            model.studyListLoading ? "Loading..." : "Refresh",
-            BibleMessage.RefreshStudies(),
-            { disabled: model.studyListLoading },
-          ),
-        ),
-      model.studyListLoading && caption(h, "Loading saved studies..."),
+    h.view.style({ gap: 8 }).children(
+      title(h, "Saved studies", { ...type.headline, paddingHorizontal: 16 }),
+      model.studyListLoading && loading(h, "Loading saved studies…"),
       model.studyListProblem !== null &&
-        h.view
-          .style({ gap: 8 })
-          .children(
-            alert(h, model.studyListProblem),
-            button(h, "Try again", BibleMessage.RefreshStudies()),
-          ),
+        problem(h, model.studyListProblem, {
+          onPress: BibleMessage.RefreshStudies(),
+        }),
       !model.studyListLoading &&
         model.studyListProblem === null &&
         passage.studies.length === 0 &&
-        caption(h, "No deep studies for this passage yet."),
-      ...passage.studies.map((item) => {
-        const label =
-          parseReferenceFromKey(item.selection.referenceKey) ??
-          item.selection.referenceKey;
-        const note = studyNote(
-          item.publishedRunId !== null,
-          item.activeRunId !== null,
-        );
-        return row(h, {
-          id: `study-${item.studyId}`,
-          title: label,
-          note,
-          onPress: BibleMessage.OpenStudy({ studyId: item.studyId }),
-        });
-      }),
+        surfaceCard(h, "study-empty-card").children(
+          h.view
+            .style({ padding: 16 })
+            .children(
+              text(
+                h,
+                "No deep studies for this passage yet.",
+                type.body,
+                theme.muted,
+              ),
+            ),
+        ),
+      passage.studies.length > 0 &&
+        group(h, {
+          id: "saved-studies-group",
+          footer: "Opening a saved study does not run it again.",
+          rows: passage.studies.map((item) => ({
+            id: item.studyId,
+            title:
+              parseReferenceFromKey(item.selection.referenceKey) ??
+              item.selection.referenceKey,
+            detail: studyNote(
+              item.publishedRunId !== null,
+              item.activeRunId !== null,
+            ),
+            onPress: BibleMessage.OpenStudy({ studyId: item.studyId }),
+          })),
+        }),
     ),
   );
 }
@@ -1185,158 +1381,156 @@ function renderWords(h: Native.H<BibleMessage>, model: BibleModel) {
       : [];
   const matchingOccurrences =
     original !== null && selectedWord !== undefined
-      ? original.occurrences.filter((group) =>
-          selectedWord.strongs.includes(group.id),
+      ? original.occurrences.filter((occ) =>
+          selectedWord.strongs.includes(occ.id),
         )
       : [];
+  const readingStyle = { fontFamily: serif, fontSize: 17, lineHeight: 25 };
 
-  return h.view.style({ gap: 22 }).children(
-    h.view.style({ gap: 10 }).children(
-      section(h, "English meaning"),
+  return h.view.style({ gap: 24 }).children(
+    h.view.style({ gap: 12 }).children(
+      sectionLabel(h, "English meaning"),
       quickWords.length > 0 &&
-        h.view.style({ gap: 6 }).children(
-          caption(h, "Words from your selected verse:"),
-          h.view
-            .style({ flexDirection: "row", flexWrap: "wrap", gap: 6 })
-            .children(
-              ...quickWords.slice(0, 14).map((word) =>
-                chip(h, {
-                  id: `quick-word-${word}`,
-                  label: word,
-                  selected:
-                    model.wordInput.trim().toLowerCase() === word.toLowerCase(),
-                  disabled: model.wordLoading,
-                  onPress: BibleMessage.DefineWord({ word }),
-                }),
-              ),
-            ),
-        ),
-      h.input
-        .prop("value", model.wordInput)
-        .prop("placeholder", "One English word from the verse")
-        .prop("autoCorrect", false)
-        .prop("autoCapitalize", "none")
-        .prop("returnKeyType", "search")
-        .prop("editable", !model.wordLoading)
-        .style(inputStyle)
-        .on("input", ({ value }) => BibleMessage.WordInputChanged({ value }))
-        .on("submit", () =>
-          BibleMessage.DefineWord({ word: model.wordInput.trim() }),
-        ),
-      button(
-        h,
-        model.wordLoading ? "Looking up..." : "Define word",
-        BibleMessage.DefineWord({ word: model.wordInput.trim() }),
-        {
-          primary: true,
-          disabled: model.wordLoading || model.wordInput.trim().length === 0,
-        },
-      ),
-      model.wordProblem !== null &&
         h.view
-          .style({ gap: 8 })
+          .style({ flexDirection: "row", flexWrap: "wrap", gap: 6 })
           .children(
-            alert(h, model.wordProblem),
-            button(
-              h,
-              "Try again",
-              BibleMessage.DefineWord({ word: model.wordInput.trim() }),
+            ...quickWords.slice(0, 14).map((word) =>
+              chip(h, {
+                id: `quick-word-${word}`,
+                label: word,
+                selected:
+                  model.wordInput.trim().toLowerCase() === word.toLowerCase(),
+                disabled: model.wordLoading,
+                onPress: BibleMessage.DefineWord({ word }),
+              }),
             ),
           ),
+      field(h, {
+        id: "word-study-english",
+        label: "English word",
+        value: model.wordInput,
+        placeholder: "One word from the verse",
+        onInput: (value) => BibleMessage.WordInputChanged({ value }),
+      }),
+      quietButton(h, {
+        label: model.wordLoading ? "Looking up the word…" : "Define",
+        onPress: BibleMessage.DefineWord({ word: model.wordInput.trim() }),
+        disabled: model.wordLoading || model.wordInput.trim().length === 0,
+      }),
+      model.wordProblem !== null &&
+        problem(h, model.wordProblem, {
+          onPress: BibleMessage.DefineWord({ word: model.wordInput.trim() }),
+        }),
       model.wordResult !== null &&
         model.wordResult.entries.length === 0 &&
-        caption(
+        text(
           h,
-          `No English dictionary entry was found for "${model.wordResult.word}".`,
+          `No English dictionary entry was found for “${model.wordResult.word}”.`,
+          type.body,
+          theme.ink,
         ),
       model.wordResult !== null &&
         model.wordResult.entries.length > 0 &&
-        card(h, "english-result").children(
-          section(h, model.wordResult.word),
+        h.view.style({ gap: 12 }).children(
           ...model.wordResult.entries.map((entry, entryIdx) =>
             h.view
               .key(`eng-entry-${entryIdx}`)
-              .style({ gap: 8 })
+              .style({ gap: 10, paddingVertical: 4 })
               .children(
-                entry.phonetic.length > 0 && caption(h, entry.phonetic),
+                entry.phonetic.length > 0 &&
+                  text(h, entry.phonetic, type.body, theme.muted),
                 ...entry.meanings.map((meaning, mIdx) =>
                   h.view
                     .key(`eng-meaning-${entryIdx}-${mIdx}`)
-                    .style({ gap: 4 })
+                    .style({ gap: 6 })
                     .children(
-                      caption(h, meaning.partOfSpeech),
+                      text(
+                        h,
+                        meaning.partOfSpeech,
+                        { ...type.subheadline, fontWeight: "500" },
+                        theme.ink,
+                      ),
                       ...meaning.definitions.map((def, dIdx) =>
-                        body(h, def).key(`eng-def-${entryIdx}-${mIdx}-${dIdx}`),
+                        text(h, def, readingStyle, theme.ink).key(
+                          `eng-def-${entryIdx}-${mIdx}-${dIdx}`,
+                        ),
                       ),
                     ),
                 ),
-                caption(h, `From Free Dictionary API · ${entry.license.name}`),
+                text(
+                  h,
+                  `From Free Dictionary API · ${entry.license.name}`,
+                  type.footnote,
+                  theme.muted,
+                ),
+                text(
+                  h,
+                  "General meanings. They are not checked against this verse or its original language.",
+                  type.footnote,
+                  theme.muted,
+                ),
               ),
           ),
-          caption(
-            h,
-            "General English meanings are not checked against this verse or its original language.",
-          ),
         ),
+      text(
+        h,
+        "An English dictionary meaning does not say which Greek or Hebrew word it translates.",
+        type.footnote,
+        theme.muted,
+      ),
     ),
 
-    h.view.style({ gap: 10 }).children(
-      section(h, "Original language words"),
-      caption(
-        h,
-        "Enter one verse, such as John 3:16 or Psalms 23:1, to inspect the Greek or Hebrew words.",
-      ),
-      h.input
-        .prop("value", model.originalRefInput)
-        .prop("placeholder", "Single verse, for example John 3:16")
-        .prop("autoCorrect", false)
-        .prop("returnKeyType", "go")
-        .prop("editable", !model.originalLoading)
-        .style(inputStyle)
-        .on("input", ({ value }) => BibleMessage.OriginalRefChanged({ value }))
-        .on("submit", () =>
-          BibleMessage.LoadOriginalWords({
-            reference: model.originalRefInput.trim(),
-          }),
-        ),
-      button(
-        h,
-        model.originalLoading
-          ? "Loading original words..."
+    hairline(h),
+
+    h.view.style({ gap: 12 }).children(
+      sectionLabel(h, "Original words"),
+      field(h, {
+        id: "word-study-reference",
+        label: "Verse",
+        value: model.originalRefInput,
+        placeholder: "John 3:16",
+        onInput: (value) => BibleMessage.OriginalRefChanged({ value }),
+      }),
+      quietButton(h, {
+        label: model.originalLoading
+          ? "Loading original words…"
           : "Load original words",
-        BibleMessage.LoadOriginalWords({
+        onPress: BibleMessage.LoadOriginalWords({
           reference: model.originalRefInput.trim(),
         }),
-        {
-          primary: true,
-          disabled:
-            model.originalLoading || model.originalRefInput.trim().length === 0,
-        },
-      ),
+        disabled:
+          model.originalLoading || model.originalRefInput.trim().length === 0,
+      }),
       model.originalProblem !== null &&
-        h.view.style({ gap: 8 }).children(
-          alert(h, model.originalProblem),
-          button(
-            h,
-            "Try again",
-            BibleMessage.LoadOriginalWords({
-              reference: model.originalRefInput.trim(),
-            }),
-          ),
-        ),
+        problem(h, model.originalProblem, {
+          onPress: BibleMessage.LoadOriginalWords({
+            reference: model.originalRefInput.trim(),
+          }),
+        }),
       original !== null &&
         h.view.style({ gap: 14 }).children(
           h.view
             .style({ gap: 4 })
             .children(
-              section(h, `${original.reference} (${original.language})`),
-              caption(h, original.edition),
+              title(
+                h,
+                `${original.reference} (${original.language})`,
+                type.rowTitle,
+              ),
+              text(h, original.edition, type.footnote, theme.muted),
             ),
           ...original.notices.map((notice, idx) =>
-            caption(h, notice).key(`word-notice-${idx}`),
+            text(h, notice, type.footnote, theme.muted).key(
+              `word-notice-${idx}`,
+            ),
           ),
           original.words.length === 0 &&
-            caption(h, "No original words were returned for this verse."),
+            text(
+              h,
+              "No original words were returned for this verse.",
+              type.subheadline,
+              theme.muted,
+            ),
           h.view
             .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
             .children(
@@ -1353,78 +1547,105 @@ function renderWords(h: Native.H<BibleMessage>, model: BibleModel) {
               ),
             ),
           selectedWord !== undefined &&
-            card(h, "selected-original-word").children(
-              section(h, selectedWord.surface),
-              selectedWord.lemma.length > 0 &&
-                caption(h, `Lemma: ${selectedWord.lemma}`),
-              selectedWord.strongs.length > 0 &&
-                caption(h, `Strong's: ${selectedWord.strongs.join(", ")}`),
-              selectedWord.morphology.length > 0 &&
-                caption(h, `Morphology: ${selectedWord.morphology.join(", ")}`),
-              matchingEntries.length === 0 &&
-                caption(
-                  h,
-                  "No Strong's dictionary entry is listed for this word.",
+            h.view
+              .style({
+                gap: 8,
+                paddingLeft: 14,
+                borderLeftWidth: 2,
+                borderLeftColor: theme.rule,
+              })
+              .children(
+                title(h, selectedWord.surface, type.title2),
+                selectedWord.lemma.length > 0 &&
+                  text(
+                    h,
+                    `Lemma: ${selectedWord.lemma}`,
+                    type.footnote,
+                    theme.muted,
+                  ),
+                selectedWord.strongs.length > 0 &&
+                  text(
+                    h,
+                    `Strong’s: ${selectedWord.strongs.join(", ")}`,
+                    type.footnote,
+                    theme.muted,
+                  ),
+                selectedWord.morphology.length > 0 &&
+                  text(
+                    h,
+                    `Morphology: ${selectedWord.morphology.join(", ")}`,
+                    type.footnote,
+                    theme.muted,
+                  ),
+                matchingEntries.length === 0 &&
+                  text(
+                    h,
+                    "No Strong’s dictionary entry is listed for this word.",
+                    type.footnote,
+                    theme.muted,
+                  ),
+                ...matchingEntries.map((entry) =>
+                  h.view
+                    .key(`strongs-${entry.id}`)
+                    .style({ gap: 4 })
+                    .children(
+                      text(
+                        h,
+                        `${entry.id} · ${entry.lemma}${entry.transliteration.length > 0 ? ` (${entry.transliteration})` : ""}`,
+                        type.footnote,
+                        theme.muted,
+                      ),
+                      text(h, entry.definition, readingStyle, theme.ink),
+                    ),
                 ),
-              ...matchingEntries.map((entry) =>
-                h.view
-                  .key(`strongs-${entry.id}`)
-                  .style({ gap: 4 })
-                  .children(
-                    caption(
-                      h,
-                      `${entry.id} · ${entry.lemma}${entry.transliteration.length > 0 ? ` (${entry.transliteration})` : ""}`,
+                ...matchingOccurrences.map((occ) =>
+                  text(
+                    h,
+                    occ.references.length > 0
+                      ? `Other occurrences of ${occ.id} in this book: ${occ.references.join(", ")}`
+                      : `No other occurrences of ${occ.id} in this book.`,
+                    type.footnote,
+                    theme.muted,
+                  ).key(`occ-${occ.id}`),
+                ),
+                filledButton(h, {
+                  label: model.explainLoading
+                    ? "Explaining word…"
+                    : "Explain in context",
+                  onPress: BibleMessage.ExplainSelectedWord(),
+                  disabled: model.explainLoading,
+                }),
+                model.explainProblem !== null &&
+                  problem(h, model.explainProblem, {
+                    onPress: BibleMessage.ExplainSelectedWord(),
+                  }),
+                model.explainResult !== null &&
+                  model.explainResult.wordIndex ===
+                    model.selectedOriginalIndex &&
+                  model.explainResult.reference === original.reference &&
+                  h.view
+                    .style({ gap: 4 })
+                    .children(
+                      sectionLabel(h, "Contextual explanation"),
+                      text(
+                        h,
+                        model.explainResult.explanation,
+                        readingStyle,
+                        theme.ink,
+                      ),
                     ),
-                    body(h, entry.definition),
-                  ),
               ),
-              ...matchingOccurrences.map((group) =>
-                h.view
-                  .key(`occ-${group.id}`)
-                  .style({ gap: 4 })
-                  .children(
-                    caption(
-                      h,
-                      group.references.length > 0
-                        ? `Other occurrences of ${group.id} in this book: ${group.references.join(", ")}`
-                        : `No other occurrences of ${group.id} in this book.`,
-                    ),
-                  ),
-              ),
-              button(
-                h,
-                model.explainLoading
-                  ? "Explaining word..."
-                  : "Explain in context",
-                BibleMessage.ExplainSelectedWord(),
-                { primary: true, disabled: model.explainLoading },
-              ),
-              model.explainProblem !== null &&
-                h.view
-                  .style({ gap: 8 })
-                  .children(
-                    alert(h, model.explainProblem),
-                    button(h, "Try again", BibleMessage.ExplainSelectedWord()),
-                  ),
-              model.explainResult !== null &&
-                model.explainResult.wordIndex === model.selectedOriginalIndex &&
-                model.explainResult.reference === original.reference &&
-                h.view
-                  .style({ gap: 4 })
-                  .children(
-                    caption(h, "Contextual explanation"),
-                    body(h, model.explainResult.explanation),
-                  ),
-            ),
           original.sources.length > 0 &&
             h.view
               .style({ gap: 4 })
               .children(
-                caption(h, "Sources"),
+                sectionLabel(h, "Sources"),
                 ...original.sources.map((src, idx) =>
-                  caption(
+                  text(
                     h,
                     `${src.title} (${src.license}): ${src.attribution}`,
+                    type.footnote,
+                    theme.muted,
                   ).key(`orig-src-${idx}`),
                 ),
               ),
@@ -1433,91 +1654,268 @@ function renderWords(h: Native.H<BibleMessage>, model: BibleModel) {
   );
 }
 
+function menuSections(model: BibleModel): ReadonlyArray<MenuSection> {
+  const sections: Array<MenuSection> = [];
+  if (model.tab === "read" && model.passage !== null) {
+    const nav = adjacentChapters(model.passage.reference);
+    sections.push({
+      items: [
+        {
+          id: "prev-chapter",
+          title:
+            nav.previous !== null
+              ? `Previous (${nav.previous})`
+              : "Previous chapter",
+          symbol: "chevron.backward",
+          disabled: model.readingLoading || nav.previous === null,
+        },
+        {
+          id: "next-chapter",
+          title: nav.next !== null ? `Next (${nav.next})` : "Next chapter",
+          symbol: "chevron.forward",
+          disabled: model.readingLoading || nav.next === null,
+        },
+      ],
+    });
+  }
+  if (model.tab === "kept") {
+    sections.push({
+      items: [
+        {
+          id: "refresh-kept",
+          title: "Refresh",
+          symbol: "arrow.clockwise",
+          disabled: model.keptLoading,
+        },
+      ],
+    });
+  }
+  if (model.tab === "study" && model.activeStudyId === null) {
+    sections.push({
+      items: [
+        {
+          id: "refresh-studies",
+          title: "Refresh",
+          symbol: "arrow.clockwise",
+          disabled: model.studyListLoading,
+        },
+      ],
+    });
+  }
+  sections.push({
+    items: [
+      ...(model.tab !== "browse"
+        ? [{ id: "browse", title: "Bible editions", symbol: "book.closed" }]
+        : []),
+      {
+        id: "books",
+        title: "Books and chapters",
+        symbol: "books.vertical",
+        checked: model.tab === "books",
+      },
+      ...(model.passage !== null
+        ? [
+            {
+              id: "read",
+              title: model.passage.reference,
+              symbol: "book.pages",
+              checked: model.tab === "read",
+            },
+          ]
+        : []),
+      {
+        id: "kept",
+        title: "Kept passages",
+        symbol: "bookmark",
+        checked: model.tab === "kept",
+      },
+      {
+        id: "study",
+        title: "Deep study",
+        symbol: "text.magnifyingglass",
+        checked: model.tab === "study",
+      },
+      {
+        id: "words",
+        title: "Word study",
+        symbol: "character.book.closed",
+        checked: model.tab === "words",
+      },
+    ],
+  });
+  return sections;
+}
+
+function screenTitle(model: BibleModel): string {
+  switch (model.tab) {
+    case "browse":
+      return "Bible";
+    case "books":
+      return "Books and chapters";
+    case "read":
+      return model.passage?.reference ?? "Bible";
+    case "kept":
+      return "Kept passages";
+    case "study": {
+      const refKey = model.studyBundle?.detail.selection.referenceKey;
+      if (model.activeStudyId !== null && refKey !== undefined) {
+        return parseReferenceFromKey(refKey) ?? refKey;
+      }
+      return "Deep study";
+    }
+    case "words": {
+      const word = model.wordInput.trim();
+      return word.length > 0 ? `Word study · ${word}` : "Word study";
+    }
+  }
+}
+
 export function renderBibleView(
   h: Native.H<BibleMessage>,
   canGoBack: boolean,
   model: BibleModel,
 ) {
-  return page(h).children(
-    scrollBody(h).children(
-      canGoBack && button(h, "Back", BibleMessage.Back()),
-      heading(h, "Bible"),
-      model.status === null && caption(h, "Opening Bible..."),
-      model.status === "no_server" &&
-        h.view.style({ gap: 12 }).children(
-          caption(h, "Connect your account to read and study the Bible."),
-          button(h, "Connect your account", BibleMessage.OpenServer(), {
-            primary: true,
-          }),
-        ),
-      model.status === "signed_out" &&
-        h.view
-          .style({ gap: 12 })
-          .children(
-            caption(h, "Sign in to read and study the Bible."),
-            button(h, "Sign in", BibleMessage.OpenSignIn(), { primary: true }),
-          ),
-      model.status === "offline" &&
-        h.view.style({ gap: 12 }).children(
-          alert(h, "Could not reach your server. Check your connection."),
-          button(h, "Try again", BibleMessage.RetryStart(), {
-            primary: true,
-          }),
-        ),
-      model.status === "signed_in" &&
-        model.setupLoading &&
-        caption(h, "Loading Bibles..."),
-      model.status === "signed_in" &&
-        !model.setupLoading &&
-        model.setupProblem !== null &&
-        h.view.style({ gap: 12 }).children(
-          alert(h, model.setupProblem),
-          button(h, "Try again", BibleMessage.RetryStart(), {
-            primary: true,
-          }),
-        ),
-      model.status === "signed_in" &&
-        !model.setupLoading &&
-        model.setupProblem === null &&
-        !model.bibleEnabled &&
-        h.view
-          .style({ gap: 12 })
-          .children(
-            caption(
-              h,
-              "Bible reading is turned off for your account. Turn it on to read and study passages.",
-            ),
-            button(
-              h,
-              model.enablingBible ? "Turning on..." : "Enable Bible reading",
-              BibleMessage.EnableBible(),
-              { primary: true, disabled: model.enablingBible },
-            ),
-            button(h, "Open Settings", BibleMessage.OpenSettings()),
-          ),
-      model.status === "signed_in" &&
-        !model.setupLoading &&
-        model.setupProblem === null &&
-        model.bibleEnabled &&
-        h.view.style({ gap: 20 }).children(
-          Segmented(h, {
-            props: {
-              segments: TAB_LABELS,
-              selected: TABS.indexOf(model.tab),
-            },
-            onChange: ({ index }) => {
-              const next = TABS[index];
-              return next !== undefined
-                ? BibleMessage.SelectTab({ tab: next })
-                : undefined;
+  const ready =
+    model.status === "signed_in" &&
+    !model.setupLoading &&
+    model.setupProblem === null &&
+    model.bibleEnabled;
+
+  return edgeScreen(h).children(
+    topBar(h, {
+      title: screenTitle(model),
+      ...(canGoBack || model.tab !== "browse"
+        ? { back: BibleMessage.Back() }
+        : {}),
+      ...(ready
+        ? {
+            trailing: [
+              {
+                id: "bible-menu",
+                symbol: "ellipsis",
+                label: "More",
+                menu: menuSections(model),
+              },
+            ],
+            onSelect: (item) => BibleMessage.MenuChosen({ item }),
+          }
+        : {}),
+    }),
+    screenScroll(h)
+      .prop("contentContainerStyle", {
+        paddingHorizontal: model.tab === "read" ? 24 : 16,
+        paddingTop: model.tab === "browse" ? 36 : 6,
+        paddingBottom: tabBarClearance,
+        gap: 20,
+      })
+      .children(
+        model.status === null && loading(h, "Loading Bibles…"),
+        model.status === "no_server" &&
+          emptyState(h, {
+            symbol: "book.closed",
+            title: "Connect your account to read the Bible",
+            action: {
+              label: "Connect your account",
+              onPress: BibleMessage.OpenServer(),
             },
           }),
-          model.tab === "browse" && renderBrowse(h, model),
-          model.tab === "read" && renderRead(h, model),
-          model.tab === "kept" && renderKept(h, model),
-          model.tab === "study" && renderStudy(h, model),
-          model.tab === "words" && renderWords(h, model),
-        ),
-    ),
+        model.status === "signed_out" &&
+          emptyState(h, {
+            symbol: "book.closed",
+            title: "Sign in to read the Bible",
+            action: {
+              label: "Sign in",
+              onPress: BibleMessage.OpenSignIn(),
+            },
+          }),
+        model.status === "offline" &&
+          problem(h, "Could not reach your server. Check your connection.", {
+            onPress: BibleMessage.RetryStart(),
+          }),
+        model.status === "signed_in" &&
+          model.setupLoading &&
+          loading(h, "Loading Bibles…"),
+        model.status === "signed_in" &&
+          !model.setupLoading &&
+          model.setupProblem !== null &&
+          problem(h, model.setupProblem, {
+            onPress: BibleMessage.RetryStart(),
+          }),
+        model.status === "signed_in" &&
+          !model.setupLoading &&
+          model.setupProblem === null &&
+          !model.bibleEnabled &&
+          group(h, {
+            id: "bible-enable-group",
+            rows: [
+              {
+                id: "enable-bible",
+                title: model.enablingBible
+                  ? "Turning on…"
+                  : "Enable Bible reading",
+                onPress: BibleMessage.EnableBible(),
+              },
+              {
+                id: "open-settings",
+                title: "Enable Bible reading in Settings",
+                onPress: BibleMessage.OpenSettings(),
+              },
+            ],
+          }),
+        ready && model.tab === "browse" && renderShelf(h, model),
+        ready && model.tab === "books" && renderBooks(h, model),
+        ready && model.tab === "read" && renderRead(h, model),
+        ready && model.tab === "kept" && renderKept(h, model),
+        ready && model.tab === "study" && renderStudy(h, model),
+        ready && model.tab === "words" && renderWords(h, model),
+      ),
+    model.selectedEvidenceId !== null &&
+      sheet(h, {
+        title: "Source excerpt",
+        onClose: BibleMessage.CloseEvidence(),
+        children: [
+          model.evidenceLoading && loading(h, "Loading source…"),
+          model.evidenceProblem !== null &&
+            problem(h, model.evidenceProblem, {
+              onPress: BibleMessage.OpenEvidence({
+                evidenceId: model.selectedEvidenceId,
+              }),
+            }),
+          model.loadedEvidence !== null &&
+            h.view
+              .style({ gap: 10 })
+              .children(
+                text(
+                  h,
+                  `${model.loadedEvidence.source.title} · ${model.loadedEvidence.locator}`,
+                  type.footnote,
+                  theme.muted,
+                ),
+                text(
+                  h,
+                  model.loadedEvidence.excerpt,
+                  { fontFamily: serif, fontSize: 17, lineHeight: 25 },
+                  theme.ink,
+                ),
+                text(
+                  h,
+                  model.loadedEvidence.source.attribution,
+                  type.footnote,
+                  theme.muted,
+                ),
+                text(
+                  h,
+                  `License: ${model.loadedEvidence.source.rights}`,
+                  type.footnote,
+                  theme.muted,
+                ),
+                ...model.loadedEvidence.limitations.map((limit, idx) =>
+                  text(h, limit, type.footnote, theme.muted).key(
+                    `ev-limit-${idx}`,
+                  ),
+                ),
+              ),
+        ],
+      }),
   );
 }

@@ -116,6 +116,7 @@ export interface AccountCopy {
 
 export interface StoredAccountCopy extends AccountCopy {
   readonly notes: Readonly<Record<string, string>>;
+  readonly noteKeys: Readonly<Record<string, string>>;
 }
 
 /** Contract for the local guest and account reading library Effect workflow. */
@@ -138,6 +139,10 @@ export interface ReadingLibraryInterface {
     articleId: string,
     copies: ReadonlyArray<AccountCopy>,
   ) => Effect.Effect<void, LibraryLoadError>;
+  /** Empties every stored row of one account, twins included. */
+  readonly forgetAccount: (
+    account: LocalAccountKey,
+  ) => Effect.Effect<void, LibraryLoadError>;
   readonly keepAccountDraft: (
     account: LocalAccountKey,
     draft: {
@@ -145,6 +150,7 @@ export interface ReadingLibraryInterface {
       readonly remoteID: string;
       readonly paragraphIndex: number;
       readonly words: string;
+      readonly clientKey: string;
     },
   ) => Effect.Effect<void, LibraryLoadError>;
   readonly saveAccountNote: (
@@ -961,6 +967,7 @@ const runAccountCopies = Effect.fnUntraced(function* (
                   paragraphs: story.paragraphs,
                   looks: story.looks ?? {},
                   notes: story.notes,
+                  noteKeys: story.noteKeys ?? {},
                 },
               ],
       );
@@ -1030,6 +1037,60 @@ const reviseAccount = Effect.fnUntraced(function* (
               story,
               twin: false,
             });
+          }
+          yield* Ref.set(rt.stateRef, { _tag: "Loaded", revision, entries });
+        }),
+      );
+    }),
+  );
+});
+
+const runForgetAccount = Effect.fn("ReadingLibrary.forgetAccount")(function* (
+  rt: LibraryRuntime,
+  account: LocalAccountKey,
+) {
+  yield* rt.writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* Ref.get(rt.stateRef);
+      const state =
+        current._tag === "Loaded" ? current : yield* loadUnderLock(rt);
+      const writes = yield* Effect.forEach(
+        Array.from(state.entries).filter(
+          ([, entry]) => entry.story.accountID === account,
+        ),
+        ([key, entry]) => {
+          const story: Story = Struct.omit(
+            emptyStory(account, entry.story.id, ""),
+            ["remoteID"],
+          );
+          return encodeStoredStoryRow(story, entry.rank).pipe(
+            Effect.mapError(corruptError),
+            Effect.map((row) => ({
+              key,
+              entry: { ...entry, story },
+              row: { ...row, id: entry.rowId },
+            })),
+          );
+        },
+      );
+      if (writes.length === 0) return;
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { revision } = yield* rt.persistence
+            .commit({
+              _tag: state.unmigrated ? "migrate" : "upsert",
+              expectedRevision: state.revision,
+              rows: writes.map((write) => write.row),
+            })
+            .pipe(
+              Effect.tapError(() => Ref.set(rt.stateRef, { _tag: "Unloaded" })),
+            );
+          const generation = StoryGeneration.make(revision, {
+            disableChecks: true,
+          });
+          const entries = new Map(state.entries);
+          for (const { key, entry } of writes) {
+            entries.set(key, { ...entry, generation });
           }
           yield* Ref.set(rt.stateRef, { _tag: "Loaded", revision, entries });
         }),
@@ -1110,6 +1171,7 @@ export const ReadingLibraryLive: Layer.Layer<
       accountCopies: (account) => runAccountCopies(rt, account),
       keepAccountCopies: (account, articleId, copies) =>
         reviseAccount(rt, account, replaceCopies(account, articleId, copies)),
+      forgetAccount: (account) => runForgetAccount(rt, account),
       keepAccountDraft: (account, draft) =>
         reviseAccount(rt, account, (stored) => {
           const prior =
@@ -1120,7 +1182,15 @@ export const ReadingLibraryLive: Layer.Layer<
             draft.paragraphIndex,
             draft.words,
           );
-          return next === prior ? [] : [next];
+          const at = String(draft.paragraphIndex);
+          return next === prior &&
+            (prior.noteKeys?.[at] ?? "") === draft.clientKey
+            ? []
+            : [
+                Struct.assign(next, {
+                  noteKeys: { ...prior.noteKeys, [at]: draft.clientKey },
+                }),
+              ];
         }),
       saveAccountNote: (account, input) =>
         runSaveAccountNote(rt, account, input),

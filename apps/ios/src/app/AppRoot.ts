@@ -133,11 +133,14 @@ export const AppRoot = Native.component({
   ],
   view: (h, { stack: entries, wide, theme: chosen, looks }) => {
     const top = entries[entries.length - 1];
-    const adding = entries.length > 1 && top?.route._tag === "AddLink";
+    const presented =
+      entries.length > 1 &&
+      (top?.route._tag === "AddLink" || top?.route._tag === "Ask")
+        ? top.route._tag
+        : null;
     const [first, ...rest] = entries;
-    const shown: typeof entries = adding
-      ? [first, ...rest.slice(0, -1)]
-      : entries;
+    const shown: typeof entries =
+      presented === null ? entries : [first, ...rest.slice(0, -1)];
     const stack = Stack(h, {
       entries: shown,
       screen: (
@@ -197,10 +200,10 @@ export const AppRoot = Native.component({
             }),
           AddLink: () =>
             AddLinkScreen(screen, { key: "addLink", props: { canGoBack } }),
-          Article: ({ params: { articleId } }) =>
+          Article: ({ params: { articleId }, search }) =>
             ArticleScreen(screen, {
               key: `article-${articleId}`,
-              props: { articleId, canGoBack, active },
+              props: { ...search, articleId, canGoBack, active },
             }),
           ArticleAsk: ({ params: { articleId } }) =>
             ArticleAskScreen(screen, {
@@ -302,21 +305,21 @@ export const AppRoot = Native.component({
     });
     return h.view.style({ flex: 1 }).children(
       stack,
-      adding &&
+      presented !== null &&
         Modal(h, {
           presentationStyle: "pageSheet",
           animationType: "slide",
-          allowSwipeDismissal: false,
+          allowSwipeDismissal: presented === "Ask",
           onRequestClose: Message.SheetClosed(),
         }).children(
-          h.view
-            .style({ flex: 1, backgroundColor: theme.page })
-            .children(
-              AddLinkScreen(h, {
-                key: "addLinkSheet",
-                props: { canGoBack: true },
-              }),
-            ),
+          h.view.style({ flex: 1, backgroundColor: theme.page }).children(
+            presented === "Ask"
+              ? AskScreen(h, { key: "askSheet", props: { canGoBack: true } })
+              : AddLinkScreen(h, {
+                  key: "addLinkSheet",
+                  props: { canGoBack: true },
+                }),
+          ),
         ),
     );
   },

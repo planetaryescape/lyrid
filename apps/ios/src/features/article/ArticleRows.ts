@@ -160,6 +160,9 @@ export function blockRow(
     readonly notes: ReadonlyArray<ArticleNote>;
     readonly remarks: ReadonlyArray<Remark>;
     readonly appearance: ReadingAppearance;
+    readonly line: number;
+    readonly opening: boolean;
+    readonly arrived: boolean;
   },
 ) {
   const { block, appearance } = options;
@@ -179,6 +182,12 @@ export function blockRow(
       look: block.look,
       marks: inks(block, options.marks),
       ...style,
+      ...(options.opening
+        ? {
+            dropCap: appearance.dropCap,
+            dropLines: appearance.dropLines,
+          }
+        : {}),
       accessibilityHint: "Add a note, highlight or ask about this passage",
     },
     onOpenMargin: () => Message.Opened({ index: block.index }),
@@ -208,9 +217,20 @@ export function blockRow(
         : paragraph;
   const gap = appearance.indented ? 4 : 11;
   return h.view
+    .prop("testID", options.arrived ? "arrival" : undefined)
     .style({
+      backgroundColor: options.arrived ? theme.lit : "transparent",
+      borderRadius: 8,
       paddingVertical: look._tag === "item" ? 4 : gap,
       ...(look._tag === "heading" ? { paddingTop: style.fontSize } : {}),
+      opacity: appearance.focus && block.index !== options.line ? 0.35 : 1,
     })
-    .children(body, ...besideNotes(h, block, options.notes, options.remarks));
+    .children(
+      appearance.numbers &&
+        text(h, `¶ ${block.index + 1}`, type.caption, theme.muted),
+      body,
+      ...(appearance.margins
+        ? besideNotes(h, block, options.notes, options.remarks)
+        : []),
+    );
 }

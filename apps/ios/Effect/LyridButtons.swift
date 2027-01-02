@@ -95,25 +95,28 @@ final class LyridButtons: UIView, EffectUIHostedView {
 
   private func textMenu(_ items: [[String: Any]]) -> UIView {
     guard let item = items.first else { return UIView() }
-    let font = UIFont.preferredFont(forTextStyle: .subheadline)
+    let prefix = props["prefix"] as? String
+    let font = UIFont.preferredFont(forTextStyle: prefix == nil ? .body : .subheadline)
+    let shade = lyridColor(props[prefix == nil ? "ink" : "soft"])
+    let chevron = lyridColor(props[prefix == nil ? "ink" : "muted"])
     let title = NSMutableAttributedString()
-    if let prefix = props["prefix"] as? String {
+    if let prefix {
       title.append(NSAttributedString(
         string: prefix + " ",
         attributes: [.font: font, .foregroundColor: lyridColor(props["muted"])]))
     }
     title.append(NSAttributedString(
       string: item["title"] as? String ?? "",
-      attributes: [.font: font, .foregroundColor: lyridColor(props["soft"])]))
+      attributes: [.font: font, .foregroundColor: shade]))
     var configuration = UIButton.Configuration.plain()
     configuration.attributedTitle = AttributedString(title)
     configuration.image = UIImage(
       systemName: "chevron.up.chevron.down",
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .medium))
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: prefix == nil ? 11 : 9, weight: .medium))
     configuration.imagePlacement = .trailing
     configuration.imagePadding = 6
     configuration.contentInsets = .zero
-    configuration.baseForegroundColor = lyridColor(props["muted"])
+    configuration.baseForegroundColor = chevron
     let button = make(item, configuration)
     button.contentHorizontalAlignment = .leading
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

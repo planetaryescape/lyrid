@@ -145,6 +145,60 @@ export function editionShortName(id: number, title: string): string {
     .join("");
 }
 
+const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
+  en: "English",
+  es: "Spanish",
+  fr: "French",
+  de: "German",
+  pt: "Portuguese",
+  it: "Italian",
+  nl: "Dutch",
+  ko: "Korean",
+  zh: "Chinese",
+  ja: "Japanese",
+  ar: "Arabic",
+  ru: "Russian",
+  he: "Hebrew",
+  el: "Greek",
+  la: "Latin",
+};
+
+export function languageName(code: string): string {
+  const trimmed = code.trim();
+  if (trimmed.length === 0) return "All languages";
+  const lower = trimmed.toLowerCase();
+  const known = LANGUAGE_NAMES[lower];
+  if (known !== undefined) return known;
+  try {
+    if (typeof Intl.DisplayNames === "function") {
+      const names = new Intl.DisplayNames(["en"], { type: "language" });
+      const label = names.of(trimmed);
+      if (label !== undefined && label.length > 0) return label;
+    }
+  } catch {}
+  return trimmed;
+}
+
+export function editionMatches(
+  edition: {
+    readonly id: number;
+    readonly title: string;
+    readonly shortName: string;
+    readonly language: string;
+  },
+  phrase: string,
+  languageTag: string,
+): boolean {
+  const term = phrase.trim().toLowerCase();
+  if (languageTag.length > 0 && edition.language !== languageTag) {
+    return false;
+  }
+  if (term.length === 0) return true;
+  const haystack =
+    `${edition.shortName} ${edition.title} ${edition.language} ${edition.id}`.toLowerCase();
+  return haystack.includes(term);
+}
+
 export function findBookById(bookId: string): BibleBook | undefined {
   return BIBLE_BOOKS.find((book) => book.id === bookId);
 }

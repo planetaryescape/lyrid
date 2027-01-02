@@ -4,7 +4,7 @@ import { Layer, Redacted, Result, Schema } from "effect";
 import { Command, Component, Router } from "effect/ui";
 import { watchActiveAccount } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
-import { screen, topBar } from "../../ui/pieces";
+import { topBar, edgeScreen } from "../../ui/pieces";
 import {
   connectedApps,
   CreateAppToken,
@@ -443,7 +443,7 @@ const SourcesView = Native.component({
           : model.apps
             ? "apps"
             : "list";
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         title:
           page === "removal"

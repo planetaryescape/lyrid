@@ -1,10 +1,14 @@
 import type { Native } from "@effect/ui-native";
-import { Pressable } from "@effect/ui-native/kit";
 import { Redacted } from "effect";
 import { DEFAULT_SERVER_ORIGIN } from "../../discovery/ServerOrigin";
-import { group, loading, problem, text, title } from "../../ui/pieces";
-import { currentTheme, palettes, theme, ThemeName } from "../../ui/theme";
-import { serif, type } from "../../ui/type";
+import { textSettings } from "../../reader/appearance/ReadingAppearancePanel";
+import { aboutLyrid, licences } from "./aboutViews";
+import { deletionWord } from "./accountDeletion";
+import { OfflinePanel } from "./OfflinePanel";
+import { OwnerSetupPanel } from "./OwnerSetupPanel";
+import { ReadersPanel } from "./ReadersPanel";
+import { VoiceControls } from "./VoiceControls";
+import { group, loading, problem, text } from "../../ui/pieces";
 import {
   cell,
   footnote,
@@ -37,8 +41,14 @@ export const pageTitles: Readonly<Record<Page, string>> = {
   keys: "Reading services",
   voices: "Voices",
   voice: "Account voice",
+  deviceVoice: "Device voice",
   device: "This device",
   about: "Help and about",
+  readers: "Readers",
+  ownerSetup: "Owner setup",
+  delete: "Delete my account",
+  lyrid: "About Lyrid",
+  licences: "Open source licenses",
 };
 
 const supportAddress = "lyrid@bhekani.com";
@@ -95,6 +105,39 @@ function trouble(h: H, model: SettingsModel) {
   return model.snapshot === null && loading(h, "Loading preferences…");
 }
 
+function thisReader(h: H, model: SettingsModel) {
+  const snapshot = model.snapshot;
+  if (snapshot?.reader?.isOwner !== true) return false;
+  const step = snapshot.ownerSetup;
+  const unfinished =
+    step !== null && step !== "complete" && step !== "not-owner";
+  return section(
+    h,
+    {
+      id: "this-reader",
+      header: "This reader",
+      footer: unfinished
+        ? "Owner setup reviews your sign-in options and first library choices. Your account and reading stay as they are."
+        : "See who has an account, and turn access on or off.",
+    },
+    [
+      pressCell(h, {
+        id: "readers",
+        title: "Readers",
+        chevron: true,
+        onPress: Message.OpenPage({ page: "readers" }),
+      }),
+      unfinished &&
+        pressCell(h, {
+          id: "owner-setup",
+          title: "Finish owner setup",
+          chevron: true,
+          onPress: Message.OpenPage({ page: "ownerSetup" }),
+        }),
+    ],
+  );
+}
+
 function root(h: H, model: SettingsModel) {
   const signedIn = model.status === "signed_in";
   const detail = readerLine(model);
@@ -137,6 +180,7 @@ function root(h: H, model: SettingsModel) {
         link("device", "iphone"),
       ],
     }),
+    signedIn && thisReader(h, model),
     group(h, { id: "help", rows: [link("about", "questionmark.circle")] }),
   ];
 }
@@ -152,6 +196,15 @@ function account(h: H, model: SettingsModel) {
     snapshot !== null &&
       section(h, { id: "session", header }, [
         snapshot.origin !== null && infoCell(h, "Server", snapshot.origin),
+        snapshot.origin !== null &&
+          pressCell(h, {
+            id: "signing-in",
+            title: "Signing in",
+            chevron: true,
+            onPress: Message.OpenAddress({
+              url: `${snapshot.origin}/account`,
+            }),
+          }),
         pressCell(h, {
           id: "sign-out",
           title: model.signingOut ? "Signing out..." : "Sign out",
@@ -160,68 +213,47 @@ function account(h: H, model: SettingsModel) {
         }),
       ]),
     model.signOutProblem !== null && problem(h, model.signOutProblem),
+    snapshot?.reader?.isOwner === false &&
+      section(h, { id: "deletion" }, [
+        pressCell(h, {
+          id: "delete-account",
+          title: "Delete my account",
+          chevron: true,
+          onPress: Message.OpenPage({ page: "delete" }),
+        }),
+      ]),
   ];
 }
 
-const themes: ReadonlyArray<{
-  readonly name: ThemeName;
-  readonly label: string;
-}> = [
-  { name: "auto", label: "Auto" },
-  { name: "paper", label: "Paper" },
-  { name: "sepia", label: "Sepia" },
-  { name: "snow", label: "Snow" },
-  { name: "dusk", label: "Dusk" },
-  { name: "night", label: "Night" },
-  { name: "ink", label: "Ink" },
-];
-
-function swatch(h: H, name: ThemeName, label: string) {
-  const chosen = currentTheme() === name;
-  const half = (colors: typeof palettes.paper, words: string) =>
-    h.view
-      .style({
-        flex: 1,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: colors.page,
-      })
-      .children(
-        text(h, words, { fontFamily: serif, fontSize: 20 }, colors.ink),
-      );
-  return Pressable(h, {
-    props: { pressedStyle: { opacity: 0.7 } },
-    onPress: Message.SelectTheme({ name }),
-  })
-    .key(name)
-    .prop("testID", `theme-${name}`)
-    .prop("accessible", true)
-    .prop("role", "button")
-    .prop("accessibilityLabel", label)
-    .prop("accessibilityState", { selected: chosen })
-    .style({ width: "22%", gap: 8, alignItems: "stretch" })
-    .children(
-      h.view
-        .style({
-          height: 48,
-          flexDirection: "row",
-          overflow: "hidden",
-          borderRadius: 10,
-          borderWidth: chosen ? 2 : 1,
-          borderColor: chosen ? theme.ink : theme.rule,
-        })
-        .children(
-          ...(name === "auto"
-            ? [half(palettes.paper, "A"), half(palettes.night, "a")]
-            : [half(palettes[name], "Aa")]),
-        ),
-      text(
-        h,
-        label,
-        { ...type.footnote, textAlign: "center" },
-        chosen ? theme.ink : theme.muted,
-      ),
-    );
+function deletion(h: H, model: SettingsModel) {
+  return [
+    section(
+      h,
+      {
+        id: "delete",
+        footer:
+          "This signs you out and starts deleting your library, notes, highlights, keys and connected services. Lyrid also removes your account downloads and ChatGPT connection from this device. Articles you saved only on this device stay here. This can’t be undone.",
+      },
+      [
+        inputCell(h, {
+          label: `Type ${deletionWord} to confirm`,
+          placeholder: `Type ${deletionWord} to confirm`,
+          value: model.deleteDraft,
+          editable: !model.deleting,
+          onInput: (value) => Message.DeleteDraftChanged({ value }),
+        }),
+        pressCell(h, {
+          id: "delete-confirm",
+          title: model.deleting ? "Deleting…" : "Delete my account",
+          danger: true,
+          disabled: model.deleting || model.deleteDraft !== deletionWord,
+          onPress: Message.Delete(),
+        }),
+        model.deleteProblem !== null &&
+          cell(h).children(problem(h, model.deleteProblem)),
+      ],
+    ),
+  ];
 }
 
 function reading(h: H, model: SettingsModel) {
@@ -230,20 +262,7 @@ function reading(h: H, model: SettingsModel) {
   const translations = snapshot?.translations ?? [];
   return [
     trouble(h, model),
-    h.view.style({ gap: 8 }).children(
-      title(h, "Theme", { ...type.headline, paddingHorizontal: 16 }),
-      h.view
-        .style({
-          backgroundColor: theme.surface,
-          borderRadius: 26,
-          padding: 16,
-          flexDirection: "row",
-          flexWrap: "wrap",
-          columnGap: 12,
-          rowGap: 16,
-        })
-        .children(...themes.map(({ name, label }) => swatch(h, name, label))),
-    ),
+    textSettings(h, "settings-reading"),
     bible !== null &&
       section(h, { id: "bible", header: "Bible" }, [
         switchCell(h, {
@@ -298,6 +317,23 @@ function reading(h: H, model: SettingsModel) {
             onSelect: (id) => Message.SelectTranslation({ translation: id }),
           }),
       ]),
+    model.status === "signed_in" &&
+      section(
+        h,
+        {
+          id: "reading-time",
+          footer:
+            "For your goals and stats, share time spent reading and which parts of your articles you read on this device with Lyrid. Your place still syncs when this is off. Turning it off stops future counts.",
+        },
+        [
+          switchCell(h, {
+            label: "Count reading time and pages",
+            checked: model.countReading,
+            disabled: true,
+            onToggle: (enabled) => Message.ToggleCountReading({ enabled }),
+          }),
+        ],
+      ),
   ];
 }
 
@@ -501,28 +537,31 @@ function voices(h: H, model: SettingsModel) {
   );
   return [
     trouble(h, model),
-    catalogue !== null &&
-      section(
-        h,
-        {
-          id: "listen",
-          header: "Listen",
-          footer:
-            "Device voices work offline. An account voice sends text to your chosen service. Listening and preparing text can use provider credit.",
-        },
-        [
-          pressCell(h, {
-            id: "voice",
-            title: "Account voice",
-            value:
-              current === undefined || !current.available
-                ? "Choose"
-                : current.name,
-            chevron: true,
-            onPress: Message.OpenPage({ page: "voice" }),
-          }),
-        ],
-      ),
+    VoiceControls(h, {
+      key: "device-voice",
+      props: {
+        choosing: false,
+        account:
+          catalogue === null
+            ? null
+            : current === undefined || !current.available
+              ? "Choose"
+              : current.name,
+      },
+      onEmit: (event) =>
+        Message.OpenPage({
+          page: event._tag === "DeviceVoices" ? "deviceVoice" : "voice",
+        }),
+    }),
+  ];
+}
+
+function deviceVoice(h: H) {
+  return [
+    VoiceControls(h, {
+      key: "device-voice-choice",
+      props: { choosing: true, account: null },
+    }),
   ];
 }
 
@@ -577,15 +616,10 @@ function voice(h: H, model: SettingsModel) {
 function device(h: H, model: SettingsModel) {
   const quiet = !model.haptics && !model.sound;
   return [
-    section(h, { id: "offline", header: "Offline reading" }, [
-      pressCell(h, {
-        id: "downloads",
-        title: "Downloads",
-        symbol: "arrow.down.circle",
-        chevron: true,
-        onPress: Message.OpenLink({ target: "Downloads" }),
-      }),
-    ]),
+    OfflinePanel(h, {
+      key: `offline-${model.account ?? ""}`,
+      props: { signedIn: model.status === "signed_in" },
+    }),
     section(
       h,
       {
@@ -635,10 +669,22 @@ function about(h: H, model: SettingsModel) {
   return [
     section(h, { id: "support" }, [
       open("support", supportAddress, `mailto:${supportAddress}`),
+      pressCell(h, {
+        id: "lyrid",
+        title: "About Lyrid",
+        chevron: true,
+        onPress: Message.OpenPage({ page: "lyrid" }),
+      }),
     ]),
     section(h, { id: "legal" }, [
       open("privacy", "Privacy policy", `${origin}/privacy`),
       open("terms", "Terms of service", `${origin}/terms`),
+      pressCell(h, {
+        id: "licences",
+        title: "Open source licenses",
+        chevron: true,
+        onPress: Message.OpenPage({ page: "licences" }),
+      }),
       pressCell(h, {
         id: "build",
         title: "Build",
@@ -657,6 +703,22 @@ export const pages = {
   keys,
   voices,
   voice,
+  deviceVoice,
   device,
   about,
+  readers: (h: H, model: SettingsModel) => [
+    model.status === "signed_in" &&
+      ReadersPanel(h, { key: `readers-${model.account ?? ""}`, props: {} }),
+  ],
+  ownerSetup: (h: H, model: SettingsModel) => [
+    model.status === "signed_in" &&
+      model.origin !== null &&
+      OwnerSetupPanel(h, {
+        key: `owner-${model.account ?? ""}`,
+        props: { origin: model.origin },
+      }),
+  ],
+  delete: deletion,
+  lyrid: (h: H, model: SettingsModel) => aboutLyrid(h, model.today),
+  licences,
 };

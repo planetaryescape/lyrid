@@ -55,7 +55,10 @@ function initialModel(): BibleModel {
     ],
     catalogueNotice: null,
     selectedTranslationId: 0,
+    selectedLanguage: "",
     editionQuery: "",
+    askedReference: false,
+    openingEditionId: null,
     testament: "new",
     bookQuery: "",
     selectedBookId: "JHN",
@@ -148,7 +151,30 @@ const BibleView = Native.component({
 }).make({
   init: ($) => $.set(initialModel()).run(StartAccount.make({})),
   update: {
-    Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
+    Back: ($) => {
+      if ($.model.tab === "study" && $.model.activeStudyId !== null) {
+        const next = $.evolve({
+          activeStudyId: null,
+          studyLoading: false,
+          studyProblem: null,
+          studyBundle: null,
+          selectedEvidenceId: null,
+          loadedEvidence: null,
+          evidenceProblem: null,
+          followUpProblem: null,
+        })
+          .run(Command.interrupt(PollStudyDetail))
+          .run(Command.interrupt(PollFollowUps));
+        if ($.model.passage === null) return next;
+        return next
+          .evolve({ studyListLoading: true, studyListProblem: null })
+          .run(LoadStudies.make({ articleId: $.model.passage.articleId }));
+      }
+      if ($.model.tab !== "browse") {
+        return $.evolve({ tab: "browse", readingProblem: null });
+      }
+      return $.run(Router.Back.make().pipe(Command.asNoop));
+    },
     OpenSignIn: ($) =>
       $.run(Router.push(AppRoute, AppRoute.SignIn()).pipe(Command.asNoop)),
     OpenServer: ($) =>
@@ -229,25 +255,137 @@ const BibleView = Native.component({
       }
       return next;
     },
+    MenuChosen: ($, { item }) => {
+      if (
+        item === "browse" ||
+        item === "books" ||
+        item === "read" ||
+        item === "kept" ||
+        item === "study" ||
+        item === "words"
+      ) {
+        const next = $.evolve({ tab: item });
+        if (item === "kept" && !$.model.keptLoading) {
+          return next.evolve({ keptLoading: true, keptProblem: null }).run(
+            LoadKept.make({
+              currentArticleId: $.model.passage?.articleId ?? null,
+            }),
+          );
+        }
+        if (
+          item === "study" &&
+          $.model.passage !== null &&
+          $.model.activeStudyId === null &&
+          !$.model.studyListLoading
+        ) {
+          return next
+            .evolve({ studyListLoading: true, studyListProblem: null })
+            .run(LoadStudies.make({ articleId: $.model.passage.articleId }));
+        }
+        return next;
+      }
+      if (item === "prev-chapter") {
+        if ($.model.passage === null || $.model.readingLoading) return $;
+        const { previous } = adjacentChapters($.model.passage.reference);
+        if (previous === null) return $;
+        return $.evolve({
+          readingLoading: true,
+          readingProblem: null,
+          lastRequestedRef: previous,
+          selectedVerseId: null,
+          keepProblem: null,
+        }).run(
+          OpenPassage.make({
+            reference: previous,
+            translationId: $.model.selectedTranslationId,
+            translationTitle: translationTitleFor(
+              $.model,
+              $.model.selectedTranslationId,
+            ),
+          }),
+        );
+      }
+      if (item === "next-chapter") {
+        if ($.model.passage === null || $.model.readingLoading) return $;
+        const { next } = adjacentChapters($.model.passage.reference);
+        if (next === null) return $;
+        return $.evolve({
+          readingLoading: true,
+          readingProblem: null,
+          lastRequestedRef: next,
+          selectedVerseId: null,
+          keepProblem: null,
+        }).run(
+          OpenPassage.make({
+            reference: next,
+            translationId: $.model.selectedTranslationId,
+            translationTitle: translationTitleFor(
+              $.model,
+              $.model.selectedTranslationId,
+            ),
+          }),
+        );
+      }
+      if (item === "refresh-kept") {
+        if ($.model.keptLoading) return $;
+        return $.evolve({ keptLoading: true, keptProblem: null }).run(
+          LoadKept.make({
+            currentArticleId: $.model.passage?.articleId ?? null,
+          }),
+        );
+      }
+      if (item === "refresh-studies") {
+        if ($.model.passage === null || $.model.studyListLoading) return $;
+        return $.evolve({
+          studyListLoading: true,
+          studyListProblem: null,
+        }).run(LoadStudies.make({ articleId: $.model.passage.articleId }));
+      }
+      if (item.startsWith("edition-")) {
+        const translationId = Number(item.slice("edition-".length));
+        if (!Number.isFinite(translationId) || $.model.readingLoading) return $;
+        if ($.model.passage === null) {
+          return $.evolve({ selectedTranslationId: translationId });
+        }
+        return $.evolve({
+          selectedTranslationId: translationId,
+          readingLoading: true,
+          readingProblem: null,
+          lastRequestedRef: $.model.passage.reference,
+          selectedVerseId: null,
+          keepProblem: null,
+        }).run(
+          OpenPassage.make({
+            reference: $.model.passage.reference,
+            translationId,
+            translationTitle: translationTitleFor($.model, translationId),
+          }),
+        );
+      }
+      return $;
+    },
+    SelectLanguage: ($, { language }) =>
+      $.evolve({ selectedLanguage: language }),
     EditionQueryChanged: ($, { value }) => $.evolve({ editionQuery: value }),
     SelectTranslation: ($, { translationId }) =>
       $.evolve({ selectedTranslationId: translationId }),
-    SelectTestament: ($, { testament }) => $.evolve({ testament }),
-    BookQueryChanged: ($, { value }) => $.evolve({ bookQuery: value }),
-    SelectBook: ($, { bookId }) => $.evolve({ selectedBookId: bookId }),
-    ReferenceInputChanged: ($, { value }) =>
-      $.evolve({ referenceInput: value, referenceProblem: null }),
-    SubmitReference: ($) => {
+    OpenEdition: ($, { translationId }) => {
       if ($.model.readingLoading) return $;
+      if ($.model.referenceInput.trim().length === 0) {
+        return $.evolve({ askedReference: true, referenceProblem: null });
+      }
       const parsed = parseBibleReference($.model.referenceInput);
       if (parsed === null) {
         return $.evolve({
+          askedReference: false,
           referenceProblem:
-            "Type a passage such as John 3, Psalms 23, or Romans 8:1-17.",
+            "Check your passage and connection, or choose another edition.",
         });
       }
       return $.evolve({
-        tab: "read",
+        selectedTranslationId: translationId,
+        openingEditionId: translationId,
+        askedReference: false,
         referenceProblem: null,
         readingLoading: true,
         readingProblem: null,
@@ -257,14 +395,20 @@ const BibleView = Native.component({
       }).run(
         OpenPassage.make({
           reference: parsed.reference,
-          translationId: $.model.selectedTranslationId,
-          translationTitle: translationTitleFor(
-            $.model,
-            $.model.selectedTranslationId,
-          ),
+          translationId,
+          translationTitle: translationTitleFor($.model, translationId),
         }),
       );
     },
+    SelectTestament: ($, { testament }) => $.evolve({ testament }),
+    BookQueryChanged: ($, { value }) => $.evolve({ bookQuery: value }),
+    SelectBook: ($, { bookId }) => $.evolve({ selectedBookId: bookId }),
+    ReferenceInputChanged: ($, { value }) =>
+      $.evolve({
+        referenceInput: value,
+        referenceProblem: null,
+        askedReference: false,
+      }),
     OpenChapter: ($, { reference }) => {
       if ($.model.readingLoading) return $;
       return $.evolve({
@@ -294,6 +438,8 @@ const BibleView = Native.component({
           ? `${passage.bookName} ${firstVerse.label}`
           : $.model.originalRefInput;
       return $.evolve({
+        tab: "read",
+        openingEditionId: null,
         readingLoading: false,
         readingProblem: null,
         passage,
@@ -312,7 +458,11 @@ const BibleView = Native.component({
       });
     },
     PassageFailed: ($, { message }) =>
-      $.evolve({ readingLoading: false, readingProblem: message }),
+      $.evolve({
+        openingEditionId: null,
+        readingLoading: false,
+        readingProblem: message,
+      }),
     RetryPassage: ($) => {
       const ref = $.model.lastRequestedRef ?? $.model.passage?.reference;
       if (ref === undefined || ref === null || $.model.readingLoading) return $;
@@ -672,24 +822,6 @@ const BibleView = Native.component({
         evidenceProblem: null,
         followUpProblem: null,
       }).run(LoadStudyDetail.make({ studyId })),
-    CloseStudy: ($) => {
-      const next = $.evolve({
-        activeStudyId: null,
-        studyLoading: false,
-        studyProblem: null,
-        studyBundle: null,
-        selectedEvidenceId: null,
-        loadedEvidence: null,
-        evidenceProblem: null,
-        followUpProblem: null,
-      })
-        .run(Command.interrupt(PollStudyDetail))
-        .run(Command.interrupt(PollFollowUps));
-      if ($.model.passage === null) return next;
-      return next
-        .evolve({ studyListLoading: true, studyListProblem: null })
-        .run(LoadStudies.make({ articleId: $.model.passage.articleId }));
-    },
     StudyBundleLoaded: ($, { bundle }) => {
       if ($.model.activeStudyId !== bundle.detail.studyId) return $;
       const activeRun = bundle.detail.activeRun;

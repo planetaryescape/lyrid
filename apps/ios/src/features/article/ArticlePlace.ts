@@ -125,3 +125,34 @@ export function sourceName(feed: string | undefined, url: string | null) {
   const host = url ? /^https?:\/\/(?:www\.)?([^/?#:]+)/i.exec(url)?.[1] : null;
   return host ?? null;
 }
+
+export function findArrival(
+  article: LoadedArticle,
+  passage: {
+    readonly quote?: string;
+    readonly unit?: number;
+    readonly paragraph?: number;
+    readonly note?: string;
+  },
+) {
+  if (passage.unit !== undefined && passage.unit !== article.unitIndex)
+    return null;
+  const note = article.notes.find((item) => item._id === passage.note);
+  const quote = (passage.quote || note?.selectedText || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+  const holds = (block: TextBlock) =>
+    quote === undefined || block.text.includes(quote);
+  const blocks = textBlocks(article);
+  const block =
+    blocks.find((item) => item.index === passage.paragraph && holds(item)) ??
+    (quote === undefined ? undefined : blocks.find(holds));
+  return block === undefined
+    ? null
+    : {
+        row: article.blocks.indexOf(block) + 1,
+        index: block.index,
+        note: note !== undefined,
+      };
+}

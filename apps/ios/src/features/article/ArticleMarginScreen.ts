@@ -16,6 +16,7 @@ import {
   topBar,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
+import { noteHtml } from "../notes/noteMarkup";
 import { serif, type } from "../../ui/type";
 import {
   ArticleHeader,
@@ -23,7 +24,6 @@ import {
   annotationPlace,
   fetchArticleHeaders,
   marginKindInfo,
-  plainToHtml,
 } from "../notes/noteText";
 import {
   editorSheet,
@@ -361,7 +361,7 @@ class CreateMarginNote extends Command.Service<CreateMarginNote>()(
                 annotationId: annotationId ?? undefined,
                 unitIndex: unitIndex ?? undefined,
                 clientKey,
-                content: plainToHtml(contentPlain),
+                content: noteHtml(contentPlain),
                 contentPlain,
               },
               Schema.String,

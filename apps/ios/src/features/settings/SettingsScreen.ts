@@ -10,8 +10,10 @@ import { Command, Component, Router } from "effect/ui";
 import { AccountStatus } from "../../account/AccountApi";
 import { watchActiveAccount } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
-import { loading, problem, screen, topBar } from "../../ui/pieces";
-import { SetTheme, ThemeName, themeChanges } from "../../ui/theme";
+import { loading, problem, topBar, edgeScreen } from "../../ui/pieces";
+import { ThemeName, themeChanges } from "../../ui/theme";
+import { DeleteAccount, deletionWord } from "./accountDeletion";
+import { showerSentence } from "./aboutViews";
 import { formScroll } from "./rows";
 import {
   ConnectProvider,
@@ -30,7 +32,7 @@ import {
   RetryableSetting,
   SettingsSnapshot,
 } from "./settingsModel";
-import { isCouncilActive, pages, pageTitles } from "./settingsPages";
+import { pages, pageTitles } from "./settingsPages";
 
 function routeFor(target: typeof LinkTarget.Type) {
   switch (target) {
@@ -49,6 +51,13 @@ function routeFor(target: typeof LinkTarget.Type) {
 
 const pageRoot: Page = "root";
 
+const headedPages: ReadonlyArray<Page> = [
+  "account",
+  "reading",
+  "voices",
+  "device",
+];
+
 const parents: Readonly<Record<Page, Page>> = {
   root: "root",
   account: "root",
@@ -57,8 +66,14 @@ const parents: Readonly<Record<Page, Page>> = {
   keys: "services",
   voices: "root",
   voice: "voices",
+  deviceVoice: "voices",
   device: "root",
   about: "root",
+  readers: "root",
+  ownerSetup: "root",
+  delete: "account",
+  lyrid: "about",
+  licences: "about",
 };
 
 function ask(options: {
@@ -102,6 +117,10 @@ const emptyAccount = {
   providerDrafts: emptyDrafts,
   providerBusy: null,
   providerProblem: null,
+  countReading: false,
+  deleteDraft: "",
+  deleting: false,
+  deleteProblem: null,
 };
 
 const SettingsView = Native.component({
@@ -140,6 +159,11 @@ const SettingsView = Native.component({
     sound: Schema.Boolean,
     feedbackTested: Schema.Boolean,
     reduceMotion: Schema.Boolean,
+    countReading: Schema.Boolean,
+    deleteDraft: Schema.String,
+    deleting: Schema.Boolean,
+    deleteProblem: Schema.NullOr(Schema.String),
+    today: Schema.String,
   }),
   message: Message,
   restore: false,
@@ -159,6 +183,7 @@ const SettingsView = Native.component({
       sound: false,
       feedbackTested: false,
       reduceMotion: false,
+      today: showerSentence(new Date()),
     }).run(Start.make({})),
   onPropsChange: (props, previous) =>
     props.active && !previous.active ? Message.Recheck() : undefined,
@@ -176,19 +201,22 @@ const SettingsView = Native.component({
       if ($.model.page === "root") {
         return $.run(Router.Back.make().pipe(Command.asNoop));
       }
-      return $.evolve({
+      const next = $.evolve({
         page: parents[$.model.page],
         providerDrafts: emptyDrafts,
         providerProblem: null,
+        deleteDraft: "",
+        deleteProblem: null,
       });
+      return $.model.page === "ownerSetup"
+        ? next.run(LoadSettings.make({}))
+        : next;
     },
     OpenPage: ($, { page }) => $.evolve({ page }),
     OpenLink: ($, { target }) =>
       $.run(Router.push(AppRoute, routeFor(target)).pipe(Command.asNoop)),
     OpenAddress: ($, { url }) =>
       $.run(Linking.Open.make({ url }).pipe(Command.asNoop)),
-    SelectTheme: ($, { name }) =>
-      $.run(SetTheme.make({ name }).pipe(Command.asNoop)),
     Themed: ($, { name }) => $.evolve({ theme: name }),
     Started: ($, { status, account, origin }) => {
       const kept =
@@ -523,6 +551,30 @@ const SettingsView = Native.component({
       snapshot.account === $.model.account
         ? $.evolve({ providerBusy: null, providerProblem: null, snapshot })
         : $,
+    ToggleCountReading: ($, { enabled }) => $.evolve({ countReading: enabled }),
+    DeleteDraftChanged: ($, { value }) => $.evolve({ deleteDraft: value }),
+    Delete: ($) =>
+      $.model.deleting || $.model.deleteDraft !== deletionWord
+        ? $
+        : $.evolve({ deleting: true, deleteProblem: null }).run(
+            DeleteAccount.make({
+              account: $.model.account,
+              confirmation: $.model.deleteDraft,
+            }),
+          ),
+    Deleted: ($, { removed }) =>
+      $.evolve({
+        ...emptyAccount,
+        page: "account",
+        status: "signed_out",
+        account: null,
+        loading: false,
+        signedOutNotice: removed
+          ? "Your account is being deleted."
+          : "Your account is being deleted. Some data from it remains on this device. Lyrid will try again next time you open the app.",
+      }),
+    DeleteFailed: ($, { message }) =>
+      $.evolve({ deleting: false, deleteProblem: message }),
     ToggleHaptics: ($, { enabled }) =>
       $.evolve({ haptics: enabled, feedbackTested: false }),
     ToggleSound: ($, { enabled }) =>
@@ -540,14 +592,14 @@ const SettingsView = Native.component({
       $.evolve({ reduceMotion: enabled }),
   },
   view: (h, model) =>
-    screen(h).children(
+    edgeScreen(h).children(
       topBar(h, {
         title: pageTitles[model.page],
         ...(h.props.canGoBack || model.page !== "root"
           ? { back: Message.Back() }
           : {}),
       }),
-      formScroll(h)
+      formScroll(h, headedPages.includes(model.page))
         .key(model.page)
         .children(
           model.settingProblem !== null &&
@@ -576,5 +628,6 @@ export const SettingsScreen = Component.provide(
     SaveSetting.layer,
     ConnectProvider.layer,
     RemoveProvider.layer,
+    DeleteAccount.layer,
   ),
 );

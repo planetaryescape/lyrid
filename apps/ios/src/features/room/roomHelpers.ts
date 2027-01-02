@@ -19,24 +19,16 @@ const PERIOD_DAYS: Record<RoomPeriod, number> = {
   "90days": 90,
 };
 
-const PERIOD_INDEX: Record<RoomPeriod, number> = {
-  month: 0,
-  "30days": 1,
-  "90days": 2,
-};
-
-const PERIOD_WINDOWS: Record<RoomPeriod, string> = {
-  month: "this month",
-  "30days": "in the last 30 days",
-  "90days": "in the last 90 days",
+const PERIOD_LABELS: Record<RoomPeriod, string> = {
+  month: "This month",
+  "30days": "Last 30 days",
+  "90days": "Last 90 days",
 };
 
 export const periodDays = (period: RoomPeriod): number => PERIOD_DAYS[period];
 
-export const periodIndex = (period: RoomPeriod): number => PERIOD_INDEX[period];
-
-export const periodFromIndex = (index: number): RoomPeriod =>
-  ROOM_PERIODS[index]?.value ?? "month";
+export const periodLabel = (period: RoomPeriod): string =>
+  PERIOD_LABELS[period];
 
 export interface RoomDate {
   readonly today: string;
@@ -119,65 +111,6 @@ export function daysInPeriod(
   return result;
 }
 
-export interface PageDayRecord {
-  readonly day: string;
-  readonly creditedWords: number;
-  readonly goalWords: number | null;
-}
-
-export interface StreakSummary {
-  readonly readingStreak: number;
-  readonly goalStreak: number;
-  readonly activeDays: number;
-  readonly goalDays: number;
-}
-
-export function computeStreaks(
-  today: string,
-  history: ReadonlyArray<PageDayRecord>,
-): StreakSummary {
-  const byDay = new Map<string, PageDayRecord>();
-  let activeDays = 0;
-  let goalDays = 0;
-  for (const entry of history) {
-    byDay.set(entry.day, entry);
-    if (entry.creditedWords > 0) activeDays++;
-    if (
-      entry.goalWords !== null &&
-      entry.goalWords > 0 &&
-      entry.creditedWords >= entry.goalWords
-    ) {
-      goalDays++;
-    }
-  }
-  const hasRead = (day: string): boolean => {
-    const entry = byDay.get(day);
-    return entry !== undefined && entry.creditedWords > 0;
-  };
-  const reachedGoal = (day: string): boolean => {
-    const entry = byDay.get(day);
-    return (
-      entry !== undefined &&
-      entry.goalWords !== null &&
-      entry.goalWords > 0 &&
-      entry.creditedWords >= entry.goalWords
-    );
-  };
-  let readingStreak = 0;
-  let cursor = hasRead(today) ? today : shiftDay(today, -1);
-  for (let i = 0; i < 90 && hasRead(cursor); i++) {
-    readingStreak++;
-    cursor = shiftDay(cursor, -1);
-  }
-  let goalStreak = 0;
-  let goalCursor = reachedGoal(today) ? today : shiftDay(today, -1);
-  for (let i = 0; i < 90 && reachedGoal(goalCursor); i++) {
-    goalStreak++;
-    goalCursor = shiftDay(goalCursor, -1);
-  }
-  return { readingStreak, goalStreak, activeDays, goalDays };
-}
-
 export function formatDayLabel(day: string, includeYear: boolean): string {
   const ms = Date.parse(`${day}T12:00:00Z`);
   if (!Number.isFinite(ms)) return day;
@@ -206,26 +139,143 @@ export function formatTimestampDate(ms: number): string {
   }
 }
 
+const WEEKDAY_NAMES: ReadonlyArray<string> = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
+
+const DAY_PARTS: ReadonlyArray<{
+  readonly when: string;
+  readonly noun: string;
+}> = [
+  { when: "late at night", noun: "nights" },
+  { when: "before 9 a.m.", noun: "early mornings" },
+  { when: "in the morning", noun: "mornings" },
+  { when: "in the afternoon", noun: "afternoons" },
+  { when: "in the evening", noun: "evenings" },
+];
+
+function partOfDay(hour: number): number {
+  if (hour >= 5 && hour < 9) return 1;
+  if (hour >= 9 && hour < 12) return 2;
+  if (hour >= 12 && hour < 18) return 3;
+  if (hour >= 18 && hour < 22) return 4;
+  return 0;
+}
+
+function topIndex(values: ReadonlyArray<number>): number {
+  let best = 0;
+  for (let i = 1; i < values.length; i++) {
+    if ((values[i] ?? 0) > (values[best] ?? 0)) best = i;
+  }
+  return best;
+}
+
+function mostSlot(
+  slots: ReadonlyArray<number>,
+  atLeast: number,
+): string | null {
+  const total = slots.reduce((sum, value) => sum + value, 0);
+  if (total < atLeast || total <= 0) return null;
+  const cells = new Array<number>(WEEKDAY_NAMES.length * DAY_PARTS.length).fill(
+    0,
+  );
+  const spread = new Array<number>(DAY_PARTS.length).fill(0);
+  const limit = Math.min(slots.length, 168);
+  for (let slot = 0; slot < limit; slot++) {
+    const value = slots[slot] ?? 0;
+    const part = partOfDay(slot % 24);
+    const cellIdx = Math.floor(slot / 24) * DAY_PARTS.length + part;
+    cells[cellIdx] = (cells[cellIdx] ?? 0) + value;
+    spread[part] = (spread[part] ?? 0) + value;
+  }
+  const cell = topIndex(cells);
+  if ((cells[cell] ?? 0) / total >= 0.4) {
+    const weekday = WEEKDAY_NAMES[Math.floor(cell / DAY_PARTS.length)] ?? "";
+    const noun = DAY_PARTS[cell % DAY_PARTS.length]?.noun ?? "";
+    return `on ${weekday} ${noun}`;
+  }
+  const best = topIndex(spread);
+  if ((spread[best] ?? 0) / total >= 0.4) {
+    return DAY_PARTS[best]?.when ?? null;
+  }
+  return null;
+}
+
 export function formatActiveDuration(activeTimeMs: number): string {
-  const totalMinutes = Math.round(activeTimeMs / 60_000);
-  if (totalMinutes < 1 && activeTimeMs > 0) return "less than a minute";
-  if (totalMinutes < 60) return plural(totalMinutes, "minute");
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (minutes === 0) return plural(hours, "hour");
-  return `${plural(hours, "hour")} ${plural(minutes, "minute")}`;
+  const minutes = Math.round(activeTimeMs / 60_000);
+  if (minutes < 60) return plural(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 10) return plural(Math.round(minutes / 60), "hour");
+  const rem = minutes % 60;
+  if (rem >= 45) return plural(hours + 1, "hour");
+  if (rem >= 15) return `${plural(hours, "hour")} 30 minutes`;
+  return plural(hours, "hour");
 }
 
 export function formatReadingSummary(
   activeTimeMs: number,
   readingDays: number,
   period: RoomPeriod,
+  slots?: {
+    readonly heat: ReadonlyArray<number>;
+    readonly shortSlots: ReadonlyArray<number>;
+    readonly longSlots: ReadonlyArray<number>;
+  },
 ): string {
-  const windowLabel = PERIOD_WINDOWS[period];
-  if (activeTimeMs <= 0 && readingDays <= 0) {
-    return `No reading recorded ${windowLabel} yet.`;
+  if (activeTimeMs < 60_000 || readingDays <= 0) {
+    return period === "month"
+      ? "No reading yet this month."
+      : `No reading yet in the last ${periodDays(period)} days.`;
   }
-  return `You read for ${formatActiveDuration(activeTimeMs)} across ${plural(readingDays, "day")} ${windowLabel}.`;
+  const start =
+    period === "month"
+      ? "This month"
+      : `In the last ${periodDays(period)} days`;
+  const base = `${start} you read for ${formatActiveDuration(activeTimeMs)} over ${plural(readingDays, "day")}`;
+  if (slots === undefined) return `${base}.`;
+  const shortMost = mostSlot(slots.shortSlots, 3);
+  const longMost = mostSlot(slots.longSlots, 3);
+  if (shortMost !== null && longMost !== null) {
+    return `${base}, mostly short reads ${shortMost} and long ones ${longMost}.`;
+  }
+  if (shortMost !== null) {
+    return `${base}, mostly short reads ${shortMost}.`;
+  }
+  if (longMost !== null) {
+    return `${base}, with long reads mostly ${longMost}.`;
+  }
+  const heatMost = mostSlot(slots.heat, 1);
+  return heatMost !== null ? `${base}, mostly ${heatMost}.` : `${base}.`;
+}
+
+export function splitSummary(split: {
+  readonly short: number;
+  readonly middle: number;
+  readonly long: number;
+}): {
+  readonly total: number;
+  readonly shortPct: number;
+  readonly longPct: number;
+  readonly text: string;
+} {
+  const total = split.short + split.middle + split.long;
+  if (total <= 0) {
+    return { total: 0, shortPct: 0, longPct: 0, text: "No reads" };
+  }
+  const shortPct = Math.round((split.short / total) * 100);
+  const longPct = Math.round((split.long / total) * 100);
+  return {
+    total,
+    shortPct,
+    longPct,
+    text: `${shortPct}% short · ${longPct}% long · ${plural(total, "read")}`,
+  };
 }
 
 const EDGE_PUNCTUATION =

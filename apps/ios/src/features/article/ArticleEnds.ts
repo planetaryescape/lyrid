@@ -1,16 +1,9 @@
 import type { Native } from "@effect/ui-native";
 import { Pressable } from "@effect/ui-native/kit";
-import {
-  filledButton,
-  hairline,
-  problem,
-  quietButton,
-  text,
-  textButton,
-  title,
-} from "../../ui/pieces";
+import { hairline, problem, text, textButton, title } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
+import { type ClosingState, closingSection } from "./ArticleClosing";
 import type { LoadedArticle } from "./ArticleData";
 import { Message } from "./ArticleMessage";
 import { action } from "./ArticlePanel";
@@ -136,25 +129,18 @@ export function articleFoot(
   h: Native.H<Message>,
   options: {
     readonly article: LoadedArticle;
+    readonly closing: ClosingState;
     readonly busy: boolean;
     readonly problem: string | null;
   },
 ) {
   const { article, busy } = options;
-  return h.view.style({ gap: 18, paddingVertical: 24 }).children(
-    hairline(h),
+  return h.view.style({ gap: 18, paddingBottom: 24 }).children(
     !article.offline &&
-      title(h, "Before you go", { ...type.title2, fontWeight: "600" }),
-    !article.offline &&
-      quietButton(h, {
-        label: "Reflect",
-        onPress: Message.Go({ to: "reflect" }),
-      }),
-    !article.offline &&
-      filledButton(h, {
-        label: article.finished ? "Mark unread" : "Done",
-        disabled: busy,
-        onPress: Message.ToggleDone(),
+      closingSection(h, {
+        closing: options.closing,
+        finished: article.finished,
+        busy,
       }),
     options.problem !== null && problem(h, options.problem),
     bookFoot(h, article),

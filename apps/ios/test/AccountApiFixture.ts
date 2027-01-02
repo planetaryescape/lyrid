@@ -19,6 +19,9 @@ export const desk = Locator.text("How much time do you have?");
 
 const unusedDownloadsLayer = Layer.succeed(Downloads, {
   shelf: Effect.die("Unexpected download list"),
+  owner: Effect.die("Unexpected download owner"),
+  forget: () => Effect.die("Unexpected download cleanup"),
+  markDeleted: () => Effect.die("Unexpected deleted account"),
   unlock: Effect.die("Unexpected unlock"),
   read: () => Effect.die("Unexpected download read"),
   keep: () => Effect.die("Unexpected download"),

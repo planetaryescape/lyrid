@@ -1,3 +1,4 @@
+import { Native } from "@effect/ui-native";
 import {
   Context,
   Effect,
@@ -14,11 +15,15 @@ import { SessionHandle } from "../auth/AuthModels";
 import { DeviceOwnerAuthentication } from "../auth/AuthSession";
 import { OfflineReaderStore } from "../auth/NativeOfflineReaderStore";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
-import { ServerOrigin, sessionContainerKey } from "../discovery/ServerOrigin";
+import {
+  DEFAULT_SERVER_ORIGIN,
+  ServerOrigin,
+  sessionContainerKey,
+} from "../discovery/ServerOrigin";
 import { articleBlocks } from "../features/article/ArticleContent";
 import { Bootstrap, uuid } from "../features/article/ArticleSource";
 import type { ReaderId } from "../identity/ReaderModels";
-import { type LocalAccountKey, localAccountKey } from "../library/AccountKey";
+import { LocalAccountKey, localAccountKey } from "../library/AccountKey";
 import {
   type AccountCopy,
   ReadingLibrary,
@@ -65,20 +70,39 @@ export class Downloads extends Context.Service<
   Downloads,
   {
     readonly shelf: Effect.Effect<DownloadShelf, DownloadError>;
+    /** The signed-in or saved reader's local key. */
+    readonly owner: Effect.Effect<
+      Option.Option<LocalAccountKey>,
+      DownloadError
+    >;
+    /** Records a deleted account so `forget` is retried at the next launch. */
+    readonly markDeleted: (key: LocalAccountKey) => Effect.Effect<void>;
+    /** Removes one account's downloads, unsent notes and saved reader. */
+    readonly forget: (
+      key: LocalAccountKey,
+    ) => Effect.Effect<void, DownloadError>;
     readonly unlock: Effect.Effect<void, DownloadError>;
     readonly read: (
       articleId: string,
       unitIndex: number | null,
     ) => Effect.Effect<DownloadedRead, DownloadError>;
     readonly keep: (articleId: string) => Effect.Effect<void, DownloadError>;
-    readonly remove: (articleId: string) => Effect.Effect<void, DownloadError>;
+    /** `deleted` also drops unsent notes, for an article gone from the account. */
+    readonly remove: (
+      articleId: string,
+      deleted?: boolean,
+    ) => Effect.Effect<void, DownloadError>;
     /** Unsent notes by `${unit}:${paragraph}`, empty while downloads are locked. */
     readonly drafts: (
       articleId: string,
-    ) => Effect.Effect<Record<string, string>, DownloadError>;
+    ) => Effect.Effect<
+      Record<string, { words: string; clientKey: string }>,
+      DownloadError
+    >;
     readonly keepDraft: (
       place: DraftPlace,
       words: string,
+      clientKey?: string,
     ) => Effect.Effect<void, DownloadError>;
   }
 >()("@lyrid/ios/Downloads") {}
@@ -106,6 +130,16 @@ const interrupted = new DownloadError({
 
 const decodeOrigin = Schema.decodeUnknownOption(ServerOrigin);
 
+const DELETED = "lyridDeletedAccounts";
+const isSettings = Schema.is(
+  Schema.Struct({ getConstants: Schema.Any, setValues: Schema.Any }),
+);
+const decodeDeleted = Schema.decodeUnknownOption(
+  Schema.Struct({
+    settings: Schema.Struct({ [DELETED]: Schema.Array(LocalAccountKey) }),
+  }),
+);
+
 const remoteId = (articleId: string, unitIndex: number | null) =>
   unitIndex === null ? articleId : `${articleId}?unit=${unitIndex}`;
 
@@ -128,6 +162,32 @@ export const DownloadsLive = Layer.effect(
     const unlocked = yield* Ref.make<LocalAccountKey | null>(null);
     const active = yield* Ref.make<LocalAccountKey | null>(null);
     const lock = yield* Semaphore.make(1);
+    const found: unknown = (yield* Native.Device).module("SettingsManager");
+    const settings = isSettings(found) ? found : undefined;
+    const deleted = yield* Ref.make(
+      Option.match(
+        decodeDeleted(
+          typeof settings?.getConstants === "function"
+            ? settings.getConstants()
+            : undefined,
+        ),
+        {
+          onNone: (): ReadonlyArray<LocalAccountKey> => [],
+          onSome: (stored) => stored.settings[DELETED],
+        },
+      ),
+    );
+    const saveDeleted = (
+      change: (
+        keys: ReadonlyArray<LocalAccountKey>,
+      ) => ReadonlyArray<LocalAccountKey>,
+    ) =>
+      Ref.updateAndGet(deleted, change).pipe(
+        Effect.map((keys) => {
+          if (typeof settings?.setValues === "function")
+            settings.setValues({ [DELETED]: keys });
+        }),
+      );
 
     const keyFor = (
       origin: ServerOrigin,
@@ -248,7 +308,48 @@ export const DownloadsLive = Layer.effect(
         : yield* noText;
     });
 
+    const forget = (key: LocalAccountKey) =>
+      lock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* library
+            .forgetAccount(key)
+            .pipe(Effect.mapError(() => storageFailed));
+          const origin = key.includes("|")
+            ? decodeOrigin(key.slice(0, key.indexOf("|")))
+            : decodeOrigin(DEFAULT_SERVER_ORIGIN);
+          if (
+            Option.isSome(origin) &&
+            Option.exists(
+              yield* saved(origin.value),
+              (held) => held.key === key,
+            )
+          ) {
+            yield* readers
+              .clearOfflineReader(
+                SessionHandle.make(sessionContainerKey(origin.value)),
+              )
+              .pipe(Effect.mapError(() => storageFailed));
+          }
+          yield* Ref.update(unlocked, (open) => (open === key ? null : open));
+          yield* saveDeleted((keys) => keys.filter((item) => item !== key));
+        }),
+      );
+
+    yield* Effect.forEach(yield* Ref.get(deleted), (key) =>
+      Effect.ignore(forget(key)),
+    ).pipe(Effect.forkScoped);
+
     return Downloads.of({
+      owner: Effect.map(
+        identity,
+        Option.map(({ key }) => key),
+      ),
+
+      markDeleted: (key) =>
+        saveDeleted((keys) => [...keys.filter((item) => item !== key), key]),
+
+      forget,
+
       shelf: Effect.gen(function* () {
         const open = yield* access;
         if (open._tag !== "Open") return open;
@@ -327,9 +428,26 @@ export const DownloadsLive = Layer.effect(
         yield* inAccount(key, library.keepAccountCopies(key, articleId, found));
       }),
 
-      remove: Effect.fnUntraced(function* (articleId) {
+      remove: Effect.fnUntraced(function* (articleId, deleted) {
         const open = yield* access;
         if (open._tag !== "Open") return yield* unlockFailed;
+        if (deleted === true) {
+          for (const copy of yield* copies(open.key)) {
+            if (splitRemoteId(copy.remoteID).articleId !== articleId) continue;
+            for (const paragraph of Object.keys(copy.notes)) {
+              yield* inAccount(
+                open.key,
+                library.keepAccountDraft(open.key, {
+                  id: newStoryId(),
+                  remoteID: copy.remoteID,
+                  paragraphIndex: Number(paragraph),
+                  words: "",
+                  clientKey: "",
+                }),
+              );
+            }
+          }
+        }
         yield* inAccount(
           open.key,
           library.keepAccountCopies(open.key, articleId, []),
@@ -338,19 +456,22 @@ export const DownloadsLive = Layer.effect(
 
       drafts: Effect.fnUntraced(function* (articleId) {
         const open = yield* access;
-        const drafts: Record<string, string> = {};
+        const drafts: Record<string, { words: string; clientKey: string }> = {};
         if (open._tag !== "Open") return drafts;
         for (const copy of yield* copies(open.key)) {
           const part = splitRemoteId(copy.remoteID);
           if (part.articleId !== articleId) continue;
           for (const [paragraph, words] of Object.entries(copy.notes)) {
-            drafts[`${part.unitIndex ?? 0}:${paragraph}`] = words;
+            drafts[`${part.unitIndex ?? 0}:${paragraph}`] = {
+              words,
+              clientKey: copy.noteKeys?.[Number(paragraph)] ?? "",
+            };
           }
         }
         return drafts;
       }),
 
-      keepDraft: Effect.fnUntraced(function* (place, words) {
+      keepDraft: Effect.fnUntraced(function* (place, words, clientKey = "") {
         const current = yield* identity;
         if (Option.isNone(current)) return yield* signInFirst;
         const { key } = current.value;
@@ -361,6 +482,7 @@ export const DownloadsLive = Layer.effect(
             remoteID: remoteId(place.articleId, place.unitIndex),
             paragraphIndex: place.paragraphIndex,
             words,
+            clientKey,
           }),
         );
       }),

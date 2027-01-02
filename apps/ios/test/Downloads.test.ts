@@ -1,5 +1,8 @@
+import { Native } from "@effect/ui-native";
+import { TestDevice } from "@effect/ui-native/testing";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { AccountSessionHost } from "../src/app/AccountSessionHost";
 import { type AuthState, OfflineReaderSnapshot } from "../src/auth/AuthModels";
@@ -20,6 +23,7 @@ import {
   ReadingLibrary,
   ReadingLibraryLive,
 } from "../src/library/ReadingLibrary";
+import { StoryId } from "../src/story/SwiftPrimitives";
 
 const FIRST_SERVER = "https://one.example.test";
 const SECOND_SERVER = "https://two.example.test";
@@ -98,7 +102,10 @@ function makeDevice() {
         );
       }),
     writeOfflineReader: () => Effect.die("Unexpected reader write"),
-    clearOfflineReader: () => Effect.die("Unexpected reader clear"),
+    clearOfflineReader: () =>
+      Effect.sync(() => {
+        device.reader = null;
+      }),
   });
 
   const host = Layer.effect(
@@ -134,6 +141,22 @@ function makeDevice() {
     ),
   );
 
+  const stored: Record<string, unknown> = {};
+  const native = Layer.effect(
+    Native.Device,
+    Effect.map(Native.Device, (base): Native.Device => ({
+      ...base,
+      module: (name) =>
+        name === "SettingsManager"
+          ? {
+              getConstants: () => ({ settings: { ...stored } }),
+              setValues: (values: Record<string, unknown>) =>
+                Object.assign(stored, values),
+            }
+          : base.module(name),
+    })),
+  ).pipe(Layer.provide(TestDevice.layer("ios")));
+
   let signedIn = true;
   const signedInState = (origin: string, reader: string | null) =>
     stateFor(origin, reader, signedIn);
@@ -141,6 +164,7 @@ function makeDevice() {
   const layer = DownloadsLive.pipe(
     Layer.provideMerge(ReadingLibraryLive.pipe(Layer.provide(persistence))),
     Layer.provide([
+      native,
       api,
       host,
       readers,
@@ -192,6 +216,88 @@ const titles = Effect.gen(function* () {
 });
 
 describe("Downloads", () => {
+  it.effect("forgets one account and keeps the others and the guest", () => {
+    const { device, layer, rows } = makeDevice();
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      const library = yield* ReadingLibrary;
+      yield* library.add(StoryId.make("11111111-1111-4111-8111-111111111111"), {
+        title: "Guest piece",
+        paragraphs: ["Mine."],
+      });
+      const place = { articleId: "ferry", unitIndex: null, paragraphIndex: 0 };
+      yield* downloads.keep("ferry");
+      yield* downloads.keepDraft(place, "words from a");
+      const first = Option.getOrThrow(yield* downloads.owner);
+      device.reader = "reader-b";
+      yield* downloads.keep("ferry");
+      yield* downloads.keepDraft(place, "words from b");
+
+      yield* downloads.forget(first);
+
+      expect(yield* titles).toEqual(["Ferry"]);
+      expect(yield* downloads.drafts("ferry")).toEqual({
+        "0:0": { words: "words from b", clientKey: "" },
+      });
+      device.reader = "reader-a";
+      expect(yield* titles).toEqual([]);
+      expect(yield* downloads.drafts("ferry")).toEqual({});
+      const stored = [...rows.values()]
+        .map((row) => new TextDecoder().decode(row.body))
+        .join();
+      expect(stored).not.toContain("words from a");
+      const guest = yield* library.reload;
+      expect(guest.stories.map((story) => story.title)).toEqual([
+        "Guest piece",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps a draft's key, and drops both for a deleted article", () => {
+    const { layer } = makeDevice();
+    const place = { articleId: "ferry", unitIndex: null, paragraphIndex: 0 };
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      yield* downloads.keep("ferry");
+      yield* downloads.keepDraft(place, "Remember this", "key-1");
+      expect(yield* downloads.drafts("ferry")).toEqual({
+        "0:0": { words: "Remember this", clientKey: "key-1" },
+      });
+      yield* downloads.remove("ferry", true);
+      expect(yield* downloads.drafts("ferry")).toEqual({});
+      expect(yield* titles).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "finishes an interrupted account cleanup at the next launch",
+    () => {
+      const { device, layer } = makeDevice();
+      const place = { articleId: "ferry", unitIndex: null, paragraphIndex: 0 };
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const downloads = yield* Downloads;
+          yield* downloads.keep("ferry");
+          yield* downloads.keepDraft(place, "words from a");
+          yield* downloads.markDeleted(
+            Option.getOrThrow(yield* downloads.owner),
+          );
+          device.reader = "reader-b";
+          yield* downloads.keep("ferry");
+        }).pipe(Effect.provide(layer));
+
+        yield* Effect.gen(function* () {
+          yield* TestClock.adjust(0);
+          expect(yield* titles).toEqual(["Ferry"]);
+          expect(device.reader).toBe("reader-b");
+          device.reader = "reader-a";
+          expect(yield* titles).toEqual([]);
+          expect(yield* (yield* Downloads).drafts("ferry")).toEqual({});
+        }).pipe(Effect.provide(layer));
+      });
+    },
+  );
+
   it.effect("shows a download only to its reader on its server", () => {
     const { device, layer } = makeDevice();
     return Effect.gen(function* () {
@@ -286,7 +392,7 @@ describe("Downloads", () => {
       yield* downloads.remove("ferry");
       expect(yield* titles).toEqual([]);
       expect(yield* downloads.drafts("ferry")).toEqual({
-        "0:0": "Remember this",
+        "0:0": { words: "Remember this", clientKey: "" },
       });
 
       device.reader = "reader-b";

@@ -4,17 +4,20 @@ import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  hairline,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  symbol,
+  text,
+  textButton,
+  title,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
 
 const RATINGS: ReadonlyArray<string> = [
   "Not for me",
@@ -290,16 +293,24 @@ class ToggleArticleFinished extends Command.Service<ToggleArticleFinished>()(
 function promptBlock<M>(
   h: Native.H<M>,
   label: string,
-  text: string | undefined,
-  fallback: string,
+  remark: string | undefined,
+  question: string,
 ) {
   return h.view
     .style({ gap: 4 })
-    .children(caption(h, label), body(h, text ?? fallback));
+    .children(
+      text(h, label, { fontSize: 12, fontWeight: "600" }, theme.muted),
+      text(
+        h,
+        remark ?? question,
+        { fontFamily: serif, fontSize: 16, lineHeight: 22 },
+        theme.muted,
+      ),
+    );
 }
 
 function finishLabel(toggling: boolean, finished: boolean): string {
-  if (toggling) return "Updating...";
+  if (toggling) return "Updating…";
   return finished ? "Mark unread" : "Done";
 }
 
@@ -370,9 +381,9 @@ const ArticleReflectView = Native.component({
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, loadProblem: message }),
-    ResponseChanged: ($, { text }) =>
+    ResponseChanged: ($, { text: value }) =>
       $.evolve({
-        responseDraft: text,
+        responseDraft: value,
         responseSaved: false,
         responseProblem: null,
       }),
@@ -440,9 +451,9 @@ const ArticleReflectView = Native.component({
         }),
       );
     },
-    NoteChanged: ($, { text }) =>
+    NoteChanged: ($, { text: value }) =>
       $.evolve({
-        noteDraft: text,
+        noteDraft: value,
         impressionSaved: false,
         impressionProblem: null,
       }),
@@ -499,29 +510,44 @@ const ArticleReflectView = Native.component({
     ];
     const ratingLabel =
       model.rating !== null ? RATINGS[model.rating - 1] : undefined;
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Reflect"),
-        model.articleTitle !== null && caption(h, model.articleTitle),
-        model.loading && caption(h, "Loading reflection..."),
+    const finished = model.finishedAt !== null;
+    const sectionHeadingStyle: Native.TextStyle = {
+      fontFamily: serif,
+      fontSize: 22,
+      fontWeight: "600",
+    };
+
+    return screen(h).children(
+      topBar(h, {
+        title: "Reflect",
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+      }),
+      screenScroll(h, { gap: 34 }).children(
+        model.loading && loading(h, "Loading reflection…"),
         model.loadProblem !== null &&
-          h.view
-            .style({ gap: 8 })
-            .children(
-              alert(h, model.loadProblem),
-              button(h, "Try again", Message.Load()),
-            ),
+          problem(h, model.loadProblem, { onPress: Message.Load() }),
         !model.loading &&
           model.loadProblem === null &&
           model.articleTitle === null &&
-          caption(h, "This article is no longer in your library."),
+          emptyState(h, {
+            symbol: "doc.text",
+            title: "This article is no longer in your library.",
+          }),
         !model.loading &&
           model.loadProblem === null &&
           model.articleTitle !== null &&
-          h.view.style({ gap: 24 }).children(
-            h.view.style({ gap: 14 }).children(
-              section(h, "Before you go"),
+          h.view.style({ gap: 34, paddingVertical: 12 }).children(
+            h.view
+              .style({ gap: 10 })
+              .children(
+                text(h, model.articleTitle, type.footnote, theme.muted).prop(
+                  "numberOfLines",
+                  2,
+                ),
+                hairline(h),
+              ),
+            h.view.style({ gap: 18 }).children(
+              title(h, "Before you go", sectionHeadingStyle),
               promptBlock(
                 h,
                 "Strongest point",
@@ -546,204 +572,242 @@ const ArticleReflectView = Native.component({
                 model.reflection?.questionForYou,
                 "What would you need to see to change your mind?",
               ),
-              model.reflection === null &&
-                caption(
-                  h,
-                  "Reflection prompts for this article will appear once it is annotated.",
-                ),
               model.reflection !== null &&
-                h.view.style({ gap: 10 }).children(
+                h.view.style({ gap: 8 }).children(
                   h.input
                     .prop("testID", "reflection-answer-input")
                     .prop("accessibilityLabel", "Your answer")
                     .prop("placeholder", "Write your answer")
-                    .prop("placeholderTextColor", colors.soft)
+                    .prop("placeholderTextColor", theme.muted)
                     .prop("value", model.responseDraft)
                     .prop("multiline", true)
                     .prop("editable", !model.savingResponse)
                     .style({
-                      ...inputStyle,
-                      minHeight: 96,
+                      fontFamily: serif,
+                      fontSize: 17,
+                      lineHeight: 24,
+                      minHeight: 64,
+                      paddingVertical: 8,
+                      color: theme.ink,
                       textAlignVertical: "top",
                     })
                     .on("input", ({ value }) =>
                       Message.ResponseChanged({ text: value }),
                     ),
+                  hairline(h),
                   model.responseProblem !== null &&
-                    h.view
-                      .style({ gap: 8 })
+                    problem(h, model.responseProblem, {
+                      onPress: Message.SaveResponse(),
+                    }),
+                  h.view
+                    .style({
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                    })
+                    .children(
+                      textButton(h, {
+                        label: model.savingResponse ? "Saving…" : "Save answer",
+                        onPress: Message.SaveResponse(),
+                        disabled: model.savingResponse,
+                      }),
+                      model.responseSaved &&
+                        text(h, "Saved", type.footnote, theme.muted),
+                    ),
+                ),
+            ),
+            h.view.style({ gap: 12 }).children(
+              title(h, "Your impression", sectionHeadingStyle),
+              h.view
+                .style({
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 0,
+                })
+                .children(
+                  ...RATINGS.map((label, index) => {
+                    const value = index + 1;
+                    const filled =
+                      model.rating !== null && value <= model.rating;
+                    const selected = model.rating === value;
+                    return Pressable(h, {
+                      props: {
+                        disabled: model.savingImpression,
+                        pressedStyle: { opacity: 0.6 },
+                      },
+                      onPress: Message.SetRating({ value }),
+                    })
+                      .key(`star-${value}`)
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop(
+                        "accessibilityLabel",
+                        `${value} ${value === 1 ? "star" : "stars"}, ${label}`,
+                      )
+                      .prop("accessibilityState", { selected })
+                      .style({
+                        width: 44,
+                        height: 44,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      })
                       .children(
-                        alert(h, model.responseProblem),
-                        button(h, "Try again", Message.SaveResponse()),
-                      ),
-                  model.responseSaved && caption(h, "Answer saved."),
-                  button(
+                        symbol(h, filled ? "star.fill" : "star", {
+                          size: 20,
+                          color: filled ? theme.ink : theme.muted,
+                        }),
+                      );
+                  }),
+                  ratingLabel !== undefined &&
+                    text(
+                      h,
+                      ratingLabel,
+                      { ...type.subheadline, marginLeft: 8 },
+                      theme.muted,
+                    ),
+                ),
+              h.view
+                .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
+                .children(
+                  ...allTags.map((tag) => {
+                    const selected = model.tags.includes(tag);
+                    const disabled =
+                      model.savingImpression ||
+                      (!selected && model.tags.length >= MAX_TAGS);
+                    return Pressable(h, {
+                      props: {
+                        disabled,
+                        pressedStyle: { opacity: 0.7 },
+                      },
+                      onPress: Message.ToggleTag({ tag }),
+                    })
+                      .key(tag)
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", tag)
+                      .prop("accessibilityState", { selected, disabled })
+                      .style({ minHeight: 44, justifyContent: "center" })
+                      .children(
+                        h.view
+                          .style({
+                            minHeight: 36,
+                            paddingHorizontal: 12,
+                            borderRadius: 8,
+                            justifyContent: "center",
+                            backgroundColor: selected ? theme.ink : theme.chip,
+                          })
+                          .children(
+                            text(
+                              h,
+                              tag,
+                              type.footnote,
+                              selected ? theme.page : theme.soft,
+                            ),
+                          ),
+                      );
+                  }),
+                ),
+              model.tags.length >= MAX_TAGS &&
+                text(
+                  h,
+                  "That’s the most you can choose. Tap one to remove it.",
+                  type.footnote,
+                  theme.muted,
+                ),
+              text(
+                h,
+                "What stayed with you?",
+                { ...type.headline, marginTop: 12 },
+                theme.ink,
+              ),
+              h.input
+                .prop("testID", "impression-note-input")
+                .prop("accessibilityLabel", "What stayed with you?")
+                .prop("placeholder", "In your own words")
+                .prop("placeholderTextColor", theme.muted)
+                .prop("value", model.noteDraft)
+                .prop("multiline", true)
+                .prop("editable", !model.savingImpression)
+                .style({
+                  fontFamily: serif,
+                  fontSize: 17,
+                  lineHeight: 24,
+                  minHeight: 64,
+                  paddingVertical: 8,
+                  color: theme.ink,
+                  textAlignVertical: "top",
+                })
+                .on("input", ({ value }) =>
+                  Message.NoteChanged({ text: value }),
+                ),
+              hairline(h),
+              model.impressionProblem !== null &&
+                problem(h, model.impressionProblem, {
+                  onPress: Message.SaveImpression(),
+                }),
+              h.view
+                .style({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                })
+                .children(
+                  textButton(h, {
+                    label: model.savingImpression
+                      ? "Saving…"
+                      : "Save impression",
+                    onPress: Message.SaveImpression(),
+                    disabled: model.savingImpression,
+                  }),
+                  model.impressionSaved &&
+                    text(h, "Saved", type.footnote, theme.muted),
+                ),
+            ),
+            h.view.style({ gap: 10 }).children(
+              model.finishProblem !== null &&
+                problem(h, model.finishProblem, {
+                  onPress: Message.ToggleFinished(),
+                }),
+              Pressable(h, {
+                props: {
+                  disabled: model.togglingFinish,
+                  pressedStyle: { opacity: 0.7 },
+                },
+                onPress: Message.ToggleFinished(),
+              })
+                .prop("accessible", true)
+                .prop("role", "button")
+                .prop(
+                  "accessibilityLabel",
+                  finishLabel(model.togglingFinish, finished),
+                )
+                .style({
+                  minHeight: 46,
+                  paddingHorizontal: 20,
+                  paddingVertical: 8,
+                  borderRadius: 6,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  backgroundColor: model.togglingFinish
+                    ? theme.chip
+                    : theme.ink,
+                })
+                .children(
+                  symbol(h, finished ? "arrow.uturn.backward" : "checkmark", {
+                    size: 15,
+                    color: model.togglingFinish ? theme.muted : theme.page,
+                  }),
+                  text(
                     h,
-                    model.savingResponse ? "Saving..." : "Save answer",
-                    Message.SaveResponse(),
-                    { primary: true, disabled: model.savingResponse },
+                    finishLabel(model.togglingFinish, finished),
+                    type.button,
+                    model.togglingFinish ? theme.muted : theme.page,
                   ),
                 ),
             ),
-            h.view
-              .style({
-                gap: 14,
-                paddingTop: 18,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              })
-              .children(
-                section(h, "Your impression"),
-                h.view
-                  .style({
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: 8,
-                  })
-                  .children(
-                    ...RATINGS.map((label, index) => {
-                      const value = index + 1;
-                      const filled =
-                        model.rating !== null && value <= model.rating;
-                      const selected = model.rating === value;
-                      return Pressable(h, {
-                        props: {
-                          disabled: model.savingImpression,
-                          pressedStyle: { opacity: 0.7 },
-                        },
-                        onPress: Message.SetRating({ value }),
-                      })
-                        .key(`star-${value}`)
-                        .prop("accessible", true)
-                        .prop("role", "button")
-                        .prop(
-                          "accessibilityLabel",
-                          `${value} ${value === 1 ? "star" : "stars"}, ${label}`,
-                        )
-                        .prop("accessibilityState", { selected })
-                        .style({
-                          minWidth: 44,
-                          minHeight: 44,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: filled ? colors.ink : colors.line,
-                          backgroundColor: filled ? colors.ink : colors.paper,
-                        })
-                        .children(
-                          h.text
-                            .style({
-                              color: filled ? colors.paper : colors.ink,
-                              fontSize: 18,
-                              fontWeight: "600",
-                            })
-                            .children(`${value}`),
-                        );
-                    }),
-                    ratingLabel !== undefined && caption(h, ratingLabel),
-                  ),
-                h.view
-                  .style({ flexDirection: "row", flexWrap: "wrap", gap: 8 })
-                  .children(
-                    ...allTags.map((tag) => {
-                      const selected = model.tags.includes(tag);
-                      const disabled =
-                        model.savingImpression ||
-                        (!selected && model.tags.length >= MAX_TAGS);
-                      return Pressable(h, {
-                        props: {
-                          disabled,
-                          pressedStyle: { opacity: 0.7 },
-                        },
-                        onPress: Message.ToggleTag({ tag }),
-                      })
-                        .key(tag)
-                        .prop("accessible", true)
-                        .prop("role", "button")
-                        .prop("accessibilityLabel", tag)
-                        .prop("accessibilityState", { selected, disabled })
-                        .style({
-                          paddingHorizontal: 12,
-                          paddingVertical: 10,
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: selected ? colors.ink : colors.line,
-                          backgroundColor: selected ? colors.ink : colors.paper,
-                        })
-                        .children(
-                          h.text
-                            .style({
-                              color: selected ? colors.paper : colors.ink,
-                              fontSize: 14,
-                            })
-                            .children(tag),
-                        );
-                    }),
-                  ),
-                model.tags.length >= MAX_TAGS &&
-                  caption(
-                    h,
-                    "That is the most you can choose. Tap one to remove it.",
-                  ),
-                caption(h, "What stayed with you?"),
-                h.input
-                  .prop("testID", "impression-note-input")
-                  .prop("accessibilityLabel", "What stayed with you?")
-                  .prop("placeholder", "In your own words")
-                  .prop("placeholderTextColor", colors.soft)
-                  .prop("value", model.noteDraft)
-                  .prop("multiline", true)
-                  .prop("editable", !model.savingImpression)
-                  .style({
-                    ...inputStyle,
-                    minHeight: 88,
-                    textAlignVertical: "top",
-                  })
-                  .on("input", ({ value }) =>
-                    Message.NoteChanged({ text: value }),
-                  ),
-                model.impressionProblem !== null &&
-                  h.view
-                    .style({ gap: 8 })
-                    .children(
-                      alert(h, model.impressionProblem),
-                      button(h, "Try again", Message.SaveImpression()),
-                    ),
-                model.impressionSaved && caption(h, "Impression saved."),
-                button(
-                  h,
-                  model.savingImpression ? "Saving..." : "Save impression",
-                  Message.SaveImpression(),
-                  { primary: true, disabled: model.savingImpression },
-                ),
-              ),
-            h.view
-              .style({
-                gap: 10,
-                paddingTop: 18,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              })
-              .children(
-                model.finishProblem !== null &&
-                  h.view
-                    .style({ gap: 8 })
-                    .children(
-                      alert(h, model.finishProblem),
-                      button(h, "Try again", Message.ToggleFinished()),
-                    ),
-                button(
-                  h,
-                  finishLabel(model.togglingFinish, model.finishedAt !== null),
-                  Message.ToggleFinished(),
-                  {
-                    primary: model.finishedAt === null,
-                    disabled: model.togglingFinish,
-                  },
-                ),
-              ),
           ),
       ),
     );

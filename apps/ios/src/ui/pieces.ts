@@ -11,10 +11,16 @@ import { type BarItem, nativeButtons, sheetSize } from "./native";
 import { theme } from "./theme";
 import { type } from "./type";
 
-export const tabBarClearance = 96;
+/** From the screen edge, so it includes the home indicator. */
+export const tabBarClearance = 130;
 
 export function screen<M>(h: Native.H<M>) {
   return SafeArea(h).style({ flex: 1, backgroundColor: theme.page });
+}
+
+/** A screen whose scrolling content runs to the bottom edge; `topBar` keeps the top inset. */
+export function edgeScreen<M>(h: Native.H<M>) {
+  return h.view.style({ flex: 1, backgroundColor: theme.page });
 }
 
 export function screenScroll<M>(
@@ -102,7 +108,7 @@ export function topBar<M>(
               : { onSelect: options.onSelect }),
           }),
       );
-  return h.view.children(
+  return SafeArea(h).children(
     h.view
       .style({
         minHeight: 53,
@@ -209,7 +215,7 @@ export function textButton<M>(h: Native.H<M>, options: ButtonOptions<M>) {
 }
 
 export function hairline<M>(h: Native.H<M>) {
-  return h.view.style({ height: 1, backgroundColor: theme.rule });
+  return h.view.style({ height: 1, backgroundColor: theme.separator });
 }
 
 /** A plain list row on the page with a hairline under it. */
@@ -238,7 +244,7 @@ export function hairlineRow<M>(
       paddingVertical: 18,
       gap: 6,
       borderBottomWidth: 1,
-      borderColor: theme.rule,
+      borderColor: theme.separator,
     })
     .children(
       text(h, options.title, type.rowTitle),
@@ -283,7 +289,7 @@ export function group<M>(
           marginRight: 16,
           paddingVertical: 10,
           borderBottomWidth: last ? 0 : 1,
-          borderColor: theme.rule,
+          borderColor: theme.separator,
         })
         .children(
           h.view
@@ -301,7 +307,7 @@ export function group<M>(
           item.value !== undefined &&
             text(h, item.value, type.body, theme.muted),
           item.onPress !== undefined &&
-            symbol(h, "chevron.right", { size: 13, color: theme.muted }),
+            symbol(h, "chevron.right", { size: 13, color: theme.chevron }),
         ),
     ];
     const style: Native.ViewStyle = {
@@ -310,6 +316,9 @@ export function group<M>(
       gap: 14,
       paddingLeft: 16,
     };
+    const label = [item.title, item.value, item.detail]
+      .filter(Boolean)
+      .join(", ");
     return item.onPress === undefined
       ? h.view
           .key(item.id)
@@ -319,14 +328,12 @@ export function group<M>(
           props: { pressedStyle: { backgroundColor: theme.lit } },
           onPress: item.onPress,
         })
-          .key(item.id)
+          // A label changed in place was read as the test ID, so remount.
+          .key(`${item.id}:${label}`)
           .prop("testID", `row-${item.id}`)
           .prop("accessible", true)
           .prop("role", "button")
-          .prop(
-            "accessibilityLabel",
-            [item.title, item.value, item.detail].filter(Boolean).join(", "),
-          )
+          .prop("accessibilityLabel", label)
           .style(style)
           .children(...inner);
   };

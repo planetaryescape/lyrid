@@ -1,5 +1,10 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Pressable } from "@effect/ui-native/kit";
+import {
+  AccessibilityInfo,
+  Alert,
+  LayoutAnimation,
+  Pressable,
+} from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
@@ -10,17 +15,28 @@ import {
   hairline,
   loading,
   problem,
-  screen,
   screenScroll,
   symbol,
   text,
   title,
   topBar,
+  edgeScreen,
+  tabBarClearance,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
+import { noteHtml } from "./noteMarkup";
 import { serif, type } from "../../ui/type";
-import { edgePhrase, ideaLegend, ideaMap, ideaSlots, rowSpan } from "./ideaMap";
-import { ideaKindLabel, ideaSymbol, plainToHtml } from "./noteText";
+import {
+  edgePhrase,
+  ideaDropTarget,
+  ideaGeometry,
+  ideaLegend,
+  ideaMap,
+  ideaSlots,
+  rowSpan,
+} from "./ideaMap";
+import { ArticlePassage, articleRoute, findPassage } from "./ideaPlace";
+import { ideaKindLabel, ideaSymbol } from "./noteText";
 import {
   type Child,
   capsuleSearch,
@@ -124,6 +140,13 @@ const Connection = Schema.Struct({
   explain: Schema.Boolean,
 });
 
+const travel = LayoutAnimation.define("idea-map", {
+  duration: 440,
+  create: { type: "easeInEaseOut", property: "opacity" },
+  update: { type: "spring", springDamping: 0.9 },
+  delete: { type: "easeInEaseOut", property: "opacity" },
+});
+
 export const IdeasEvents = UiSchema.TaggedEnum({ ShowList: {} });
 
 const Message = UiSchema.TaggedEnum({
@@ -168,7 +191,22 @@ const Message = UiSchema.TaggedEnum({
   SaveConnected: {},
   ConnectedSaved: { pinnedKey: Schema.String },
   ConnectedFailed: { message: Schema.String },
-  OpenArticle: { articleId: Schema.String },
+  OpenArticle: {
+    key: Schema.String,
+    kind: Schema.String,
+    articleId: Schema.String,
+    quote: Schema.NullOr(Schema.String),
+  },
+  PassageFound: { place: ArticlePassage },
+  Lift: { key: Schema.String },
+  Release: { key: Schema.String },
+  DragStarted: {},
+  DragMoved: { dx: Schema.Finite, dy: Schema.Finite },
+  DragEnded: { dx: Schema.Finite, dy: Schema.Finite },
+  DragCancelled: {},
+  Zoomed: { zoom: Schema.Finite },
+  MotionChanged: { reduce: Schema.Boolean },
+  TrailEnded: {},
   OpenNote: { noteId: Schema.String },
   Back: {},
 });
@@ -386,7 +424,7 @@ class WriteConnectedNote extends Command.Service<WriteConnectedNote>()(
               "ideaLinks:writeConnected",
               {
                 from,
-                content: plainToHtml(contentPlain),
+                content: noteHtml(contentPlain),
                 contentPlain,
                 prompt: prompt ?? undefined,
               },
@@ -402,6 +440,38 @@ class WriteConnectedNote extends Command.Service<WriteConnectedNote>()(
     ),
   );
 }
+
+class FindPassage extends Command.Service<FindPassage>()("Ideas.passage", {
+  args: {
+    key: Schema.String,
+    kind: Schema.String,
+    articleId: Schema.String,
+    quote: Schema.NullOr(Schema.String),
+  },
+  success: Message.cases.PassageFound,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) => (idea) =>
+        findPassage(idea).pipe(
+          Effect.provideService(AccountApi, api),
+          Effect.map((place) => Message.PassageFound({ place })),
+        ),
+    ),
+  );
+}
+
+const ReadMotion = Command.make("Ideas.readMotion", {}, () =>
+  Effect.map(AccessibilityInfo.isEnabled("reduceMotion"), (reduce) =>
+    Message.MotionChanged({ reduce }),
+  ),
+);
+
+const EndTrail = Command.make("Ideas.endTrail", {}, () =>
+  Effect.as(Effect.sleep("520 millis"), Message.TrailEnded()),
+);
 
 function currentRefOf(
   graph: typeof IdeaGraphResult.Type | null,
@@ -482,6 +552,20 @@ const IdeasView = Native.component({
     width: Schema.Finite,
     reservedRows: Schema.Finite,
     connection: Schema.NullOr(Connection),
+    opening: Schema.Boolean,
+    lifted: Schema.NullOr(
+      Schema.Struct({
+        key: Schema.String,
+        dragging: Schema.Boolean,
+        dx: Schema.Finite,
+        dy: Schema.Finite,
+      }),
+    ),
+    zoom: Schema.Finite,
+    reduceMotion: Schema.Boolean,
+    traversed: Schema.NullOr(
+      Schema.Struct({ from: Schema.String, to: Schema.String }),
+    ),
   }),
   message: Message,
   events: IdeasEvents,
@@ -516,7 +600,19 @@ const IdeasView = Native.component({
       width: 370,
       reservedRows: 3,
       connection: null,
-    }).run(LoadIdea.make({ target: null, pin: null })),
+      opening: false,
+      lifted: null,
+      zoom: 1,
+      reduceMotion: false,
+      traversed: null,
+    })
+      .run(ReadMotion.make())
+      .run(LoadIdea.make({ target: null, pin: null })),
+  subscriptions: () => [
+    AccessibilityInfo.onChange("reduceMotion", (reduce) =>
+      Message.MotionChanged({ reduce }),
+    ),
+  ],
   onPropsChange: (props, previous) =>
     props.active === true && previous.active === false
       ? Message.Returned()
@@ -587,22 +683,32 @@ const IdeasView = Native.component({
         problem: null,
         requestedTarget: target,
       }).run(LoadIdea.make({ target, pin })),
-    Loaded: ($, { graph, detail }) =>
-      $.evolve({
+    Loaded: ($, { graph, detail }) => {
+      const from = $.model.graph?.centre ?? null;
+      const to = graph.centre;
+      const moved = from !== null && to !== null && from !== to;
+      const animated = moved && !$.model.reduceMotion;
+      const next = $.evolve({
         loading: false,
         loaded: true,
         problem: null,
         graph,
         detail,
         linkProblem: null,
+        lifted: null,
+        traversed: animated ? { from, to } : null,
         reservedRows:
-          graph.centre === null
+          to === null
             ? $.model.reservedRows
             : Math.max(
                 $.model.reservedRows,
-                rowSpan(ideaSlots(graph.centre, graph.nodes, graph.edges)),
+                rowSpan(ideaSlots(to, graph.nodes, graph.edges)),
               ),
-      }),
+      });
+      return animated
+        ? next.viewTransition([travel]).run(EndTrail.make())
+        : next;
+    },
     LoadFailed: ($, { message }) =>
       $.evolve({
         loading: false,
@@ -833,12 +939,102 @@ const IdeasView = Native.component({
         savingCompose: false,
         composeProblem: message,
       }),
-    OpenArticle: ($, { articleId }) =>
-      $.run(
-        Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
-          Command.asNoop,
-        ),
+    OpenArticle: ($, idea) =>
+      $.model.opening
+        ? $
+        : $.evolve({ opening: true }).run(FindPassage.make(idea)),
+    PassageFound: ($, { place }) =>
+      $.evolve({ opening: false }).run(
+        Router.push(AppRoute, articleRoute(place)).pipe(Command.asNoop),
       ),
+    Lift: ($, { key }) =>
+      $.evolve({ lifted: { key, dragging: false, dx: 0, dy: 0 } }),
+    Release: ($, { key }) => {
+      const lifted = $.model.lifted;
+      if (lifted === null || lifted.key !== key || lifted.dragging) return $;
+      const next = $.evolve({ lifted: null });
+      const graph = $.model.graph;
+      if (graph === null) return next;
+      const choices = graph.edges.flatMap((edge) => {
+        if (edge.a !== key && edge.b !== key) return [];
+        const other = graph.nodes.find(
+          (node) => node.key === (edge.a === key ? edge.b : edge.a),
+        );
+        return other === undefined
+          ? []
+          : [
+              {
+                id: other.key,
+                text: `Why it connects to ${other.label || ideaKindLabel(other.kind)}`,
+              },
+            ];
+      });
+      if (choices.length === 0) return next;
+      return next.run(
+        Alert.Alert.make({
+          title:
+            graph.nodes.find((node) => node.key === key)?.label ?? "This idea",
+          buttons: [
+            ...choices,
+            { id: "cancel", text: "Cancel", style: "cancel" },
+          ],
+        }).pipe(
+          Command.map((pressed) => {
+            const other = Result.getOrUndefined(pressed);
+            return other === undefined || other === "cancel"
+              ? Message.CloseConnection()
+              : Message.OpenConnection({
+                  connection: { a: key, b: other, explain: true },
+                });
+          }),
+        ),
+      );
+    },
+    DragStarted: ($) =>
+      $.model.lifted === null
+        ? $
+        : $.evolve({ lifted: { ...$.model.lifted, dragging: true } }),
+    DragMoved: ($, { dx, dy }) =>
+      $.model.lifted === null
+        ? $
+        : $.evolve({
+            lifted: {
+              ...$.model.lifted,
+              dx: dx / $.model.zoom,
+              dy: dy / $.model.zoom,
+            },
+          }),
+    DragEnded: ($, { dx, dy }) => {
+      const lifted = $.model.lifted;
+      const graph = $.model.graph;
+      if (lifted === null || graph === null || graph.centre === null) {
+        return $.evolve({ lifted: null });
+      }
+      const target = ideaDropTarget(
+        ideaGeometry({
+          centreKey: graph.centre,
+          nodes: graph.nodes,
+          edges: graph.edges,
+          width: $.model.width,
+          minRows: $.model.reservedRows,
+        }),
+        lifted.key,
+        dx / $.model.zoom,
+        dy / $.model.zoom,
+      );
+      return $.evolve({
+        lifted: null,
+        linkProblem: null,
+        connection:
+          target === undefined
+            ? null
+            : { a: lifted.key, b: target, explain: false },
+      });
+    },
+    DragCancelled: ($) => $.evolve({ lifted: null }),
+    Zoomed: ($, { zoom }) => (zoom === $.model.zoom ? $ : $.evolve({ zoom })),
+    MotionChanged: ($, { reduce }) => $.evolve({ reduceMotion: reduce }),
+    TrailEnded: ($) => $.evolve({ traversed: null }),
     OpenNote: ($, { noteId }) =>
       $.run(
         Router.push(AppRoute, AppRoute.Note({ params: { noteId } })).pipe(
@@ -946,12 +1142,16 @@ const IdeasView = Native.component({
       );
       return panel([
         h.view
-          .style({ flexDirection: "row", alignItems: "center", gap: 8 })
-          .children(
-            h.view.style({ flex: 1 }).children(heading(node)),
-            noteId !== null &&
+          .style({ paddingRight: noteId === null ? 0 : 36 })
+          .children(heading(node)),
+        noteId !== null &&
+          h.view
+            .key("more")
+            .style({ position: "absolute", top: 2, right: 4, zIndex: 1 })
+            .children(
               nativeButtons(h, {
                 id: "idea-more",
+                look: "plain",
                 items: [
                   {
                     id: "more",
@@ -972,7 +1172,7 @@ const IdeasView = Native.component({
                 ],
                 onSelect: () => Message.OpenNote({ noteId }),
               }),
-          ),
+            ),
         typeof detail.prompt === "string" &&
           detail.prompt !== "" &&
           text(h, detail.prompt, { fontSize: 16 }, theme.muted),
@@ -999,7 +1199,12 @@ const IdeasView = Native.component({
         detail.articleId !== null &&
           Pressable(h, {
             props: { pressedStyle: { opacity: 0.55 } },
-            onPress: Message.OpenArticle({ articleId: detail.articleId }),
+            onPress: Message.OpenArticle({
+              key: detail.key,
+              kind: detail.kind,
+              articleId: detail.articleId,
+              quote: detail.quote ?? null,
+            }),
           })
             .prop("accessible", true)
             .prop("role", "button")
@@ -1014,6 +1219,7 @@ const IdeasView = Native.component({
                 theme.ink,
               ),
             ),
+        model.opening && loading(h, "Opening article"),
         detail.canWrite &&
           h.view
             .style({ flexDirection: "row", flexWrap: "wrap", gap: 10 })
@@ -1189,6 +1395,16 @@ const IdeasView = Native.component({
             onSelect: (node) =>
               node.key === centre.key ? Message.CloseConnection() : focus(node),
             onSized: (width) => Message.CanvasSized({ width }),
+            lifted: model.lifted,
+            traversed: model.traversed,
+            reduceMotion: model.reduceMotion,
+            onLift: (key) => Message.Lift({ key }),
+            onRelease: (key) => Message.Release({ key }),
+            onDragStart: Message.DragStarted(),
+            onDragMove: (dx, dy) => Message.DragMoved({ dx, dy }),
+            onDragEnd: (dx, dy) => Message.DragEnded({ dx, dy }),
+            onDragCancel: Message.DragCancelled(),
+            onZoom: (zoom) => Message.Zoomed({ zoom }),
           }),
         idea(centre),
         detail !== null &&
@@ -1322,7 +1538,7 @@ const IdeasView = Native.component({
       trimmedQuery === "" &&
       (model.history.length > 0 || model.forwardHistory.length > 0);
 
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         title: "Map of ideas",
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
@@ -1330,10 +1546,11 @@ const IdeasView = Native.component({
         onPress: () => Message.ShowList(),
       }),
       screenScroll(h, { gap: 14 })
+        .prop("scrollEnabled", model.lifted === null)
         .prop("contentContainerStyle", {
           paddingHorizontal: 16,
           paddingTop: 12,
-          paddingBottom: 96,
+          paddingBottom: tabBarClearance,
           gap: 14,
         })
         .children(
@@ -1392,5 +1609,6 @@ export const IdeasScreen = Component.provide(
     LinkIdeas.layer,
     UnlinkIdeas.layer,
     WriteConnectedNote.layer,
+    FindPassage.layer,
   ),
 );

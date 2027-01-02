@@ -30,29 +30,6 @@ export const fetchArticleHeaders = (articleIds: ReadonlyArray<string>) =>
     return results;
   });
 
-export function plainToHtml(text: string): string {
-  const escaped = text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-  const blocks = escaped
-    .split(/\n{2,}/)
-    .map((block) => block.trim())
-    .filter((block) => block.length > 0);
-  if (blocks.length === 0) return "<p></p>";
-  return blocks
-    .map((block) => `<p>${block.replaceAll("\n", "<br>")}</p>`)
-    .join("");
-}
-
-export function shortDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-}
-
 export function hostOf(url: string): string | null {
   try {
     const host = new URL(url).hostname;

@@ -9,12 +9,13 @@ import {
   Change,
   LoadedArticle,
   Mark,
+  Remark,
 } from "./ArticleData";
+import { Prompts } from "./ArticlePrompts";
 
 export const ArticleDestination = Schema.Literals([
   "ask",
   "margin",
-  "reflect",
   "share",
   "listen",
   "sign-in",
@@ -26,13 +27,23 @@ export const ArticlePanelName = Schema.Literals([
   "map",
   "style",
   "chapters",
+  "delete",
 ]);
+
+const Closing = Schema.Struct({
+  prompts: Schema.NullOr(Prompts),
+  response: Schema.String,
+  rating: Schema.NullOr(Schema.Finite),
+  tags: Schema.Array(Schema.String),
+  note: Schema.String,
+});
 
 const Outcome = Schema.Union([
   Schema.TaggedStruct("Loaded", {
     article: LoadedArticle,
     downloaded: Schema.Boolean,
     drafts: Schema.Record(Schema.String, Schema.String),
+    noteKeys: Schema.Record(Schema.String, Schema.String),
   }),
   Schema.TaggedStruct("Locked", {}),
   Schema.TaggedStruct("Missing", {}),
@@ -48,6 +59,7 @@ const ChangeResult = Schema.Struct({
 });
 
 export const Message = UiSchema.TaggedEnum({
+  ArrivalFaded: {},
   Back: {},
   Retry: {},
   Answered: { outcome: Outcome },
@@ -91,6 +103,29 @@ export const Message = UiSchema.TaggedEnum({
     problem: Schema.NullOr(Schema.String),
   },
   Show: { panel: ArticlePanelName },
+  WentBack: {},
+  Define: {},
+  FollowUp: {},
+  Deleted: {},
+  MoreNotes: {},
+  ReplaceNotes: {},
+  ReplaceAnswered: { confirmed: Schema.Boolean },
+  ArchiveConfirmed: { confirmed: Schema.Boolean },
+  NotesWritten: {
+    remarks: Schema.NullOr(Schema.Array(Remark)),
+    notice: Schema.NullOr(Schema.String),
+  },
+  NoticeDismissed: {},
+  ClosingLoaded: { loaded: Schema.NullOr(Closing) },
+  PromptsSuggested: { prompts: Schema.NullOr(Prompts) },
+  AnswerWritten: { words: Schema.String },
+  NoteWritten: { words: Schema.String },
+  Rated: { value: Schema.Finite },
+  Tagged: { tag: Schema.String },
+  ClosingSaved: {
+    target: Schema.Literals(["answer", "rating"]),
+    problem: Schema.NullOr(Schema.String),
+  },
   Jumped: { row: Schema.Finite },
   MapSearched: { query: Schema.String },
   MapFiltered: { marked: Schema.Boolean },

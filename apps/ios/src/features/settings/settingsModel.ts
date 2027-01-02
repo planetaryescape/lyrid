@@ -82,6 +82,7 @@ export const SettingsSnapshot = Schema.Struct({
   account: Schema.NullOr(Schema.String),
   origin: Schema.NullOr(Schema.String),
   reader: Schema.NullOr(ReaderIdentity),
+  ownerSetup: Schema.NullOr(Schema.String),
   bible: BiblePreferences,
   translations: Schema.Array(BibleTranslation),
   models: ModelCatalogue,
@@ -151,8 +152,14 @@ export const Page = Schema.Literals([
   "keys",
   "voices",
   "voice",
+  "deviceVoice",
   "device",
   "about",
+  "readers",
+  "ownerSetup",
+  "delete",
+  "lyrid",
+  "licences",
 ]);
 export type Page = typeof Page.Type;
 
@@ -166,6 +173,7 @@ export const LinkTarget = Schema.Literals([
 
 export interface SettingsModel {
   readonly status: AccountStatus | null;
+  readonly account: string | null;
   readonly origin: string | null;
   readonly loading: boolean;
   readonly problem: string | null;
@@ -186,4 +194,9 @@ export interface SettingsModel {
   readonly sound: boolean;
   readonly feedbackTested: boolean;
   readonly reduceMotion: boolean;
+  readonly countReading: boolean;
+  readonly deleteDraft: string;
+  readonly deleting: boolean;
+  readonly deleteProblem: string | null;
+  readonly today: string;
 }

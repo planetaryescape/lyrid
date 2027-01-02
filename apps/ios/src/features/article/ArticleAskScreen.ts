@@ -1,22 +1,31 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Keyboard } from "@effect/ui-native/kit";
+import {
+  ActivityIndicator,
+  Alert,
+  Keyboard,
+  Pressable,
+} from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { firstText } from "../../firstText";
 import { AccountApi } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
+import { firstText } from "../../firstText";
+import { nativeButtons } from "../../ui/native";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  inputStyle,
-  page,
-  scrollBody,
-  section,
-} from "../kit";
+  emptyState,
+  hairline,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  text,
+  textButton,
+  title,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { serif, type } from "../../ui/type";
+import { answerView, plainAnswer } from "../ask/AnswerView";
 import {
   clipText,
   postSiteEndpoint,
@@ -92,6 +101,16 @@ function threadTitle(thread: typeof SavedThread.Type): string {
   }
 }
 
+function threadPreview(thread: typeof SavedThread.Type): string {
+  for (let index = thread.turns.length - 1; index >= 0; index -= 1) {
+    const turn = thread.turns[index];
+    if (turn !== undefined && turn.role === "assistant") {
+      return plainAnswer(turn.content);
+    }
+  }
+  return "";
+}
+
 function askedQuestion(
   thread: typeof SavedThread.Type,
   question: string,
@@ -118,13 +137,20 @@ const Message = UiSchema.TaggedEnum({
   LoadFailed: { message: Schema.String },
   DraftChanged: { text: Schema.String },
   SubmitAsk: {},
+  StopAsk: {},
   Asked: {
+    answerId: Schema.String,
     thread: SavedThread,
     saveProblem: Schema.NullOr(Schema.String),
   },
-  AskFailed: { question: Schema.String, message: Schema.String },
+  AskFailed: {
+    answerId: Schema.String,
+    question: Schema.String,
+    message: Schema.String,
+  },
   RetryAsk: {},
   SelectThread: { threadId: Schema.String },
+  ThreadMenu: { threadId: Schema.String, item: Schema.String },
   FollowUpChanged: { text: Schema.String },
   SubmitFollowUp: { threadId: Schema.String },
   FollowedUp: {
@@ -138,7 +164,6 @@ const Message = UiSchema.TaggedEnum({
     question: Schema.String,
     message: Schema.String,
   },
-  RequestDeleteThread: { threadId: Schema.String },
   DeleteConfirmed: { threadId: Schema.String, confirmed: Schema.Boolean },
   ThreadDeleted: { threadId: Schema.String },
   DeleteFailed: { message: Schema.String },
@@ -311,6 +336,7 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
               }),
             );
           return Message.Asked({
+            answerId,
             thread: {
               _id: saved.id,
               mode: "article",
@@ -328,7 +354,11 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
           Effect.provideService(AccountSessionHost, host),
           Effect.catch((error) =>
             Effect.succeed(
-              Message.AskFailed({ question, message: error.message }),
+              Message.AskFailed({
+                answerId,
+                question,
+                message: error.message,
+              }),
             ),
           ),
         );
@@ -490,7 +520,7 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
       (api) =>
         ({
           articleId,
-          title,
+          title: articleTitle,
           paragraphs,
           expectedSummaryId,
         }: {
@@ -504,7 +534,7 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
               "actions/summarize:generate",
               {
                 articleId,
-                title,
+                title: articleTitle,
                 paragraphs: [...paragraphs],
                 ...(expectedSummaryId !== null ? { expectedSummaryId } : {}),
               },
@@ -531,6 +561,16 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
   );
 }
 
+function cardStyle(): Native.ViewStyle {
+  return {
+    backgroundColor: theme.surface,
+    borderRadius: 26,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 12,
+  };
+}
+
 const ArticleAskView = Native.component({
   name: "ArticleAskView",
   props: Schema.Struct({ articleId: Schema.String, canGoBack: Schema.Boolean }),
@@ -545,6 +585,7 @@ const ArticleAskView = Native.component({
     selectedThreadId: Schema.NullOr(Schema.String),
     draft: Schema.String,
     asking: Schema.Boolean,
+    activeAnswerId: Schema.NullOr(Schema.String),
     waitingQuestion: Schema.NullOr(Schema.String),
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
@@ -575,6 +616,7 @@ const ArticleAskView = Native.component({
       selectedThreadId: null,
       draft: "",
       asking: false,
+      activeAnswerId: null,
       waitingQuestion: null,
       askProblem: null,
       lastFailedQuestion: null,
@@ -626,7 +668,7 @@ const ArticleAskView = Native.component({
       }),
     LoadFailed: ($, { message }) =>
       $.evolve({ loading: false, loadProblem: message }),
-    DraftChanged: ($, { text }) => $.evolve({ draft: text }),
+    DraftChanged: ($, { text: value }) => $.evolve({ draft: value }),
     SubmitAsk: ($) => {
       if ($.model.asking || $.model.articleTitle === null) return $;
       const question = clipText($.model.draft.trim(), 2000);
@@ -635,6 +677,7 @@ const ArticleAskView = Native.component({
       return $.evolve({
         draft: "",
         asking: true,
+        activeAnswerId: answerId,
         waitingQuestion: question,
         askProblem: null,
         lastFailedQuestion: null,
@@ -651,25 +694,43 @@ const ArticleAskView = Native.component({
         }),
       );
     },
-    Asked: ($, { thread, saveProblem }) =>
-      $.evolve({
-        asking: false,
-        waitingQuestion: null,
-        askProblem: saveProblem,
-        lastFailedQuestion: null,
-        threads: [thread, ...$.model.threads],
-        selectedThreadId: thread._id,
-        followUpDraft: "",
-        followUpProblem: null,
-      }),
-    AskFailed: ($, { question, message }) =>
-      $.evolve({
-        asking: false,
-        waitingQuestion: null,
-        askProblem: message,
-        lastFailedQuestion: question,
-        draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
-      }),
+    StopAsk: ($) =>
+      !$.model.asking
+        ? $
+        : $.evolve({
+            asking: false,
+            activeAnswerId: null,
+            waitingQuestion: null,
+            draft:
+              $.model.draft.trim().length > 0
+                ? $.model.draft
+                : ($.model.waitingQuestion ?? ""),
+          }),
+    Asked: ($, { answerId, thread, saveProblem }) =>
+      answerId !== $.model.activeAnswerId
+        ? $
+        : $.evolve({
+            asking: false,
+            activeAnswerId: null,
+            waitingQuestion: null,
+            askProblem: saveProblem,
+            lastFailedQuestion: null,
+            threads: [thread, ...$.model.threads],
+            selectedThreadId: thread._id,
+            followUpDraft: "",
+            followUpProblem: null,
+          }),
+    AskFailed: ($, { answerId, question, message }) =>
+      answerId !== $.model.activeAnswerId
+        ? $
+        : $.evolve({
+            asking: false,
+            activeAnswerId: null,
+            waitingQuestion: null,
+            askProblem: message,
+            lastFailedQuestion: question,
+            draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
+          }),
     RetryAsk: ($) => {
       if ($.model.asking || $.model.articleTitle === null) return $;
       const question = clipText(
@@ -681,6 +742,7 @@ const ArticleAskView = Native.component({
       return $.evolve({
         draft: "",
         asking: true,
+        activeAnswerId: answerId,
         waitingQuestion: question,
         askProblem: null,
         lastFailedQuestion: null,
@@ -705,7 +767,41 @@ const ArticleAskView = Native.component({
             followUpDraft: "",
             followUpProblem: null,
           }),
-    FollowUpChanged: ($, { text }) => $.evolve({ followUpDraft: text }),
+    ThreadMenu: ($, { threadId, item }) => {
+      if (item === "toggle") {
+        if ($.model.followingUpId !== null) return $;
+        return $.evolve({
+          selectedThreadId:
+            $.model.selectedThreadId === threadId ? null : threadId,
+          followUpDraft: "",
+          followUpProblem: null,
+        });
+      }
+      if (item === "delete") {
+        if ($.model.deletingId !== null || $.model.followingUpId !== null) {
+          return $;
+        }
+        return $.run(
+          Alert.Alert.make({
+            title: "Delete this conversation?",
+            message: "This removes the saved thread from your library.",
+            buttons: [
+              { id: "cancel", text: "Cancel", style: "cancel" },
+              { id: "delete", text: "Delete", style: "destructive" },
+            ],
+          }).pipe(
+            Command.map((pressed) =>
+              Message.DeleteConfirmed({
+                threadId,
+                confirmed: Result.getOrUndefined(pressed) === "delete",
+              }),
+            ),
+          ),
+        );
+      }
+      return $;
+    },
+    FollowUpChanged: ($, { text: value }) => $.evolve({ followUpDraft: value }),
     SubmitFollowUp: ($, { threadId }) => {
       if ($.model.followingUpId !== null || $.model.articleTitle === null) {
         return $;
@@ -753,28 +849,6 @@ const ArticleAskView = Native.component({
             ? $.model.followUpDraft
             : question,
       }),
-    RequestDeleteThread: ($, { threadId }) => {
-      if ($.model.deletingId !== null || $.model.followingUpId !== null) {
-        return $;
-      }
-      return $.run(
-        Alert.Alert.make({
-          title: "Delete this conversation?",
-          message: "This removes the saved thread from your library.",
-          buttons: [
-            { id: "cancel", text: "Cancel", style: "cancel" },
-            { id: "delete", text: "Delete", style: "destructive" },
-          ],
-        }).pipe(
-          Command.map((pressed) =>
-            Message.DeleteConfirmed({
-              threadId,
-              confirmed: Result.getOrUndefined(pressed) === "delete",
-            }),
-          ),
-        ),
-      );
-    },
     DeleteConfirmed: ($, { threadId, confirmed }) => {
       if (!confirmed || $.model.deletingId !== null) return $;
       return $.evolve({ deletingId: threadId, deleteProblem: null }).run(
@@ -825,225 +899,336 @@ const ArticleAskView = Native.component({
   },
   view: (h, model) => {
     const noun = model.isBook ? "book" : "article";
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, `Ask the ${noun}`),
-        model.articleTitle !== null && caption(h, model.articleTitle),
-        model.loading && caption(h, "Loading conversations..."),
+    const canAsk = !model.asking && model.draft.trim().length > 0;
+    return screen(h).children(
+      topBar(h, {
+        title: `Ask the ${noun}`,
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+      }),
+      screenScroll(h, { gap: 20 }).children(
+        model.loading && loading(h, "Loading conversations…"),
         model.loadProblem !== null &&
-          h.view
-            .style({ gap: 8 })
-            .children(
-              alert(h, model.loadProblem),
-              button(h, "Try again", Message.Load()),
-            ),
+          problem(h, model.loadProblem, { onPress: Message.Load() }),
         !model.loading &&
           model.loadProblem === null &&
           model.articleTitle === null &&
-          caption(h, "This article is no longer in your library."),
+          emptyState(h, {
+            symbol: "doc.text",
+            title: "This article is no longer in your library.",
+          }),
         !model.loading &&
           model.loadProblem === null &&
           model.articleTitle !== null &&
           h.view.style({ gap: 20 }).children(
-            h.view.style({ gap: 10 }).children(
-              h.input
-                .prop("testID", "article-ask-input")
-                .prop("accessibilityLabel", `Ask about this ${noun}`)
-                .prop("placeholder", `Ask about the whole ${noun}`)
-                .prop("placeholderTextColor", colors.soft)
-                .prop("value", model.draft)
-                .prop("multiline", true)
-                .prop("editable", !model.asking)
-                .style({
-                  ...inputStyle,
-                  minHeight: 72,
-                  textAlignVertical: "top",
-                })
-                .on("input", ({ value }) =>
-                  Message.DraftChanged({ text: value }),
-                ),
-              button(
-                h,
-                model.asking ? "Asking..." : "Ask",
-                Message.SubmitAsk(),
-                {
-                  primary: true,
-                  disabled: model.asking || model.draft.trim().length === 0,
-                },
-              ),
-              model.waitingQuestion !== null &&
-                h.view
-                  .style({ gap: 6 })
-                  .children(
-                    section(h, model.waitingQuestion),
-                    caption(h, `Reading this ${noun}...`),
-                  ),
-              model.askProblem !== null &&
-                h.view
-                  .style({ gap: 8 })
-                  .children(
-                    alert(h, model.askProblem),
-                    model.lastFailedQuestion !== null &&
-                      button(h, "Try again", Message.RetryAsk()),
-                  ),
-            ),
-            !model.isBook &&
+            h.view.style(cardStyle()).children(
               h.view
                 .style({
+                  flexDirection: "row",
+                  alignItems: "center",
                   gap: 10,
-                  paddingTop: 14,
-                  borderTopWidth: 1,
-                  borderColor: colors.line,
                 })
                 .children(
-                  section(h, "Summary"),
-                  model.summarising && caption(h, "Reading..."),
-                  model.summaryThesis !== null && body(h, model.summaryThesis),
-                  model.summaryGist !== null && body(h, model.summaryGist),
-                  model.summaryProblem !== null &&
-                    alert(h, model.summaryProblem),
-                  !model.summarising &&
-                    model.paragraphs.length > 0 &&
-                    button(
-                      h,
-                      model.summaryGist === null ? "Summarise" : "Redo summary",
-                      Message.Summarise(),
-                    ),
-                ),
-            h.view
-              .style({
-                gap: 14,
-                paddingTop: 14,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              })
-              .children(
-                section(h, "Saved conversations"),
-                model.deleteProblem !== null && alert(h, model.deleteProblem),
-                model.threads.length === 0 &&
-                  caption(
-                    h,
-                    `No saved conversations yet. Ask a question about this ${noun} above.`,
-                  ),
-                ...model.threads.map((thread) => {
-                  const expanded = model.selectedThreadId === thread._id;
-                  const busy = model.followingUpId === thread._id;
-                  const deleting = model.deletingId === thread._id;
-                  return h.view
-                    .key(thread._id)
+                  h.input
+                    .prop("testID", "article-ask-input")
+                    .prop("accessibilityLabel", `Ask about this ${noun}`)
+                    .prop("placeholder", `Ask about the whole ${noun}`)
+                    .prop("placeholderTextColor", theme.muted)
+                    .prop("value", model.draft)
+                    .prop("multiline", true)
+                    .prop("editable", !model.asking)
+                    .prop("returnKeyType", "send")
                     .style({
-                      gap: 12,
-                      paddingTop: 14,
-                      borderTopWidth: 1,
-                      borderColor: colors.line,
+                      flex: 1,
+                      minHeight: 40,
+                      maxHeight: 120,
+                      paddingVertical: 6,
+                      color: theme.ink,
+                      fontSize: 17,
+                    })
+                    .on("input", ({ value }) =>
+                      Message.DraftChanged({ text: value }),
+                    )
+                    .on("submit", () => Message.SubmitAsk()),
+                  model.asking
+                    ? Pressable(h, {
+                        props: { pressedStyle: { opacity: 0.55 } },
+                        onPress: Message.StopAsk(),
+                      })
+                        .prop("accessible", true)
+                        .prop("role", "button")
+                        .prop("accessibilityLabel", "Stop")
+                        .style({
+                          minHeight: 44,
+                          paddingHorizontal: 8,
+                          justifyContent: "center",
+                        })
+                        .children(text(h, "Stop", type.subheadline, theme.ink))
+                    : Pressable(h, {
+                        props: {
+                          disabled: !canAsk,
+                          pressedStyle: { opacity: 0.55 },
+                        },
+                        onPress: Message.SubmitAsk(),
+                      })
+                        .prop("accessible", true)
+                        .prop("role", "button")
+                        .prop("accessibilityLabel", "Ask")
+                        .style({
+                          minHeight: 44,
+                          paddingHorizontal: 8,
+                          justifyContent: "center",
+                        })
+                        .children(
+                          text(
+                            h,
+                            "Ask",
+                            type.button,
+                            canAsk ? theme.ink : theme.muted,
+                          ),
+                        ),
+                ),
+              model.askProblem !== null &&
+                problem(
+                  h,
+                  model.askProblem,
+                  model.lastFailedQuestion !== null
+                    ? { onPress: Message.RetryAsk() }
+                    : undefined,
+                ),
+            ),
+            model.waitingQuestion !== null &&
+              h.view
+                .style(cardStyle())
+                .children(
+                  title(h, model.waitingQuestion, type.rowTitle),
+                  loading(h, `Reading this ${noun}…`),
+                ),
+            !model.isBook &&
+              h.view.style({ gap: 8 }).children(
+                title(h, "Summary", {
+                  ...type.headline,
+                  paddingHorizontal: 16,
+                }),
+                h.view.style(cardStyle()).children(
+                  model.summarising
+                    ? loading(h, "Reading")
+                    : h.view.style({ gap: 12 }).children(
+                        model.summaryThesis !== null &&
+                          answerView(h, {
+                            id: "summary-thesis",
+                            text: model.summaryThesis,
+                            lead: false,
+                          }),
+                        model.summaryGist !== null &&
+                          answerView(h, {
+                            id: "summary-gist",
+                            text: model.summaryGist,
+                            lead: false,
+                          }),
+                        model.paragraphs.length > 0 &&
+                          textButton(h, {
+                            label:
+                              model.summaryGist === null ? "Summarise" : "Redo",
+                            onPress: Message.Summarise(),
+                          }),
+                      ),
+                  model.summaryProblem !== null &&
+                    problem(h, model.summaryProblem),
+                ),
+              ),
+            model.deleteProblem !== null && problem(h, model.deleteProblem),
+            ...model.threads.map((thread) => {
+              const expanded = model.selectedThreadId === thread._id;
+              const busy = model.followingUpId === thread._id;
+              const deleting = model.deletingId === thread._id;
+              const canFollowUp =
+                !busy &&
+                model.followingUpId === null &&
+                model.followUpDraft.trim().length > 0;
+              const preview = threadPreview(thread);
+              return h.view
+                .key(thread._id)
+                .style(cardStyle())
+                .children(
+                  h.view
+                    .style({
+                      flexDirection: "row",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      gap: 8,
                     })
                     .children(
+                      Pressable(h, {
+                        props: {
+                          disabled: model.followingUpId !== null,
+                          pressedStyle: { opacity: 0.6 },
+                        },
+                        onPress: Message.SelectThread({ threadId: thread._id }),
+                      })
+                        .prop("accessible", true)
+                        .prop("role", "button")
+                        .prop("accessibilityLabel", threadTitle(thread))
+                        .style({ flex: 1, gap: 6 })
+                        .children(
+                          title(h, threadTitle(thread), type.rowTitle),
+                          thread.selection.trim().length > 0 &&
+                            h.view
+                              .style({
+                                paddingLeft: 10,
+                                borderLeftWidth: 2,
+                                borderColor: theme.rule,
+                              })
+                              .children(
+                                text(
+                                  h,
+                                  `“${thread.selection.trim()}”`,
+                                  type.footnote,
+                                  theme.pencil,
+                                ).prop("numberOfLines", expanded ? 4 : 2),
+                              ),
+                          !expanded &&
+                            preview !== "" &&
+                            text(
+                              h,
+                              preview,
+                              type.subheadline,
+                              theme.muted,
+                            ).prop("numberOfLines", 2),
+                        ),
+                      nativeButtons(h, {
+                        id: `thread-menu-${thread._id}`,
+                        look: "text",
+                        items: [
+                          {
+                            id: "thread-actions",
+                            symbol: "ellipsis",
+                            label: "Conversation options",
+                            menu: [
+                              {
+                                items: [
+                                  {
+                                    id: "toggle",
+                                    title: expanded ? "Hide" : "Open",
+                                    symbol: expanded
+                                      ? "chevron.up"
+                                      : "chevron.down",
+                                    disabled: model.followingUpId !== null,
+                                  },
+                                  {
+                                    id: "delete",
+                                    title: deleting ? "Deleting…" : "Delete",
+                                    symbol: "trash",
+                                    destructive: true,
+                                    disabled:
+                                      deleting ||
+                                      model.deletingId !== null ||
+                                      model.followingUpId !== null,
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                        onSelect: (item) =>
+                          Message.ThreadMenu({ threadId: thread._id, item }),
+                      }),
+                    ),
+                  expanded &&
+                    h.view.style({ gap: 14 }).children(
+                      ...thread.turns.map((turn, index) =>
+                        turn.role === "assistant"
+                          ? h.view
+                              .key(`${thread._id}-turn-${index}`)
+                              .style({
+                                paddingLeft: 14,
+                                borderLeftWidth: 2,
+                                borderColor: theme.rule,
+                              })
+                              .children(
+                                answerView(h, {
+                                  id: `${thread._id}-turn-${index}`,
+                                  text: turn.content,
+                                  lead: false,
+                                }),
+                              )
+                          : text(
+                              h,
+                              turn.content,
+                              {
+                                fontFamily: serif,
+                                fontSize: 17,
+                                fontWeight: "600",
+                                lineHeight: 24,
+                              },
+                              theme.ink,
+                            ).key(`${thread._id}-turn-${index}`),
+                      ),
+                      hairline(h),
                       h.view
                         .style({
                           flexDirection: "row",
-                          justifyContent: "space-between",
                           alignItems: "center",
-                          gap: 8,
+                          gap: 10,
                         })
                         .children(
-                          h.view
-                            .style({ flex: 1, gap: 4 })
-                            .children(
-                              section(h, threadTitle(thread)),
-                              thread.selection.trim().length > 0 &&
-                                caption(h, `"${thread.selection.trim()}"`),
-                            ),
-                          button(
-                            h,
-                            expanded ? "Hide" : "Open",
-                            Message.SelectThread({ threadId: thread._id }),
-                            { disabled: model.followingUpId !== null },
-                          ),
-                        ),
-                      expanded &&
-                        h.view.style({ gap: 12 }).children(
-                          ...thread.turns.map((turn, index) =>
-                            h.view
-                              .key(`${thread._id}-turn-${index}`)
-                              .style(
-                                turn.role === "assistant"
-                                  ? {
-                                      paddingLeft: 14,
-                                      borderLeftWidth: 2,
-                                      borderColor: colors.line,
-                                      gap: 4,
-                                    }
-                                  : { gap: 4 },
-                              )
-                              .children(
-                                caption(
-                                  h,
-                                  turn.role === "assistant"
-                                    ? "Answer"
-                                    : "Follow-up",
-                                ),
-                                body(h, turn.content),
-                              ),
-                          ),
                           h.input
                             .prop("testID", `followup-${thread._id}`)
                             .prop("accessibilityLabel", "Ask a follow-up")
                             .prop("placeholder", "Ask a follow-up")
-                            .prop("placeholderTextColor", colors.soft)
+                            .prop("placeholderTextColor", theme.muted)
                             .prop("value", model.followUpDraft)
                             .prop("multiline", true)
                             .prop("editable", !busy)
+                            .prop("returnKeyType", "send")
                             .style({
-                              ...inputStyle,
-                              minHeight: 56,
-                              textAlignVertical: "top",
+                              flex: 1,
+                              minHeight: 40,
+                              maxHeight: 100,
+                              paddingVertical: 6,
+                              color: theme.ink,
+                              fontSize: 17,
                             })
                             .on("input", ({ value }) =>
                               Message.FollowUpChanged({ text: value }),
+                            )
+                            .on("submit", () =>
+                              Message.SubmitFollowUp({ threadId: thread._id }),
                             ),
-                          model.followUpProblem !== null &&
-                            alert(h, model.followUpProblem),
-                          h.view
-                            .style({
-                              flexDirection: "row",
-                              gap: 12,
-                              flexWrap: "wrap",
-                            })
-                            .children(
-                              button(
-                                h,
-                                busy ? "Sending..." : "Ask follow-up",
-                                Message.SubmitFollowUp({
+                          busy
+                            ? ActivityIndicator(h, {
+                                props: { color: theme.muted },
+                              })
+                            : Pressable(h, {
+                                props: {
+                                  disabled: !canFollowUp,
+                                  pressedStyle: { opacity: 0.55 },
+                                },
+                                onPress: Message.SubmitFollowUp({
                                   threadId: thread._id,
                                 }),
-                                {
-                                  primary: true,
-                                  disabled:
-                                    busy ||
-                                    model.followingUpId !== null ||
-                                    model.followUpDraft.trim().length === 0,
-                                },
-                              ),
-                              button(
-                                h,
-                                deleting ? "Deleting..." : "Delete",
-                                Message.RequestDeleteThread({
-                                  threadId: thread._id,
-                                }),
-                                {
-                                  danger: true,
-                                  disabled:
-                                    deleting ||
-                                    model.deletingId !== null ||
-                                    model.followingUpId !== null,
-                                },
-                              ),
-                            ),
+                              })
+                                .prop("accessible", true)
+                                .prop("role", "button")
+                                .prop("accessibilityLabel", "Ask follow-up")
+                                .style({
+                                  minHeight: 44,
+                                  paddingHorizontal: 8,
+                                  justifyContent: "center",
+                                })
+                                .children(
+                                  text(
+                                    h,
+                                    "Ask",
+                                    type.button,
+                                    canFollowUp ? theme.ink : theme.muted,
+                                  ),
+                                ),
                         ),
-                    );
-                }),
-              ),
+                      model.followUpProblem !== null &&
+                        problem(h, model.followUpProblem),
+                    ),
+                );
+            }),
           ),
       ),
     );

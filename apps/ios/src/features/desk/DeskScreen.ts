@@ -18,12 +18,12 @@ import {
   loading,
   problem,
   quietButton,
-  screen,
   screenScroll,
   searchField,
   text,
   title,
   topBar,
+  edgeScreen,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
@@ -440,7 +440,7 @@ class SyncChanges extends Command.Service<SyncChanges>()("Desk.sync", {
             downloads.drafts(item.articleId),
           );
           const waiting = drafts.some((notes) =>
-            Object.values(notes).some((words) => words.trim() !== ""),
+            Object.values(notes).some((draft) => draft.words.trim() !== ""),
           );
           return Message.Synced({
             notice: waiting
@@ -1029,7 +1029,7 @@ const DeskView = Native.component({
         );
     };
 
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         title: "Lyrid",
         leading: [

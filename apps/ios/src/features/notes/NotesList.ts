@@ -1,5 +1,5 @@
 import { Native } from "@effect/ui-native";
-import { Alert, Pressable } from "@effect/ui-native/kit";
+import { Alert, Pressable, RefreshControl } from "@effect/ui-native/kit";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
@@ -8,25 +8,27 @@ import {
   emptyState,
   loading,
   problem,
-  screen,
   screenScroll,
   symbol,
   text,
   textButton,
   title,
   topBar,
+  edgeScreen,
+  tabBarClearance,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
+import { noteHtml } from "./noteMarkup";
 import { serif, type } from "../../ui/type";
 import {
   ArticleHeader,
   answerLabel,
   fetchArticleHeaders,
   hostOf,
-  plainToHtml,
 } from "./noteText";
 import {
   capsuleSearch,
+  deskButton,
   editorSheet,
   formSection,
   groupDay,
@@ -419,7 +421,7 @@ class CreateNote extends Command.Service<CreateNote>()("Notes.create", {
               {
                 articleId,
                 selectedText,
-                content: plainToHtml(contentPlain),
+                content: noteHtml(contentPlain),
                 contentPlain,
               },
               Schema.String,
@@ -1154,18 +1156,25 @@ const NotesListView = Native.component({
         const underline = mark.kind === "underline";
         const kind = underline ? "Underline" : "Highlight";
         const words = [
-          text(h, mark.text, {
-            fontFamily: serif,
-            fontSize: 17,
-            lineHeight: 22,
-            alignSelf: "flex-start",
-            ...(underline
-              ? {
-                  textDecorationLine: "underline",
-                  textDecorationColor: markColor(mark.color, true),
-                }
-              : { backgroundColor: markColor(mark.color, false) }),
-          }),
+          h.text
+            .style({
+              color: theme.ink,
+              fontFamily: serif,
+              fontSize: 17,
+              lineHeight: 22,
+            })
+            .children(
+              h.text
+                .style(
+                  underline
+                    ? {
+                        textDecorationLine: "underline",
+                        textDecorationColor: markColor(mark.color, true),
+                      }
+                    : { backgroundColor: markColor(mark.color, false) },
+                )
+                .children(mark.text),
+            ),
           text(
             h,
             `${kind} · ${stamp(mark.createdAt)}`,
@@ -1375,33 +1384,10 @@ const NotesListView = Native.component({
 
     const failedDelete = model.failedDelete;
 
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         ...(h.props.canGoBack ? { back: Message.Back() } : {}),
         trailing: [
-          {
-            id: "more",
-            symbol: "ellipsis",
-            label: "More",
-            menu: [
-              {
-                items: [
-                  {
-                    id: "new",
-                    title: "New note",
-                    symbol: "square.and.pencil",
-                    disabled: model.savingNew,
-                  },
-                  {
-                    id: "refresh",
-                    title: "Refresh",
-                    symbol: "arrow.clockwise",
-                    disabled: model.loading,
-                  },
-                ],
-              },
-            ],
-          },
           {
             id: "map",
             symbol: "point.3.connected.trianglepath.dotted",
@@ -1409,15 +1395,16 @@ const NotesListView = Native.component({
           },
         ],
         onPress: () => Message.ShowMap(),
-        onSelect: (item) =>
-          item === "new" ? Message.StartCompose() : Message.Load(),
       }),
       screenScroll(h)
         .prop("contentContainerStyle", {
           paddingHorizontal: 16,
-          paddingBottom: 96,
+          paddingBottom: tabBarClearance,
         })
         .children(
+          RefreshControl(h)
+            .refreshing(model.loading && model.loaded)
+            .on("refresh", Message.Load()),
           title(h, "Notes", { ...type.largeTitle, paddingBottom: 6 }),
           h.view.style({ flexDirection: "row" }).children(
             capsuleSearch(h, {
@@ -1552,6 +1539,13 @@ const NotesListView = Native.component({
                       .children(text(h, "Show more")),
                   ),
             ),
+          model.loaded &&
+            deskButton(h, {
+              label: "New note",
+              symbol: "square.and.pencil",
+              disabled: model.savingNew,
+              onPress: Message.StartCompose(),
+            }),
         ),
       compose(),
     );

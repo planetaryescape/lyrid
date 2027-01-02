@@ -10,16 +10,17 @@ import { Effect, Layer, Result, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import {
-  alert,
-  body,
-  button,
-  caption,
-  colors,
-  heading,
-  page,
-  scrollBody,
-  section,
-} from "../kit";
+  group,
+  loading,
+  problem,
+  screen,
+  screenScroll,
+  symbol,
+  text,
+  topBar,
+} from "../../ui/pieces";
+import { theme } from "../../ui/theme";
+import { type } from "../../ui/type";
 
 const ShareLevel = Schema.Literals(["everything", "margin", "text"]);
 type ShareLevelType = typeof ShareLevel.Type;
@@ -86,9 +87,9 @@ function levelTitle(level: ShareLevelType): string {
 function levelDetail(level: ShareLevelType): string {
   switch (level) {
     case "everything":
-      return "Lyrid's margin notes and summary, and your highlights, notes, kept answers and reflection.";
+      return "Lyrid’s margin notes and summary, and your highlights, notes, kept answers and reflection.";
     case "margin":
-      return "Lyrid's margin notes and summary, and nothing you wrote.";
+      return "Lyrid’s margin notes and summary, and nothing you wrote.";
     case "text":
       return "No notes, highlights or summary.";
   }
@@ -139,6 +140,14 @@ function noteLabel(note: typeof UncheckedNote.Type): string {
 function sharedUrl(origin: string, token: string): string {
   const cleanOrigin = origin.endsWith("/") ? origin.slice(0, -1) : origin;
   return `${cleanOrigin}/shared/${token}`;
+}
+
+function sectionCard(): Native.ViewStyle {
+  return {
+    backgroundColor: theme.surface,
+    borderRadius: 26,
+    overflow: "hidden",
+  };
 }
 
 const Message = UiSchema.TaggedEnum({
@@ -499,7 +508,8 @@ const ArticleShareView = Native.component({
         ),
       );
     },
-    ShareFinished: ($, { problem }) => $.evolve({ problem }),
+    ShareFinished: ($, { problem: shareProblem }) =>
+      $.evolve({ problem: shareProblem }),
     CopyLink: ($) => {
       if ($.model.busy || $.model.snapshot?.links == null) return $;
       const link = linkForLevel($.model.snapshot.links, $.model.level);
@@ -606,246 +616,415 @@ const ArticleShareView = Native.component({
       (snapshot?.notes.filter((note) => note.okToShare).length ?? 0) +
       (asksQuestion && snapshot?.question?.okToShare === true ? 1 : 0);
 
-    return page(h).children(
-      scrollBody(h).children(
-        h.props.canGoBack && button(h, "Back", Message.Back()),
-        heading(h, "Share"),
-        model.loading && caption(h, "Checking your links..."),
+    if (model.showOlderNotes && snapshot !== null) {
+      const totalItems = snapshot.notes.length + (asksQuestion ? 1 : 0);
+      return screen(h).children(
+        topBar(h, {
+          title: "Older notes",
+          back: Message.ToggleOlderNotes(),
+        }),
+        screenScroll(h, { gap: 20 }).children(
+          h.view.style({ gap: 8 }).children(
+            h.view.style(sectionCard()).children(
+              ...snapshot.notes.map((note, index) => {
+                const last = index === totalItems - 1;
+                return h.view
+                  .key(note._id)
+                  .style({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                    borderBottomWidth: last ? 0 : 1,
+                    borderColor: theme.separator,
+                  })
+                  .children(
+                    h.view
+                      .style({ flex: 1, gap: 4 })
+                      .children(
+                        text(
+                          h,
+                          `${noteLabel(note)} · “${note.anchorText}”`,
+                          type.footnote,
+                          theme.muted,
+                        ),
+                        text(h, note.content, type.body, theme.ink),
+                      ),
+                    Switch(h, {
+                      props: {
+                        checked: note.okToShare,
+                        disabled: model.busy,
+                      },
+                      onToggle: ({ checked }) =>
+                        Message.AllowNote({
+                          noteId: note._id,
+                          okToShare: checked,
+                        }),
+                    }).style({ alignSelf: "center" }),
+                  );
+              }),
+              asksQuestion &&
+                snapshot.question !== null &&
+                h.view
+                  .style({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                  })
+                  .children(
+                    h.view
+                      .style({ flex: 1, gap: 4 })
+                      .children(
+                        text(
+                          h,
+                          "Reflection question",
+                          type.footnote,
+                          theme.muted,
+                        ),
+                        text(
+                          h,
+                          snapshot.question.question,
+                          type.body,
+                          theme.ink,
+                        ),
+                      ),
+                    Switch(h, {
+                      props: {
+                        checked: snapshot.question.okToShare,
+                        disabled: model.busy,
+                      },
+                      onToggle: ({ checked }) =>
+                        Message.AllowQuestion({ okToShare: checked }),
+                    }).style({ alignSelf: "center" }),
+                  ),
+            ),
+            text(
+              h,
+              "These can quote your other notes or name other articles you have. Read a note, then turn it on to include it in every link to this article.",
+              { ...type.footnote, paddingHorizontal: 16 },
+              theme.muted,
+            ),
+          ),
+          model.problem !== null &&
+            h.view
+              .style({ ...sectionCard(), padding: 16 })
+              .children(problem(h, model.problem)),
+        ),
+      );
+    }
+
+    return screen(h).children(
+      topBar(h, {
+        title: "Share",
+        ...(h.props.canGoBack ? { back: Message.Back() } : {}),
+      }),
+      screenScroll(h, { gap: 20 }).children(
+        model.loading &&
+          h.view
+            .style({
+              ...sectionCard(),
+              paddingHorizontal: 16,
+              paddingVertical: 8,
+            })
+            .children(loading(h, "Checking your links…")),
         model.loadProblem !== null &&
           h.view
-            .style({ gap: 8 })
+            .style({ ...sectionCard(), padding: 16 })
             .children(
-              alert(h, model.loadProblem),
-              button(h, "Try again", Message.Load()),
+              problem(h, model.loadProblem, { onPress: Message.Load() }),
             ),
         !model.loading &&
           model.loadProblem === null &&
           snapshot !== null &&
           links === null &&
-          body(h, "This article has no text to share yet."),
+          h.view
+            .style({ ...sectionCard(), padding: 16 })
+            .children(
+              text(
+                h,
+                "This article has no text to share yet.",
+                type.body,
+                theme.ink,
+              ),
+            ),
         !model.loading &&
           model.loadProblem === null &&
           links !== null &&
           takenDown &&
-          body(
-            h,
-            "The person who runs this site took the shared page down, so its links are off.",
-          ),
+          h.view
+            .style({ ...sectionCard(), padding: 16 })
+            .children(
+              text(
+                h,
+                "The person who runs this site took the shared page down, so its links are off.",
+                type.body,
+                theme.ink,
+              ),
+            ),
         !model.loading &&
           model.loadProblem === null &&
           snapshot !== null &&
           links !== null &&
           !takenDown &&
           h.view.style({ gap: 20 }).children(
-            h.view.style({ gap: 10 }).children(
-              section(h, "What to include"),
-              ...levels.map((option) => {
-                const selected = option === model.level;
-                const hasLink = linkForLevel(links, option) !== null;
-                return Pressable(h, {
-                  props: {
-                    disabled: model.busy,
-                    pressedStyle: { opacity: 0.7 },
-                  },
-                  onPress: Message.SelectLevel({ level: option }),
-                })
-                  .key(option)
-                  .prop("accessible", true)
-                  .prop("role", "radio")
-                  .prop("accessibilityState", {
-                    selected,
-                    disabled: model.busy,
+            h.view.style({ gap: 8 }).children(
+              h.view.style(sectionCard()).children(
+                ...levels.map((option, index) => {
+                  const selected = option === model.level;
+                  const hasLink = linkForLevel(links, option) !== null;
+                  const last = index === levels.length - 1;
+                  const rowTitle = `${levelTitle(option)}${hasLink ? " · link on" : ""}`;
+                  return Pressable(h, {
+                    props: {
+                      disabled: model.busy,
+                      pressedStyle: { backgroundColor: theme.lit },
+                    },
+                    onPress: Message.SelectLevel({ level: option }),
                   })
-                  .style({
-                    padding: 14,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: selected ? colors.ink : colors.line,
-                    gap: 4,
-                  })
-                  .children(
-                    h.text
-                      .style({
-                        color: colors.ink,
-                        fontSize: 17,
-                        fontWeight: "600",
-                      })
-                      .children(
-                        `${selected ? "[x] " : "[ ] "}${levelTitle(option)}${hasLink ? " · link on" : ""}`,
-                      ),
-                    caption(h, levelDetail(option)),
-                  );
-              }),
-              caption(h, reachDescription(links.kind)),
-            ),
-            links.kind === "article" &&
-              h.view
-                .style({
-                  gap: 8,
-                  paddingTop: 14,
-                  borderTopWidth: 1,
-                  borderColor: colors.line,
-                })
-                .children(
-                  h.view
+                    .key(option)
+                    .prop("accessible", true)
+                    .prop("role", "radio")
+                    .prop(
+                      "accessibilityLabel",
+                      `${rowTitle}, ${levelDetail(option)}`,
+                    )
+                    .prop("accessibilityState", {
+                      selected,
+                      disabled: model.busy,
+                    })
                     .style({
                       flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
+                      alignItems: "flex-start",
                       gap: 12,
+                      paddingHorizontal: 16,
+                      paddingVertical: 14,
+                      borderBottomWidth: last ? 0 : 1,
+                      borderColor: theme.separator,
                     })
                     .children(
+                      symbol(h, selected ? "checkmark.circle.fill" : "circle", {
+                        size: 20,
+                        color: theme.muted,
+                      }),
                       h.view
-                        .style({ flex: 1 })
+                        .style({ flex: 1, gap: 3 })
                         .children(
-                          body(
+                          text(h, rowTitle, type.body, theme.ink),
+                          text(
                             h,
-                            "I wrote this, or I have permission to republish it",
+                            levelDetail(option),
+                            type.footnote,
+                            theme.muted,
                           ),
                         ),
-                      Switch(h, {
-                        props: {
-                          checked: model.fullText,
-                          disabled: model.busy,
-                        },
-                        onToggle: ({ checked }) =>
-                          Message.ToggleFullText({ fullText: checked }),
-                      }),
-                    ),
-                  caption(
-                    h,
-                    model.fullText
-                      ? "The link shows the full text."
-                      : "The link shows the opening and sends people to the original for the rest.",
+                    );
+                }),
+              ),
+              text(
+                h,
+                reachDescription(links.kind),
+                { ...type.footnote, paddingHorizontal: 16 },
+                theme.muted,
+              ),
+            ),
+            links.kind === "article" &&
+              h.view.style({ gap: 8 }).children(
+                h.view
+                  .style({
+                    ...sectionCard(),
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                  })
+                  .children(
+                    h.view
+                      .style({ flex: 1 })
+                      .children(
+                        text(
+                          h,
+                          "I wrote this, or I have permission to republish it",
+                          type.body,
+                          theme.ink,
+                        ),
+                      ),
+                    Switch(h, {
+                      props: {
+                        checked: model.fullText,
+                        disabled: model.busy,
+                      },
+                      onToggle: ({ checked }) =>
+                        Message.ToggleFullText({ fullText: checked }),
+                    }).style({ alignSelf: "center" }),
                   ),
+                text(
+                  h,
+                  model.fullText
+                    ? "The link shows the full text."
+                    : "The link shows the opening and sends people to the original for the rest.",
+                  { ...type.footnote, paddingHorizontal: 16 },
+                  theme.muted,
                 ),
+              ),
             model.level !== "text" &&
               olderCount > 0 &&
-              h.view
-                .style({
-                  gap: 12,
-                  paddingTop: 14,
-                  borderTopWidth: 1,
-                  borderColor: colors.line,
-                })
-                .children(
-                  button(
-                    h,
-                    `${includedCount} of ${olderCount} older ${olderCount === 1 ? "note" : "notes"} included`,
-                    Message.ToggleOlderNotes(),
-                    { disabled: model.busy },
-                  ),
-                  model.showOlderNotes &&
-                    h.view.style({ gap: 14 }).children(
-                      caption(
-                        h,
-                        "These can quote your other notes or name other articles you have. Read a note, then turn it on to include it in every link to this article.",
-                      ),
-                      ...snapshot.notes.map((note) =>
-                        h.view
-                          .key(note._id)
-                          .style({
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 12,
-                            paddingTop: 10,
-                            borderTopWidth: 1,
-                            borderColor: colors.line,
-                          })
-                          .children(
-                            h.view
-                              .style({ flex: 1, gap: 4 })
-                              .children(
-                                caption(
-                                  h,
-                                  `${noteLabel(note)} · "${note.anchorText}"`,
-                                ),
-                                body(h, note.content),
-                              ),
-                            Switch(h, {
-                              props: {
-                                checked: note.okToShare,
-                                disabled: model.busy,
-                              },
-                              onToggle: ({ checked }) =>
-                                Message.AllowNote({
-                                  noteId: note._id,
-                                  okToShare: checked,
-                                }),
-                            }),
-                          ),
-                      ),
-                      asksQuestion &&
-                        snapshot.question !== null &&
-                        h.view
-                          .style({
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 12,
-                            paddingTop: 10,
-                            borderTopWidth: 1,
-                            borderColor: colors.line,
-                          })
-                          .children(
-                            h.view
-                              .style({ flex: 1, gap: 4 })
-                              .children(
-                                caption(h, "Reflection question"),
-                                body(h, snapshot.question.question),
-                              ),
-                            Switch(h, {
-                              props: {
-                                checked: snapshot.question.okToShare,
-                                disabled: model.busy,
-                              },
-                              onToggle: ({ checked }) =>
-                                Message.AllowQuestion({ okToShare: checked }),
-                            }),
-                          ),
-                    ),
-                ),
-            h.view
-              .style({
-                gap: 12,
-                paddingTop: 14,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              })
-              .children(
-                activeLink === null
-                  ? button(
-                      h,
-                      model.busy ? "Creating link..." : "Create link",
-                      Message.CreateLink(),
-                      { primary: true, disabled: model.busy },
+              group(h, {
+                id: "older-notes",
+                rows: [
+                  {
+                    id: "older-notes-link",
+                    title: `${includedCount} of ${olderCount} older ${olderCount === 1 ? "note" : "notes"} included`,
+                    onPress: Message.ToggleOlderNotes(),
+                  },
+                ],
+              }),
+            h.view.style(sectionCard()).children(
+              activeLink === null
+                ? Pressable(h, {
+                    props: {
+                      disabled: model.busy,
+                      pressedStyle: { backgroundColor: theme.lit },
+                    },
+                    onPress: Message.CreateLink(),
+                  })
+                    .prop("accessible", true)
+                    .prop("role", "button")
+                    .prop(
+                      "accessibilityLabel",
+                      model.busy ? "Creating link…" : "Create link",
                     )
-                  : h.view.style({ gap: 12 }).children(
-                      caption(h, sharedUrl(snapshot.origin, activeLink.token)),
-                      button(h, "Share link", Message.ShareSheet(), {
-                        primary: true,
-                        disabled: model.busy,
-                      }),
-                      button(h, "Copy link", Message.CopyLink(), {
-                        disabled: model.busy,
-                      }),
-                      model.copied && caption(h, "Link copied."),
-                      button(
+                    .style({
+                      minHeight: 52,
+                      paddingHorizontal: 16,
+                      justifyContent: "center",
+                    })
+                    .children(
+                      text(
                         h,
-                        model.busy ? "Turning link off..." : "Turn link off",
-                        Message.RequestStopLink(),
-                        { danger: true, disabled: model.busy },
+                        model.busy ? "Creating link…" : "Create link",
+                        type.body,
+                        model.busy ? theme.muted : theme.ink,
                       ),
-                    ),
-                model.problem !== null &&
-                  h.view.style({ gap: 8 }).children(
-                    alert(h, model.problem),
-                    button(h, "Try again", Message.Load(), {
+                    )
+                : h.view.children(
+                    Pressable(h, {
+                      props: {
+                        disabled: model.busy,
+                        pressedStyle: { backgroundColor: theme.lit },
+                      },
+                      onPress: Message.ShareSheet(),
+                    })
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", "Share link")
+                      .style({
+                        minHeight: 52,
+                        paddingHorizontal: 16,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        borderBottomWidth: 1,
+                        borderColor: theme.separator,
+                      })
+                      .children(
+                        symbol(h, "square.and.arrow.up", {
+                          size: 18,
+                          color: model.busy ? theme.muted : theme.ink,
+                        }),
+                        text(
+                          h,
+                          "Share link",
+                          type.body,
+                          model.busy ? theme.muted : theme.ink,
+                        ),
+                      ),
+                    Pressable(h, {
+                      props: {
+                        disabled: model.busy,
+                        pressedStyle: { backgroundColor: theme.lit },
+                      },
+                      onPress: Message.CopyLink(),
+                    })
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", "Copy link")
+                      .style({
+                        minHeight: 52,
+                        paddingHorizontal: 16,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        borderBottomWidth: 1,
+                        borderColor: theme.separator,
+                      })
+                      .children(
+                        h.view
+                          .style({
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 12,
+                          })
+                          .children(
+                            symbol(h, "link", {
+                              size: 18,
+                              color: model.busy ? theme.muted : theme.ink,
+                            }),
+                            text(
+                              h,
+                              "Copy link",
+                              type.body,
+                              model.busy ? theme.muted : theme.ink,
+                            ),
+                          ),
+                        model.copied &&
+                          text(h, "Copied", type.subheadline, theme.muted),
+                      ),
+                    Pressable(h, {
+                      props: {
+                        disabled: model.busy,
+                        pressedStyle: { backgroundColor: theme.lit },
+                      },
+                      onPress: Message.RequestStopLink(),
+                    })
+                      .prop("accessible", true)
+                      .prop("role", "button")
+                      .prop("accessibilityLabel", "Turn link off")
+                      .style({
+                        minHeight: 52,
+                        paddingHorizontal: 16,
+                        justifyContent: "center",
+                      })
+                      .children(
+                        text(
+                          h,
+                          model.busy ? "Turning link off…" : "Turn link off",
+                          type.body,
+                          model.busy ? theme.muted : theme.loud,
+                        ),
+                      ),
+                  ),
+              model.problem !== null &&
+                h.view
+                  .style({
+                    padding: 16,
+                    borderTopWidth: 1,
+                    borderColor: theme.separator,
+                  })
+                  .children(
+                    problem(h, model.problem, {
+                      onPress: Message.Load(),
                       disabled: model.busy,
                     }),
                   ),
-              ),
+            ),
           ),
       ),
     );

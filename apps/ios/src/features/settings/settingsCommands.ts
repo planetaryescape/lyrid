@@ -6,7 +6,6 @@ import {
   BiblePreferences,
   BibleTranslation,
   ModelCatalogue,
-  ModelRole,
   ProviderCapabilities,
   ProviderId,
   ReaderIdentity,
@@ -45,6 +44,18 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
         ],
         { concurrency: "unbounded" },
       );
+    const ownerSetup = reader?.isOwner
+      ? yield* api
+          .query(
+            "ownerSetup:status",
+            {},
+            Schema.Struct({ step: Schema.String }),
+          )
+          .pipe(
+            Effect.map(({ step }) => step),
+            Effect.orElseSucceed(() => null),
+          )
+      : null;
     const translations = bible.enabled
       ? yield* api.query(
           "bible:translations",
@@ -57,6 +68,7 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
       account,
       origin,
       reader,
+      ownerSetup,
       bible,
       translations,
       models,

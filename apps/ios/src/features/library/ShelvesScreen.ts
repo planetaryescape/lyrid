@@ -9,21 +9,18 @@ import {
   emptyState,
   loading,
   problem,
-  screen,
   screenScroll,
   tabBarClearance,
   text,
   textButton,
   topBar,
+  edgeScreen,
 } from "../../ui/pieces";
+import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
-import {
-  ChooseFile,
-  uploading,
-  uploadStatus,
-  watchUpload,
-} from "./ImportFileButton";
-import { articleRow, pillSearch } from "./libraryPieces";
+import { uploadStatus, watchUpload } from "./ImportFileButton";
+import { articleRow, iconButton, pillSearch } from "./libraryPieces";
+import { PassageShelf } from "./PassageShelf";
 import {
   Action,
   ActOnRow,
@@ -32,9 +29,14 @@ import {
   InspectRow,
   loadFields,
   LoadCounts,
+  LoadOffline,
   LoadShelf,
+  OfflineCopy,
+  offlineFields,
   panelFields,
   PreviewDeletion,
+  UndoArchive,
+  undoFields,
 } from "./ShelfCommands";
 import { Counts, Row, Shelf, shelfEmpty, shelfNames } from "./shelfData";
 import { rowSheet } from "./ShelfPanel";
@@ -44,6 +46,9 @@ const Message = UiSchema.TaggedEnum({
   Bar: { item: Schema.String },
   ShelfMenu: { item: Schema.String },
   Chosen: {},
+  Passages: { empty: Schema.Boolean },
+  Undo: {},
+  Dismiss: {},
   Observed: { stage: UploadStage },
   Open: { articleId: Schema.String },
   Search: { text: Schema.String },
@@ -59,6 +64,8 @@ const Message = UiSchema.TaggedEnum({
   ...loadFields,
   ...panelFields,
   ...countFields,
+  ...undoFields,
+  ...offlineFields,
 });
 
 function emptyMessage(
@@ -93,6 +100,18 @@ const Model = Schema.Struct({
   confirming: Schema.NullOr(Action),
   counts: Counts,
   upload: UploadStage,
+  offline: Schema.Array(OfflineCopy),
+  attempt: Schema.Int,
+  passagesEmpty: Schema.Boolean,
+  archived: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      finishedAt: Schema.Finite,
+    }),
+  ),
+  undoing: Schema.Boolean,
+  undoError: Schema.NullOr(Schema.String),
 });
 
 const closed = {
@@ -158,33 +177,64 @@ const ShelvesView = Native.component({
       limit: null,
       counts: { upNext: null, saved: null, loved: null, finished: null },
       upload: UploadStage.Idle(),
+      offline: [],
+      attempt: 0,
+      passagesEmpty: false,
+      archived: null,
+      undoing: false,
+      undoError: null,
     }).run(
       load({ shelf: "upNext", search: "", byTopic: false }),
       LoadCounts.make({}),
+      LoadOffline.make({}),
     ),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
     Bar: ($, { item }) => {
       if (item === "ask") return $.run(push(AppRoute.Ask()));
       if (item === "downloads") return $.run(push(AppRoute.Downloads()));
-      if (item === "add") return $.run(push(AppRoute.AddLink()));
-      if (item === "sources") return $.run(push(AppRoute.Sources()));
-      return item === "pdf" && !uploading($.model.upload)
-        ? $.run(ChooseFile.make({}))
-        : $;
+      return item === "sources" ? $.run(push(AppRoute.Sources())) : $;
     },
     ShelfMenu: ($, { item }) => {
       if (isShelf(item)) {
         return $.model.busy
           ? $
-          : $.evolve({ ...fresh, shelf: item }).run(
-              load({ ...$.model, shelf: item }),
-            );
+          : $.evolve({
+              ...fresh,
+              shelf: item,
+              passagesEmpty: false,
+            }).run(load({ ...$.model, shelf: item }), LoadOffline.make({}));
       }
       const minutes = lengths.find((value) => `length-${value}` === item);
       return minutes === undefined ? $ : $.evolve({ limit: minutes });
     },
     Chosen: ($) => $,
+    Passages: ($, { empty }) => $.evolve({ passagesEmpty: empty }),
+    Offline: ($, { copies }) => $.evolve({ offline: copies }),
+    Dismiss: ($) => $.evolve({ archived: null, undoError: null }),
+    Undo: ($) => {
+      const { archived, undoing } = $.model;
+      return archived === null || undoing
+        ? $
+        : $.evolve({ undoing: true, undoError: null }).run(
+            UndoArchive.make({
+              id: archived.id,
+              finishedAt: archived.finishedAt,
+            }),
+          );
+    },
+    Undone: ($) =>
+      $.evolve({
+        archived: null,
+        undoing: false,
+        refreshing: true,
+        attempt: $.model.attempt + 1,
+      }).run(load($.model), LoadCounts.make({})),
+    UndoFailed: ($, { message }) =>
+      $.evolve({ undoing: false, undoError: message, refreshing: true }).run(
+        load($.model),
+        LoadCounts.make({}),
+      ),
     Observed: ($, { stage }) => $.evolve({ upload: stage }),
     Counted: ($, { counts }) =>
       $.evolve({
@@ -209,10 +259,12 @@ const ShelvesView = Native.component({
     Refresh: ($) =>
       $.model.busy || $.model.refreshing
         ? $
-        : $.evolve({ refreshing: true, loadingMore: false, problem: null }).run(
-            load($.model),
-            LoadCounts.make({}),
-          ),
+        : $.evolve({
+            refreshing: true,
+            loadingMore: false,
+            problem: null,
+            attempt: $.model.attempt + 1,
+          }).run(load($.model), LoadCounts.make({}), LoadOffline.make({})),
     More: ($) =>
       $.model.loadingMore || $.model.refreshing || $.model.cursor === null
         ? $
@@ -262,7 +314,7 @@ const ShelvesView = Native.component({
           }).run(PreviewDeletion.make({ id: $.model.details.id })),
     Previewed: ($, { warning }) => $.evolve({ warning }),
     Act: ($, { action }) =>
-      $.model.busy || $.model.details === null
+      $.model.busy || $.model.undoing || $.model.details === null
         ? $
         : $.evolve({ busy: true, panelProblem: null }).run(
             ActOnRow.make({
@@ -271,11 +323,26 @@ const ShelvesView = Native.component({
               finishedAt: $.model.details.finishedAt,
             }),
           ),
-    Acted: ($) =>
-      $.evolve({ ...closed, loadingMore: false, refreshing: true }).run(
-        load($.model),
-        LoadCounts.make({}),
-      ),
+    Acted: ($, { archivedAt }) => {
+      const { selected, archived, confirming } = $.model;
+      const gone =
+        archived?.id === selected?.id &&
+        (confirming === "restore" || confirming === "delete");
+      return $.evolve({
+        ...closed,
+        loadingMore: false,
+        refreshing: true,
+        attempt: $.model.attempt + 1,
+        ...(archivedAt !== null && selected !== null
+          ? {
+              archived: { ...selected, finishedAt: archivedAt },
+              undoError: null,
+            }
+          : gone
+            ? { archived: null, undoError: null }
+            : {}),
+      }).run(load($.model), LoadCounts.make({}));
+    },
     PanelFailed: ($, { message }) =>
       $.evolve({ busy: false, panelProblem: message }),
   },
@@ -301,10 +368,34 @@ const ShelvesView = Native.component({
         ? shelfNames[shelf]
         : `${shelfNames[shelf]} · ${count}`;
     };
+    const offline = new Map(model.offline.map((copy) => [copy.id, copy]));
+    const listed =
+      model.shelf === "books" && term === "" && !model.loading
+        ? [
+            ...shown,
+            ...model.offline
+              .filter(
+                (copy) =>
+                  copy.book && !shown.some((item) => item.id === copy.id),
+              )
+              .map((copy) => ({
+                id: copy.id,
+                title: copy.title,
+                detail: "",
+                rating: null,
+                note: "",
+                book: true,
+              })),
+          ]
+        : shown;
+    const passages = model.shelf === "saved" && term === "";
     const empty =
-      !model.loading && model.problem === null && shown.length === 0;
+      !model.loading &&
+      model.problem === null &&
+      listed.length === 0 &&
+      (!passages || model.passagesEmpty);
 
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         title: "Library",
         large: true,
@@ -314,31 +405,12 @@ const ShelvesView = Native.component({
         ],
         trailing: [
           {
-            id: "add-menu",
-            symbol: "plus",
-            label: "Add",
-            menu: [
-              {
-                items: [
-                  {
-                    id: "pdf",
-                    title: "Open PDF or EPUB",
-                    symbol: "doc.richtext",
-                    disabled: uploading(model.upload),
-                  },
-                  { id: "add", title: "Add link or text", symbol: "plus" },
-                ],
-              },
-            ],
-          },
-          {
             id: "downloads",
             symbol: "arrow.down.circle",
             label: "Downloads",
           },
         ],
         onPress: (item) => Message.Bar({ item }),
-        onSelect: (item) => Message.Bar({ item }),
       }),
       screenScroll(h)
         .prop("contentContainerStyle", {
@@ -361,6 +433,33 @@ const ShelvesView = Native.component({
             uploadStatus(h, model.upload, (articleId) =>
               Message.Open({ articleId }),
             ),
+            model.archived !== null &&
+              h.view
+                .style({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  borderBottomWidth: 1,
+                  borderColor: theme.separator,
+                })
+                .children(
+                  text(h, `Archived “${model.archived.title}”`, {
+                    ...type.subheadline,
+                    flex: 1,
+                  }).prop("numberOfLines", 2),
+                  textButton(h, {
+                    label: "Undo",
+                    onPress: Message.Undo(),
+                    disabled: model.undoing,
+                  }),
+                  iconButton(h, {
+                    symbol: "xmark",
+                    label: "Dismiss",
+                    onPress: Message.Dismiss(),
+                  }),
+                ),
+            model.undoError !== null &&
+              text(h, model.undoError, type.footnote, theme.muted),
             model.search === ""
               ? h.view
                   .style({
@@ -423,14 +522,15 @@ const ShelvesView = Native.component({
               term === "" ? `Loading ${shelfNames[model.shelf]}` : "Searching",
             ),
           h.view.children(
-            ...shown.map((item) =>
+            ...listed.map((item) =>
               articleRow(h, {
                 id: item.id,
                 title: item.title,
                 detail: item.detail,
                 rating: item.rating,
                 note: item.note,
-                book: item.book,
+                book: item.book || offline.get(item.id)?.book === true,
+                offline: offline.get(item.id)?.label,
                 onPress: Message.Open({ articleId: item.id }),
                 onOptions: Message.Options({
                   id: item.id,
@@ -439,6 +539,12 @@ const ShelvesView = Native.component({
               }),
             ),
           ),
+          passages &&
+            PassageShelf(h, {
+              key: "passages",
+              props: { attempt: model.attempt },
+              onEmit: (event) => Message.Passages({ empty: event.empty }),
+            }),
           empty &&
             emptyState(h, {
               symbol: term === "" ? "books.vertical" : "magnifyingglass",
@@ -520,7 +626,8 @@ export const ShelvesScreen = Component.provide(
   Layer.mergeAll(
     LoadShelf.layer,
     LoadCounts.layer,
-    ChooseFile.layer,
+    LoadOffline.layer,
+    UndoArchive.layer,
     InspectRow.layer,
     PreviewDeletion.layer,
     ActOnRow.layer,

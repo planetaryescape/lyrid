@@ -1,18 +1,12 @@
 import { Native } from "@effect/ui-native";
-import { Effect, Schema, Stream } from "effect";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { AppRoute } from "../../app/Routes";
+import { Effect, Stream } from "effect";
+import { Command, Subscription, UiSchema } from "effect/ui";
 import { DocumentUpload, UploadStage } from "../../library/DocumentUpload";
 import { loading, problem, text, textButton } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 
-const Message = UiSchema.TaggedEnum({
-  Choose: {},
-  Chosen: {},
-  Observed: { stage: UploadStage },
-  Open: { articleId: Schema.String },
-});
+const Message = UiSchema.TaggedEnum({ Chosen: {} });
 
 export class ChooseFile extends Command.Service<ChooseFile>()("Import.choose", {
   success: Message.cases.Chosen,
@@ -63,39 +57,3 @@ export function uploadStatus<M>(
       )
   );
 }
-
-const ImportView = Native.component({
-  name: "ImportFileButton",
-  props: Schema.Struct({}),
-  model: Schema.Struct({ stage: UploadStage }),
-  message: Message,
-  restore: false,
-}).make({
-  init: () => ({ stage: UploadStage.Idle() }),
-  subscriptions: () => [watchUpload((stage) => Message.Observed({ stage }))],
-  update: {
-    Choose: ($) => $.run(ChooseFile.make({})),
-    Chosen: ($) => $,
-    Observed: ($, { stage }) => $.evolve({ stage }),
-    Open: ($, { articleId }) =>
-      $.run(
-        Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
-          Command.asNoop,
-        ),
-      ),
-  },
-  view: (h, { stage }) =>
-    h.view.style({ gap: 10 }).children(
-      uploadStatus(h, stage, (articleId) => Message.Open({ articleId })),
-      textButton(h, {
-        label:
-          stage._tag === "Problem"
-            ? "Try again with a file"
-            : "Open PDF or EPUB",
-        onPress: Message.Choose(),
-        disabled: uploading(stage),
-      }),
-    ),
-});
-
-export const ImportFileButton = Component.provide(ImportView, ChooseFile.layer);

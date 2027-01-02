@@ -10,11 +10,11 @@ import {
   loading,
   problem,
   quietButton,
-  screen,
   screenScroll,
   tabBarClearance,
   textButton,
   topBar,
+  edgeScreen,
 } from "../../ui/pieces";
 import { articleRow, pillSearch } from "../library/libraryPieces";
 
@@ -124,7 +124,7 @@ const View = Native.component({
     const shown = items.filter((item) =>
       `${item.title} ${item.author ?? ""}`.toLocaleLowerCase().includes(term),
     );
-    return screen(h).children(
+    return edgeScreen(h).children(
       topBar(h, {
         title: "Downloads",
         large: true,

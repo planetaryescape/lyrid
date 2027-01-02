@@ -1,5 +1,5 @@
 import type { Native } from "@effect/ui-native";
-import { Pressable } from "@effect/ui-native/kit";
+import { Pan, Pressable } from "@effect/ui-native/kit";
 import { symbol, text } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
@@ -228,6 +228,62 @@ function stroke<M>(
   });
 }
 
+export function ideaGeometry(options: {
+  readonly centreKey: string;
+  readonly nodes: ReadonlyArray<MapNode>;
+  readonly edges: ReadonlyArray<MapEdge>;
+  readonly width: number;
+  readonly minRows: number;
+}) {
+  const slots = ideaSlots(options.centreKey, options.nodes, options.edges);
+  const used = new Set(slots.values());
+  const rows = [...used].map((slot) => Math.floor(slot / 3));
+  const top = Math.min(...rows);
+  const actual = Math.max(...rows) - top + 1;
+  const shown = Math.max(options.minRows, actual);
+  const column = options.width / 3;
+  const captioned = column >= 180;
+  const row = captioned ? card + 18 : card;
+  const offset = ((shown - actual) * row) / 2;
+  return {
+    slots,
+    used,
+    top,
+    column,
+    captioned,
+    offset,
+    height: shown * row,
+    point: (slot: number) => ({
+      x: ((slot % 3) + 0.5) * column,
+      y: offset + (Math.floor(slot / 3) - top + 0.5) * row,
+    }),
+    size: (slot: number) => ({
+      width: Math.max(44, column - (slot === centreSlot ? 6 : 14)),
+      height: card - (slot === centreSlot ? 6 : 16),
+    }),
+  };
+}
+
+export function ideaDropTarget(
+  geometry: ReturnType<typeof ideaGeometry>,
+  source: string,
+  dx: number,
+  dy: number,
+): string | undefined {
+  const from = geometry.slots.get(source);
+  if (from === undefined) return undefined;
+  const start = geometry.point(from);
+  return [...geometry.slots].find(([key, slot]) => {
+    const at = geometry.point(slot);
+    const size = geometry.size(slot);
+    return (
+      key !== source &&
+      Math.abs(start.x + dx - at.x) <= size.width / 2 &&
+      Math.abs(start.y + dy - at.y) <= size.height / 2
+    );
+  })?.[0];
+}
+
 function nodeCard<M>(
   h: Native.H<M>,
   node: MapNode,
@@ -236,6 +292,11 @@ function nodeCard<M>(
     readonly at: Point;
     readonly size: Size;
     readonly onPress: M;
+    readonly onLongPress: M;
+    readonly onRelease: M;
+    readonly lift: { readonly dx: number; readonly dy: number } | undefined;
+    readonly target: boolean;
+    readonly reduceMotion: boolean;
   },
 ) {
   const centre = options.slot === centreSlot;
@@ -248,8 +309,16 @@ function nodeCard<M>(
         ? theme.pencil
         : theme.ink;
   return Pressable(h, {
-    props: { pressedStyle: { opacity: 0.8 } },
+    props: {
+      delayLongPress: 400,
+      pressedStyle: {
+        opacity: 0.8,
+        ...(options.reduceMotion ? {} : { transform: [{ scale: 0.96 }] }),
+      },
+    },
     onPress: options.onPress,
+    onLongPress: () => options.onLongPress,
+    onPressOut: () => options.onRelease,
   })
     .key(`map-node-${node.key}`)
     .prop("testID", `map-node-${node.key}`)
@@ -268,8 +337,9 @@ function nodeCard<M>(
       justifyContent: "center",
       gap: 4,
       backgroundColor: outer ? theme.page : theme.surface,
-      borderWidth: centre ? 1.5 : 1,
-      borderColor: centre ? inkAt(0.55) : inkAt(outer ? 0.11 : 0.18),
+      borderWidth: centre || options.target ? 1.5 : 1,
+      borderColor:
+        centre || options.target ? inkAt(0.55) : inkAt(outer ? 0.11 : 0.18),
       borderRadius: centre ? 14 : 11,
       ...(centre
         ? {
@@ -279,6 +349,15 @@ function nodeCard<M>(
             shadowOffset: { width: 0, height: 3 },
           }
         : {}),
+      zIndex: options.lift === undefined ? (centre ? 2 : outer ? 0 : 1) : 3,
+      transform:
+        options.lift === undefined
+          ? []
+          : [
+              { translateX: options.lift.dx },
+              { translateY: options.lift.dy },
+              { scale: 1.05 },
+            ],
     })
     .children(
       symbol(h, ideaSymbol(node.kind), { size: centre ? 16 : 12, color }),
@@ -305,29 +384,33 @@ export function ideaMap<M>(
     readonly edges: ReadonlyArray<MapEdge>;
     readonly width: number;
     readonly minRows: number;
+    readonly lifted: {
+      readonly key: string;
+      readonly dragging: boolean;
+      readonly dx: number;
+      readonly dy: number;
+    } | null;
+    readonly traversed: { readonly from: string; readonly to: string } | null;
+    readonly reduceMotion: boolean;
     readonly onSelect: (node: MapNode) => M;
     readonly onSized: (width: number) => NoInfer<M>;
+    readonly onLift: (key: string) => NoInfer<M>;
+    readonly onRelease: (key: string) => NoInfer<M>;
+    readonly onDragStart: NoInfer<M>;
+    readonly onDragMove: (dx: number, dy: number) => NoInfer<M>;
+    readonly onDragEnd: (dx: number, dy: number) => NoInfer<M>;
+    readonly onDragCancel: NoInfer<M>;
+    readonly onZoom: (zoom: number) => NoInfer<M>;
   },
 ) {
-  const slots = ideaSlots(options.centreKey, options.nodes, options.edges);
-  const used = new Set(slots.values());
-  const rows = [...used].map((slot) => Math.floor(slot / 3));
-  const top = Math.min(...rows);
-  const actual = Math.max(...rows) - top + 1;
-  const shown = Math.max(options.minRows, actual);
-  const column = options.width / 3;
-  const captioned = column >= 180;
-  const row = captioned ? card + 18 : card;
-  const offset = ((shown - actual) * row) / 2;
-  const point = (slot: number) => ({
-    x: ((slot % 3) + 0.5) * column,
-    y: offset + (Math.floor(slot / 3) - top + 0.5) * row,
-  });
-  const size = (slot: number) => ({
-    width: Math.max(44, column - (slot === centreSlot ? 6 : 14)),
-    height: card - (slot === centreSlot ? 6 : 16),
-  });
-  const height = shown * row;
+  const geometry = ideaGeometry(options);
+  const { slots, used, top, column, captioned, offset, height, point, size } =
+    geometry;
+  const lifted = options.lifted;
+  const target =
+    lifted === null || !lifted.dragging
+      ? undefined
+      : ideaDropTarget(geometry, lifted.key, lifted.dx, lifted.dy);
   const captions = new Set<string>();
 
   const lines = options.edges.flatMap((edge) => {
@@ -348,33 +431,45 @@ export function ideaMap<M>(
         })
       : trimmed(point(a), size(a), point(b), size(b));
     const linked = edge.reasons.some((reason) => reason.type === "linked");
+    const travelled =
+      options.traversed !== null &&
+      [edge.a, edge.b].includes(options.traversed.from) &&
+      [edge.a, edge.b].includes(options.traversed.to);
     const color = inkAt(
-      linked ? 0.65 : a === centreSlot || b === centreSlot ? 0.42 : 0.22,
+      travelled
+        ? 0.92
+        : linked
+          ? 0.65
+          : a === centreSlot || b === centreSlot
+            ? 0.42
+            : 0.22,
     );
-    const dots = linked
-      ? [points[0], points[points.length - 1]].flatMap((tip, index) =>
-          tip === undefined
-            ? []
-            : [
-                h.view.key(`dot-${edge.id}-${index}`).style({
-                  position: "absolute",
-                  left: tip.x - 2,
-                  top: tip.y - 2,
-                  width: 4,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: color,
-                }),
-              ],
-        )
-      : [];
+    const dot = travelled ? 5 : 4;
+    const dots =
+      linked || travelled
+        ? [points[0], points[points.length - 1]].flatMap((tip, index) =>
+            tip === undefined
+              ? []
+              : [
+                  h.view.key(`dot-${edge.id}-${index}`).style({
+                    position: "absolute",
+                    left: tip.x - dot / 2,
+                    top: tip.y - dot / 2,
+                    width: dot,
+                    height: dot,
+                    borderRadius: dot / 2,
+                    backgroundColor: color,
+                  }),
+                ],
+          )
+        : [];
     return [
       ...stroke(h, {
-        id: `line-${edge.id}`,
+        id: `line-${options.centreKey}-${edge.id}`,
         points,
-        weight: linked ? 1.5 : 1,
+        weight: travelled ? 2.2 : linked ? 1.5 : 1,
         color,
-        dashed: edge.needsAi,
+        dashed: edge.needsAi && !travelled,
       }),
       ...dots,
     ];
@@ -439,7 +534,14 @@ export function ideaMap<M>(
     .prop("testID", "idea-map")
     .children(
       h.scroll
-        .key(`zoom-${options.centreKey}`)
+        .key("zoom")
+        .prop("scrollEnabled", lifted === null)
+        .prop("scrollEventThrottle", 32)
+        .on("scroll", (scroll) =>
+          options.width > 0 && scroll.contentWidth > 0
+            ? options.onZoom(scroll.contentWidth / options.width)
+            : undefined,
+        )
         .prop("maximumZoomScale", 2.5)
         .prop("minimumZoomScale", 1)
         .prop("pinchGestureEnabled", true)
@@ -448,23 +550,41 @@ export function ideaMap<M>(
         .prop("showsHorizontalScrollIndicator", false)
         .style({ height })
         .children(
-          h.view.style({ width: options.width, height }).children(
-            ...lines,
-            ...labels,
-            ...options.nodes.flatMap((node) => {
-              const slot = slots.get(node.key);
-              return slot === undefined
-                ? []
-                : [
-                    nodeCard(h, node, {
-                      slot,
-                      at: point(slot),
-                      size: size(slot),
-                      onPress: options.onSelect(node),
-                    }),
-                  ];
-            }),
-          ),
+          Pan(h, {
+            props: {
+              capture: true,
+              threshold: 4,
+              blockNative: true,
+              cancelable: false,
+            },
+            onStart: () => (lifted === null ? undefined : options.onDragStart),
+            onMove: ({ dx, dy }) => options.onDragMove(dx, dy),
+            onEnd: ({ dx, dy }) => options.onDragEnd(dx, dy),
+            onCancel: () => options.onDragCancel,
+          })
+            .style({ width: options.width, height })
+            .children(
+              ...lines,
+              ...labels,
+              ...options.nodes.flatMap((node) => {
+                const slot = slots.get(node.key);
+                return slot === undefined
+                  ? []
+                  : [
+                      nodeCard(h, node, {
+                        slot,
+                        at: point(slot),
+                        size: size(slot),
+                        onPress: options.onSelect(node),
+                        onLongPress: options.onLift(node.key),
+                        onRelease: options.onRelease(node.key),
+                        lift: lifted?.key === node.key ? lifted : undefined,
+                        target: target === node.key,
+                        reduceMotion: options.reduceMotion,
+                      }),
+                    ];
+              }),
+            ),
         ),
     );
 }

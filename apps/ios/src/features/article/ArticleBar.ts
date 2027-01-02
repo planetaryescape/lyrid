@@ -1,5 +1,5 @@
 import type { Native } from "@effect/ui-native";
-import { Pressable } from "@effect/ui-native/kit";
+import { Pressable, SafeArea } from "@effect/ui-native/kit";
 import { symbol, text } from "../../ui/pieces";
 import { type MenuSection, nativeButtons } from "../../ui/native";
 import { theme } from "../../ui/theme";
@@ -12,6 +12,12 @@ interface BarState {
   readonly downloaded: boolean;
   readonly downloading: boolean;
   readonly busy: boolean;
+  readonly writing: boolean;
+  readonly back: string | null;
+  readonly landmarks: ReadonlyArray<{
+    readonly row: number;
+    readonly title: string;
+  }>;
 }
 
 function menu({
@@ -19,12 +25,16 @@ function menu({
   downloaded,
   downloading,
   busy,
+  writing,
+  back,
+  landmarks,
 }: BarState): ReadonlyArray<MenuSection> {
   const online = !article.offline;
+  const book = article.unitIndex !== null;
   const standing = [
     {
       id: "done",
-      title: article.finished ? "Mark unread" : "Done",
+      title: article.finished ? "Unread" : "Done",
       symbol: article.finished ? "arrow.uturn.backward" : "checkmark",
       disabled: busy,
     },
@@ -41,16 +51,62 @@ function menu({
       disabled: busy,
     },
   ];
+  const places = [
+    ...(back === null
+      ? []
+      : [{ id: "back-to", title: back, symbol: "arrow.uturn.backward" }]),
+    { id: "beginning", title: "Beginning", symbol: "arrow.up.to.line" },
+    { id: "end", title: "Reflection", symbol: "square.and.pencil" },
+    ...landmarks.map(({ row, title }) => ({ id: `row-${row}`, title })),
+  ];
+  const more = !online || article.remarks.length === 0 || article.scripture;
   const items = [
     { id: "map", title: "Map and search", symbol: "list.number" },
-    ...(article.unitIndex !== null && article.chapters.length > 0
+    {
+      id: "go-to",
+      title: "Go to",
+      symbol: "arrow.up.and.down.text.horizontal",
+      menu: [{ items: places }],
+    },
+    ...(book && article.chapters.length > 0
       ? [{ id: "chapters", title: "Chapters", symbol: "list.bullet" }]
       : []),
     ...(online
       ? [
           { id: "ask", title: "Ask the article", symbol: "text.bubble" },
           { id: "margin", title: "Notes", symbol: "note.text" },
-          { id: "reflect", title: "Rate this article", symbol: "star" },
+          { id: "end", title: "Rate this article", symbol: "star" },
+        ]
+      : []),
+    ...(writing
+      ? [
+          {
+            id: "writing",
+            title: "Writing margin notes…",
+            symbol: "hourglass",
+            disabled: true,
+          },
+        ]
+      : more
+        ? []
+        : [
+            {
+              id: "more-notes",
+              title: "More margin notes",
+              symbol: "text.badge.plus",
+            },
+            ...(book
+              ? []
+              : [
+                  {
+                    id: "replace-notes",
+                    title: "Replace margin notes…",
+                    symbol: "arrow.counterclockwise",
+                  },
+                ]),
+          ]),
+    ...(online
+      ? [
           { id: "listen", title: "Listen from here", symbol: "headphones" },
           { id: "share", title: "Share article…", symbol: "link.badge.plus" },
         ]
@@ -60,9 +116,9 @@ function menu({
     ...(online
       ? [{ id: "copy-link", title: "Copy link", symbol: "link" }]
       : []),
-    { id: "send", title: "Share…", symbol: "square.and.arrow.up" },
+    { id: "send", title: "Share", symbol: "square.and.arrow.up" },
     ...(article.url
-      ? [{ id: "original", title: "Open original", symbol: "safari" }]
+      ? [{ id: "original", title: "Original", symbol: "safari" }]
       : []),
   ];
   const keeping = [
@@ -71,7 +127,7 @@ function menu({
           {
             id: "remove-download",
             title: "Remove download",
-            symbol: "trash",
+            symbol: "minus.circle",
             disabled: downloading,
           },
         ]
@@ -95,18 +151,21 @@ function menu({
           },
         ]
       : []),
+    ...(online && !article.scripture
+      ? [
+          {
+            id: "delete",
+            title: `Delete ${book ? "book" : "article"}…`,
+            symbol: "trash",
+            destructive: true,
+          },
+        ]
+      : []),
   ];
   return [
-    ...(online ? [{ items: standing }] : []),
+    ...(online ? [{ size: "medium" as const, items: standing }] : []),
     { items },
-    {
-      title: "Go to",
-      items: [
-        { id: "beginning", title: "Beginning", symbol: "arrow.up.to.line" },
-        { id: "end", title: "Reflection", symbol: "square.and.pencil" },
-      ],
-    },
-    { items: sending },
+    { size: "medium" as const, items: sending },
     { items: keeping },
   ].filter((section) => section.items.length > 0);
 }
@@ -116,6 +175,8 @@ function menuMessage(
   article: LoadedArticle,
   endRow: number,
 ): Message | undefined {
+  if (id.startsWith("row-"))
+    return Message.Jumped({ row: Number(id.slice(4)) });
   switch (id) {
     case "done":
       return Message.ToggleDone();
@@ -129,12 +190,19 @@ function menuMessage(
       return Message.Show({ panel: "map" });
     case "chapters":
       return Message.Show({ panel: "chapters" });
+    case "delete":
+      return Message.Show({ panel: "delete" });
     case "ask":
     case "margin":
-    case "reflect":
     case "listen":
     case "share":
       return Message.Go({ to: id });
+    case "more-notes":
+      return Message.MoreNotes();
+    case "replace-notes":
+      return Message.ReplaceNotes();
+    case "back-to":
+      return Message.WentBack();
     case "beginning":
       return Message.Jumped({ row: 0 });
     case "end":
@@ -166,7 +234,7 @@ export function articleBar(
   },
 ) {
   const { article, number, count } = options;
-  return h.view.children(
+  return SafeArea(h).children(
     h.view
       .style({
         minHeight: 53,

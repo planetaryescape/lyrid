@@ -48,6 +48,8 @@
 		<string>AtkinsonHyperlegible-Bold.ttf</string>
 		<string>AtkinsonHyperlegible-Italic.ttf</string>
 		<string>AtkinsonHyperlegible-BoldItalic.ttf</string>
+		<string>CinzelDecorative-Bold.ttf</string>
+		<string>UnifrakturMaguntia-Book.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

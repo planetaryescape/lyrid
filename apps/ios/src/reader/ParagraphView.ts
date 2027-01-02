@@ -150,6 +150,8 @@ export interface ParagraphWireProps {
   readonly lineSpacing: number;
   readonly justified: boolean;
   readonly indented: boolean;
+  readonly dropCap?: "off" | "text" | "ornate" | "gothic";
+  readonly dropLines?: number;
   readonly selectable: boolean;
   readonly accessibilityLabel?: string | undefined;
   readonly accessibilityHint?: string | undefined;
@@ -170,6 +172,8 @@ export interface ParagraphViewProps {
   readonly lineSpacing?: number | undefined;
   readonly justified?: boolean | undefined;
   readonly indented?: boolean | undefined;
+  readonly dropCap?: ParagraphWireProps["dropCap"];
+  readonly dropLines?: number | undefined;
   readonly selectable?: boolean | undefined;
   readonly accessibilityLabel?: string | undefined;
   readonly accessibilityHint?: string | undefined;
@@ -555,6 +559,9 @@ export const buildParagraphProps = (
     lineSpacing: input.lineSpacing ?? 0.32,
     justified: input.justified ?? false,
     indented: input.indented ?? false,
+    ...(input.dropCap === undefined
+      ? {}
+      : { dropCap: input.dropCap, dropLines: input.dropLines ?? 3 }),
     selectable: input.selectable ?? true,
     accessibilityLabel: input.accessibilityLabel,
     accessibilityHint: input.accessibilityHint,

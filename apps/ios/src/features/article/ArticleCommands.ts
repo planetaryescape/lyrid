@@ -1,12 +1,17 @@
 import { Native } from "@effect/ui-native";
 import { Linking, Share } from "@effect/ui-native/kit";
-import { Effect, Schema, SubscriptionRef } from "effect";
+import { Effect, Schema, Record } from "effect";
 import { Command } from "effect/ui";
 import { AccountApi, type AccountApiError } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { Downloads } from "../../downloads/Downloads";
-import { ReadingAppearance } from "../../reader/appearance/ReadingAppearance";
-import { ReadingAppearanceSession } from "../../reader/appearance/ReadingAppearanceSession";
+import {
+  AnswerDepth,
+  AnswerLength,
+  AnswerLevel,
+  AnswerWeb,
+} from "../../reader/appearance/ReadingAppearance";
+import { loadAppearance } from "../../reader/appearance/ReadingAppearanceSession";
 import { clipText, postSiteEndpoint } from "../ask/AskTransport";
 import { articleBlocks } from "./ArticleContent";
 import {
@@ -20,6 +25,13 @@ import {
 import { Message } from "./ArticleMessage";
 import { sourceName } from "./ArticlePlace";
 import { Bootstrap, uuid } from "./ArticleSource";
+
+const splitDrafts = (
+  kept: Readonly<Record<string, { words: string; clientKey: string }>>,
+) => ({
+  drafts: Record.map(kept, (draft) => draft.words),
+  noteKeys: Record.map(kept, (draft) => draft.clientKey),
+});
 
 const failedLoad = (message: string) =>
   Message.Answered({ outcome: { _tag: "Failed", message } });
@@ -73,9 +85,10 @@ const downloadedArticle = (
           visitId: uuid(),
           startedAt: Date.now(),
           offline: true,
+          scripture: false,
         },
         downloaded: true,
-        drafts: yield* downloads.drafts(articleId),
+        ...splitDrafts(yield* downloads.drafts(articleId)),
       },
     });
   }).pipe(Effect.catch(({ message }) => Effect.succeed(failedLoad(message))));
@@ -131,6 +144,7 @@ export class KeepDraft extends Command.Service<KeepDraft>()("Article.draft", {
     unitIndex: Schema.NullOr(Schema.Finite),
     paragraphIndex: Schema.Finite,
     words: Schema.String,
+    clientKey: Schema.String,
   },
   success: Message.cases.DraftKept,
   mode: "queue",
@@ -139,8 +153,8 @@ export class KeepDraft extends Command.Service<KeepDraft>()("Article.draft", {
     Effect.map(
       Downloads,
       (downloads) =>
-        ({ words, ...place }) =>
-          downloads.keepDraft(place, words).pipe(
+        ({ words, clientKey, ...place }) =>
+          downloads.keepDraft(place, words, clientKey).pipe(
             Effect.match({
               onSuccess: () => Message.DraftKept({ ok: true }),
               onFailure: () => Message.DraftKept({ ok: false }),
@@ -289,14 +303,18 @@ export class LoadArticle extends Command.Service<LoadArticle>()(
                   visitId: uuid(),
                   startedAt: Date.now(),
                   offline: false,
+                  scripture:
+                    article.bible !== undefined && article.bible !== null,
                 },
                 downloaded: yield* downloads.read(articleId, unit).pipe(
                   Effect.map((found) => found._tag === "Copy"),
                   Effect.orElseSucceed(() => false),
                 ),
-                drafts: yield* downloads
-                  .drafts(articleId)
-                  .pipe(Effect.orElseSucceed(() => ({}))),
+                ...splitDrafts(
+                  yield* downloads
+                    .drafts(articleId)
+                    .pipe(Effect.orElseSucceed(() => ({}))),
+                ),
               },
             });
           }).pipe(
@@ -534,15 +552,6 @@ export class SavePlace extends Command.Service<SavePlace>()("Article.save", {
   );
 }
 
-export const KeepAppearance = Command.make(
-  "Article.keepAppearance",
-  { args: { appearance: ReadingAppearance } },
-  ({ appearance }) =>
-    ReadingAppearanceSession.pipe(
-      Effect.flatMap((ref) => SubscriptionRef.set(ref, appearance)),
-    ),
-);
-
 export const OpenLink = (url: string) =>
   Linking.Open.make({ url }).pipe(Command.asNoop);
 
@@ -559,6 +568,10 @@ export class AskPassage extends Command.Service<AskPassage>()(
       selection: Schema.String,
       mode: Answer.fields.mode,
       question: Schema.NullOr(Schema.String),
+      length: AnswerLength,
+      level: AnswerLevel,
+      depth: AnswerDepth,
+      web: AnswerWeb,
     },
     success: Message.cases.Asked,
     mode: "queue",
@@ -578,6 +591,10 @@ export class AskPassage extends Command.Service<AskPassage>()(
         selection,
         mode,
         question,
+        length,
+        level,
+        depth,
+        web,
       }) =>
         Effect.gen(function* () {
           const unit = unitIndex === null ? {} : { unitIndex };
@@ -591,10 +608,10 @@ export class AskPassage extends Command.Service<AskPassage>()(
             selection: clipText(selection, 4000),
             paragraphIndex,
             ...asked,
-            length: "standard",
-            level: "balanced",
-            depth: "quick",
-            web: false,
+            length,
+            level,
+            depth,
+            web: web === "always" || (web === "deep" && depth === "deep"),
             history: [],
           });
           yield* api
@@ -683,3 +700,12 @@ export class CopyLink extends Command.Service<CopyLink>()("Article.copyLink", {
 
 export const ShareText = (message: string) =>
   Share.Share.make({ message }).pipe(Command.asNoop);
+
+export const RestoreAppearance = Command.make(
+  "Article.restoreAppearance",
+  {},
+  () =>
+    Effect.map(loadAppearance, (appearance) =>
+      Message.AppearanceObserved({ appearance }),
+    ),
+);

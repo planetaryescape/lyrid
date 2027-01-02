@@ -26,6 +26,10 @@ targets:
         buildPhase: resources
       - path: ../Desk/Type/AtkinsonHyperlegible-BoldItalic.ttf
         buildPhase: resources
+      - path: ../Desk/Type/CinzelDecorative-Bold.ttf
+        buildPhase: resources
+      - path: ../Desk/Type/UnifrakturMaguntia-Book.ttf
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: xyz.planetaryescape.lyrid.effectui
       PRODUCT_NAME: LyridEffect
@@ -50,7 +54,7 @@ targets:
         CFBundleVersion: "1"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
-        UIAppFonts: [Literata.ttf, Literata-Italic.ttf, AtkinsonHyperlegible-Regular.ttf, AtkinsonHyperlegible-Bold.ttf, AtkinsonHyperlegible-Italic.ttf, AtkinsonHyperlegible-BoldItalic.ttf]
+        UIAppFonts: [Literata.ttf, Literata-Italic.ttf, AtkinsonHyperlegible-Regular.ttf, AtkinsonHyperlegible-Bold.ttf, AtkinsonHyperlegible-Italic.ttf, AtkinsonHyperlegible-BoldItalic.ttf, CinzelDecorative-Bold.ttf, UnifrakturMaguntia-Book.ttf]
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

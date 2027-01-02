@@ -5,9 +5,12 @@ import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { Locator, Play, TestHost } from "effect/ui/testing";
 import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { AccountSessionHost } from "../src/app/AccountSessionHost";
+import { Downloads } from "../src/downloads/Downloads";
 import { AppRoute } from "../src/app/Routes";
 import { ArticleMarginScreen } from "../src/features/article/ArticleMarginScreen";
 import { SettingsScreen } from "../src/features/settings/SettingsScreen";
+import { LocalAccountKey } from "../src/library/AccountKey";
+import { DocumentUpload } from "../src/library/DocumentUpload";
 
 type Args = Readonly<Record<string, unknown>>;
 
@@ -25,17 +28,19 @@ const platform = (api: typeof AccountApi.Service) =>
     TestHost.layer(),
     TestDevice.layer("ios"),
     sessionHost,
+    Layer.mock(Downloads, {
+      shelf: Effect.succeed({ _tag: "Ready" as const, items: [] }),
+      owner: Effect.succeedSome(LocalAccountKey.make("reader")),
+      forget: () => Effect.void,
+      markDeleted: () => Effect.void,
+    }),
+    Layer.mock(DocumentUpload, {}),
     NativeRouter.layer({ routes: AppRoute, prefixes: ["lyrid-effect://"] }),
     Layer.succeed(AccountApi, api),
   );
 
 const reply = <A>(result: Schema.ConstraintDecoder<A>, value: unknown) =>
   Schema.decodeUnknownEffect(result)(value).pipe(Effect.orDie);
-
-const button = (label: string) =>
-  Locator.make(`button "${label}"`, (root) =>
-    Locator.elements(root).filter((node) => node.props?.label === label),
-  );
 
 const input = Locator.tag("input");
 
@@ -182,3 +187,68 @@ it.effect("keeps each reply draft and its key until that reply saves", () => {
     expect(draft()).toBe("first draft");
   }).pipe(Effect.provide(platform(api)), Effect.scoped);
 });
+
+it.effect(
+  "deletes a reader’s account only after the typed confirmation",
+  () => {
+    const sent: Array<Args> = [];
+    let signOuts = 0;
+    const answers: Readonly<Record<string, unknown>> = {
+      "auth:currentReader": {
+        isOwner: false,
+        email: "reader@example.test",
+        name: "reader",
+      },
+      "bible:preferences": {
+        enabled: false,
+        translation: "kjv",
+        scope: "mixed",
+      },
+      "userSettings:getModels": {
+        overrides: {},
+        selected: { annotations: null, quick: null, deep: null },
+        available: [],
+        panels: [],
+      },
+      "userSettings:getSpeechVoice": { selected: "", voices: [] },
+      "providerCredentials:list": [],
+      "providerCredentials:capabilities": {},
+    };
+    const api: typeof AccountApi.Service = {
+      start: Effect.succeed("signed_in"),
+      account: Effect.succeed("reader"),
+      signOut: Effect.sync(() => {
+        signOuts += 1;
+      }),
+      origin: Effect.succeed("https://server.example.test"),
+      query: (path, _args, result) => reply(result, answers[path]),
+      mutation: (path, args, result) => {
+        sent.push({ path, ...args });
+        return reply(result, "library");
+      },
+      action: unused,
+    };
+
+    return Effect.gen(function* () {
+      const play = yield* Play.make(SettingsScreen, {
+        canGoBack: false,
+        active: true,
+      });
+      yield* play.fire(Locator.testId("row-account"), "press");
+      yield* play.fire(Locator.testId("row-delete-account"), "press");
+      yield* play.fire(input, "input", { value: "delete" });
+      expect(
+        play.root.get(Locator.testId("row-delete-confirm")).props
+          ?.accessibilityState,
+      ).toEqual({ disabled: true });
+
+      yield* play.fire(input, "input", { value: "DELETE" });
+      yield* play.fire(Locator.testId("row-delete-confirm"), "press");
+      yield* play.expect(Locator.text(/being deleted/)).toExist();
+      expect(sent).toEqual([
+        { path: "account:deleteMine", confirmation: "DELETE" },
+      ]);
+      expect(signOuts).toBe(1);
+    }).pipe(Effect.provide(platform(api)), Effect.scoped);
+  },
+);

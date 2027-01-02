@@ -1,13 +1,25 @@
 import { Native } from "@effect/ui-native";
-import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { Effect, Schema } from "effect";
+import { Command, Component, UiSchema } from "effect/ui";
 import { IdeasScreen } from "./IdeasScreen";
+import { loadListChoice, saveListChoice } from "./listChoice";
 import { NotesList } from "./NotesList";
 
 const Message = UiSchema.TaggedEnum({
   ShowList: {},
   ShowMap: {},
+  ChoiceLoaded: { list: Schema.Boolean },
 });
+
+const LoadChoice = Command.make("Notes.loadChoice", {}, () =>
+  Effect.map(loadListChoice, (list) => Message.ChoiceLoaded({ list })),
+);
+
+const SaveChoice = Command.make(
+  "Notes.saveChoice",
+  { args: { list: Schema.Boolean } },
+  ({ list }) => Effect.as(saveListChoice(list), Component.noop),
+);
 
 export const NotesScreen = Native.component({
   name: "NotesScreen",
@@ -19,10 +31,13 @@ export const NotesScreen = Native.component({
   message: Message,
   restore: false,
 }).make({
-  init: () => ({ list: false }),
+  init: ($) => $.set({ list: false }).run(LoadChoice.make()),
   update: {
-    ShowList: ($) => $.evolve({ list: true }),
-    ShowMap: ($) => $.evolve({ list: false }),
+    ChoiceLoaded: ($, { list }) => $.evolve({ list }),
+    ShowList: ($) =>
+      $.evolve({ list: true }).run(SaveChoice.make({ list: true })),
+    ShowMap: ($) =>
+      $.evolve({ list: false }).run(SaveChoice.make({ list: false })),
   },
   view: (h, { list }) =>
     h.view.style({ flex: 1 }).children(

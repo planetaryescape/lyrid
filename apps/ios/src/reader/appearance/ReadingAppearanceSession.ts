@@ -1,11 +1,12 @@
-import { Context, Effect, SubscriptionRef } from "effect";
+import { Native } from "@effect/ui-native";
+import { Context, Effect, Option, Schema, SubscriptionRef } from "effect";
 import { currentTheme } from "../../ui/theme";
 import {
   DEFAULT_READING_APPEARANCE,
-  type ReadingAppearance,
+  ReadingAppearance,
 } from "./ReadingAppearance";
 
-/** The reader's appearance, kept for as long as the app runs. */
+/** The reader's appearance, shared by the reader and Settings. */
 export const ReadingAppearanceSession = Context.Reference<
   SubscriptionRef.SubscriptionRef<ReadingAppearance>
 >("@lyrid/ios/ReadingAppearanceSession", {
@@ -16,4 +17,60 @@ export const ReadingAppearanceSession = Context.Reference<
         theme: currentTheme(),
       }),
     ),
+});
+
+const KEY = "lyridReadingType";
+
+const isSettings = Schema.is(
+  Schema.Struct({
+    getConstants: Schema.Any,
+    setValues: Schema.Any,
+  }),
+);
+const decodeConstants = Schema.decodeUnknownOption(
+  Schema.Struct({
+    settings: Schema.Struct({ [KEY]: Schema.optionalKey(Schema.String) }),
+  }),
+);
+const decodeStored = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ReadingAppearance),
+);
+
+const settingsModule = Native.Device.useSync((device) => {
+  const found: unknown = device.module("SettingsManager");
+  return isSettings(found) ? found : undefined;
+});
+
+const saved = new WeakMap<object, true>();
+
+export const loadAppearance = Effect.gen(function* () {
+  const ref = yield* ReadingAppearanceSession;
+  if (!saved.has(ref)) {
+    const native = yield* settingsModule;
+    const constants = decodeConstants(
+      typeof native?.getConstants === "function"
+        ? native.getConstants()
+        : undefined,
+    );
+    const stored = Option.flatMap(constants, ({ settings }) =>
+      decodeStored(settings[KEY]),
+    );
+    if (Option.isSome(stored))
+      yield* SubscriptionRef.set(ref, {
+        ...stored.value,
+        theme: currentTheme(),
+      });
+  }
+  return yield* SubscriptionRef.get(ref);
+});
+
+export const saveAppearance = Effect.fnUntraced(function* (
+  appearance: ReadingAppearance,
+) {
+  const ref = yield* ReadingAppearanceSession;
+  saved.set(ref, true);
+  yield* SubscriptionRef.set(ref, appearance);
+  const native = yield* settingsModule;
+  if (typeof native?.setValues === "function")
+    native.setValues({ [KEY]: JSON.stringify(appearance) });
 });

@@ -39,7 +39,7 @@ export function mapPanel(
         paddingVertical: 14,
         paddingHorizontal: 16,
         borderBottomWidth: 1,
-        borderColor: theme.rule,
+        borderColor: theme.separator,
         backgroundColor: theme.surface,
       })
       .children(
@@ -151,7 +151,7 @@ export function chaptersPanel(h: Native.H<Message>, article: LoadedArticle) {
                 gap: 4,
                 paddingVertical: 14,
                 borderBottomWidth: 1,
-                borderColor: theme.rule,
+                borderColor: theme.separator,
               })
               .children(
                 text(h, chapter.title || `Part ${at + 1}`, {

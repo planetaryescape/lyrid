@@ -10,6 +10,7 @@ export const Bootstrap = Schema.NullOr(
         url: optionalText,
         author: optionalText,
         content: optionalText,
+        bible: Schema.optionalKey(Schema.Unknown),
         contentHtml: optionalText,
         finishedAt: Schema.optionalKey(Schema.Finite),
         bookUnitCount: Schema.optionalKey(Schema.Finite),

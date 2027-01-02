@@ -21,6 +21,8 @@ export function ReadingAppearancePreview<Msg>(
       paragraphIndex: 0,
       text: PREVIEW_TEXT,
       ...readingParagraphStyle(appearance),
+      dropCap: appearance.dropCap,
+      dropLines: appearance.dropLines,
       selectable: true,
       accessibilityHint: "Sample text for reading appearance",
     },

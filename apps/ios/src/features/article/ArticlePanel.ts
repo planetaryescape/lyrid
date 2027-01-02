@@ -1,19 +1,20 @@
 import type { Native } from "@effect/ui-native";
 import { Modal, Pressable } from "@effect/ui-native/kit";
 import { symbol, text, title } from "../../ui/pieces";
-import { nativeButtons } from "../../ui/native";
+import { nativeButtons, sheetSize } from "../../ui/native";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 
-export type Child<M> = Native.NoTextInput<M>;
+export type Child<M> = Native.NoTextInput<M, unknown>;
 
-export function panel<M>(
+export function panel<M, const C extends ReadonlyArray<Child<M>>>(
   h: Native.H<M>,
   options: {
     readonly title: string;
     readonly close: string;
+    readonly size?: "half" | "full";
     readonly onClose: M;
-    readonly children: ReadonlyArray<Child<M>>;
+    readonly children: C;
   },
 ) {
   return Modal(h, {
@@ -23,17 +24,11 @@ export function panel<M>(
     onRequestClose: options.onClose,
   }).children(
     h.view.style({ flex: 1, backgroundColor: theme.page }).children(
-      h.view.style({
-        alignSelf: "center",
-        marginTop: 6,
-        width: 36,
-        height: 5,
-        borderRadius: 3,
-        backgroundColor: theme.rule,
-      }),
+      sheetSize(h, options.size ?? "full"),
       h.view
         .style({
-          minHeight: 60,
+          minHeight: 71,
+          paddingTop: 14,
           paddingHorizontal: 16,
           flexDirection: "row",
           alignItems: "center",
@@ -58,8 +53,13 @@ export function panel<M>(
   );
 }
 
-export function card<M>(h: Native.H<M>, rows: ReadonlyArray<Child<M> | false>) {
-  const shown = rows.filter((row): row is Child<M> => row !== false);
+export function card<M, R = never>(
+  h: Native.H<M>,
+  rows: ReadonlyArray<Native.NoTextInput<M, R> | false>,
+) {
+  const shown = rows.filter(
+    (row): row is Native.NoTextInput<M, R> => row !== false,
+  );
   return h.view
     .style({
       backgroundColor: theme.surface,
@@ -71,7 +71,7 @@ export function card<M>(h: Native.H<M>, rows: ReadonlyArray<Child<M> | false>) {
         h.view
           .style({
             borderBottomWidth: at === shown.length - 1 ? 0 : 1,
-            borderColor: theme.rule,
+            borderColor: theme.separator,
             minHeight: 52,
             justifyContent: "center",
             paddingVertical: 6,

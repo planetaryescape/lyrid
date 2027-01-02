@@ -1,21 +1,18 @@
 import { Native } from "@effect/ui-native";
-import { Alert } from "@effect/ui-native/kit";
-import { Effect, Layer, Result, Schema } from "effect";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Alert, KeyboardAvoidingView } from "@effect/ui-native/kit";
+import { Effect, Layer, Option, Result, Schema } from "effect";
+import { Command, Component, Renderer, Router, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
 import { AppRoute } from "../../app/Routes";
-import {
-  loading,
-  problem,
-  screen,
-  screenScroll,
-  text,
-  topBar,
-} from "../../ui/pieces";
+import { loading, problem, screen, text, topBar } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
-import { ArticleHeader, fetchArticleHeaders, plainToHtml } from "./noteText";
-import { quoteText } from "./paper";
+import { beginLine, formatTools, wrapSelection } from "./noteFormat";
+import { htmlPlain, mergedNote, noteHtml, noteText } from "./noteMarkup";
+import { ArticleHeader, fetchArticleHeaders } from "./noteText";
+import { iconButton, quoteText } from "./paper";
+
+const draftRef = Native.ref("note-draft");
 
 const NoteDoc = Schema.Struct({
   _id: Schema.String,
@@ -23,6 +20,7 @@ const NoteDoc = Schema.Struct({
   selectedText: Schema.String,
   prompt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contentPlain: Schema.String,
+  content: Schema.optionalKey(Schema.String),
   createdAt: Schema.Finite,
   updatedAt: Schema.Finite,
 });
@@ -35,8 +33,14 @@ const Message = UiSchema.TaggedEnum({
   },
   LoadFailed: { message: Schema.String },
   ChangeDraft: { value: Schema.String },
+  ChangeSelection: { start: Schema.Finite, end: Schema.Finite },
+  Format: { mark: Schema.String, line: Schema.Boolean },
   Save: {},
-  Saved: { contentPlain: Schema.String, updatedAt: Schema.Finite },
+  Saved: {
+    content: Schema.String,
+    contentPlain: Schema.String,
+    updatedAt: Schema.Finite,
+  },
   SaveFailed: { message: Schema.String },
   AskDelete: {},
   DeleteDecision: { confirmed: Schema.Boolean },
@@ -86,7 +90,8 @@ class LoadNote extends Command.Service<LoadNote>()("Note.load", {
 class SaveNote extends Command.Service<SaveNote>()("Note.save", {
   args: {
     noteId: Schema.String,
-    contentPlain: Schema.String,
+    text: Schema.String,
+    base: Schema.String,
   },
   success: Schema.Union([Message.cases.Saved, Message.cases.SaveFailed]),
   mode: "queue",
@@ -95,30 +100,62 @@ class SaveNote extends Command.Service<SaveNote>()("Note.save", {
     Effect.map(
       AccountApi,
       (api) =>
-        ({ noteId, contentPlain }) =>
-          api
-            .mutation(
-              "userNotes:update",
-              {
-                noteId,
-                content: plainToHtml(contentPlain),
-                contentPlain,
-              },
-              Schema.Null,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () =>
-                  Message.Saved({
-                    contentPlain,
-                    updatedAt: Date.now(),
-                  }),
-                onFailure: ({ message }) => Message.SaveFailed({ message }),
+        ({ noteId, text, base }) =>
+          Effect.gen(function* () {
+            const found = yield* api.query(
+              "userNotes:getBody",
+              { noteId },
+              Schema.NullOr(Schema.Struct({ content: Schema.String })),
+            );
+            if (found === null) {
+              return Message.SaveFailed({
+                message: "This note is no longer available.",
+              });
+            }
+            const words = noteHtml(text, base);
+            const content =
+              found.content === base
+                ? words
+                : mergedNote(words, base, found.content);
+            const contentPlain = htmlPlain(content);
+            if (content !== found.content) {
+              yield* api.mutation(
+                "userNotes:update",
+                { noteId, content, contentPlain },
+                Schema.Null,
+              );
+            }
+            return Message.Saved({
+              content,
+              contentPlain,
+              updatedAt: Date.now(),
+            });
+          }).pipe(
+            Effect.orElseSucceed(() =>
+              Message.SaveFailed({
+                message: "Couldn’t save the note. Your words are still here.",
               }),
             ),
+          ),
     ),
   );
 }
+
+const PlaceCaret = Command.make(
+  "Note.placeCaret",
+  { args: { start: Schema.Finite, end: Schema.Finite } },
+  ({ start, end }) =>
+    Effect.flatMap(
+      Renderer.Refs.use((refs) => refs.lookup(draftRef)),
+      (node) =>
+        Native.Host.useSync((host) => {
+          if (Option.isSome(node)) {
+            Native.setSelection(host, node.value, start, end);
+          }
+          return Component.noop;
+        }),
+    ),
+);
 
 class DeleteNote extends Command.Service<DeleteNote>()("Note.delete", {
   args: { noteId: Schema.String },
@@ -149,6 +186,9 @@ const NoteView = Native.component({
     note: Schema.NullOr(NoteDoc),
     header: Schema.NullOr(ArticleHeader),
     draft: Schema.String,
+    selection: Schema.NullOr(
+      Schema.Struct({ start: Schema.Finite, end: Schema.Finite }),
+    ),
     savedText: Schema.String,
     saving: Schema.Boolean,
     deleting: Schema.Boolean,
@@ -168,6 +208,7 @@ const NoteView = Native.component({
       note: null,
       header: null,
       draft: "",
+      selection: null,
       savedText: "",
       saving: false,
       deleting: false,
@@ -191,16 +232,24 @@ const NoteView = Native.component({
         deleted: false,
         justSaved: false,
       }).run(LoadNote.make({ noteId })),
-    Loaded: ($, { note, header }) =>
-      $.evolve({
+    Loaded: ($, { note, header }) => {
+      const words =
+        note === null
+          ? ""
+          : note.content === undefined
+            ? note.contentPlain
+            : noteText(note.content);
+      return $.evolve({
         loading: false,
         loaded: true,
         note,
         header,
-        draft: note ? note.contentPlain : "",
-        savedText: note ? note.contentPlain : "",
+        draft: words,
+        selection: null,
+        savedText: words,
         problem: null,
-      }),
+      });
+    },
     LoadFailed: ($, { message }) =>
       $.evolve({
         loading: false,
@@ -212,6 +261,26 @@ const NoteView = Native.component({
         justSaved: false,
         actionProblem: null,
       }),
+    ChangeSelection: ($, selection) => $.evolve({ selection }),
+    Format: ($, { mark, line }) => {
+      if ($.model.saving || $.model.deleting) return $;
+      const end = $.model.draft.length;
+      const selection = $.model.selection ?? { start: end, end };
+      const edit = (line ? beginLine : wrapSelection)(
+        {
+          text: $.model.draft,
+          start: Math.min(selection.start, end),
+          end: Math.min(selection.end, end),
+        },
+        mark,
+      );
+      return $.evolve({
+        draft: edit.text,
+        selection: { start: edit.start, end: edit.end },
+        justSaved: false,
+        actionProblem: null,
+      }).run(PlaceCaret.make({ start: edit.start, end: edit.end }));
+    },
     Save: ($) => {
       if ($.model.saving || $.model.deleting || $.model.note === null) return $;
       const trimmed = $.model.draft.trim();
@@ -224,22 +293,26 @@ const NoteView = Native.component({
       }).run(
         SaveNote.make({
           noteId: $.model.note._id,
-          contentPlain: trimmed,
+          text: trimmed,
+          base: $.model.note.content ?? noteHtml($.model.note.contentPlain),
         }),
       );
     },
-    Saved: ($, { contentPlain, updatedAt }) =>
-      $.evolve({
+    Saved: ($, { content, contentPlain, updatedAt }) => {
+      const words = noteText(content);
+      return $.evolve({
         saving: false,
-        draft: contentPlain,
-        savedText: contentPlain,
+        draft: words,
+        selection: null,
+        savedText: words,
         justSaved: true,
         actionProblem: null,
         lastFailedAction: null,
         note: $.model.note
-          ? { ...$.model.note, contentPlain, updatedAt }
+          ? { ...$.model.note, content, contentPlain, updatedAt }
           : null,
-      }),
+      });
+    },
     SaveFailed: ($, { message }) =>
       $.evolve({
         saving: false,
@@ -300,7 +373,8 @@ const NoteView = Native.component({
     Back: ($) => {
       if ($.model.saving || $.model.deleting) return $;
       const dirty =
-        $.model.note !== null && $.model.draft.trim() !== $.model.savedText;
+        $.model.note !== null &&
+        $.model.draft.trim() !== $.model.savedText.trim();
       if (!dirty) {
         return $.run(Router.Back.make().pipe(Command.asNoop));
       }
@@ -387,80 +461,119 @@ const NoteView = Native.component({
             ? undefined
             : Message.OpenArticle({ articleId: note.articleId }),
       }),
-      screenScroll(h, { gap: 14 })
-        .prop("contentContainerStyle", {
-          paddingHorizontal: 20,
-          paddingVertical: 12,
-          paddingBottom: 96,
-          gap: 14,
-        })
-        .children(
-          model.loading && loading(h, "Loading note"),
-          model.problem !== null &&
-            problem(h, model.problem, {
-              onPress: Message.Load({ noteId: h.props.noteId }),
-            }),
-          model.deleted &&
-            text(h, "This note was deleted.", type.subheadline, theme.muted),
-          model.loaded &&
-            !model.loading &&
-            !model.deleted &&
-            model.problem === null &&
-            note === null &&
-            text(
-              h,
-              "This note is no longer available.",
-              type.subheadline,
-              theme.muted,
-            ),
-          note !== null &&
-            h.view.style({ gap: 14 }).children(
-              model.header !== null &&
-                article === null &&
-                text(
-                  h,
-                  "Article no longer in your library",
-                  type.caption,
-                  theme.muted,
-                ),
-              typeof note.prompt === "string" &&
-                note.prompt !== "" &&
-                text(h, note.prompt, type.subheadline, theme.muted),
-              note.selectedText !== "" && quoteText(h, note.selectedText, 3),
-              model.actionProblem !== null &&
-                problem(
-                  h,
-                  model.actionProblem,
-                  model.lastFailedAction === null
-                    ? undefined
-                    : {
-                        onPress:
-                          model.lastFailedAction === "save"
-                            ? Message.Save()
-                            : Message.DeleteDecision({ confirmed: true }),
-                        disabled: busy,
-                      },
-                ),
-              model.saving && loading(h, "Saving…"),
-              model.deleting && loading(h, "Deleting…"),
-              model.justSaved && text(h, "Saved.", type.caption, theme.muted),
-              h.input
-                .value(model.draft)
-                .prop("placeholder", "Write your note")
-                .prop("placeholderTextColor", theme.muted)
-                .prop("multiline", true)
-                .prop("scrollEnabled", false)
-                .prop("editable", !busy)
-                .prop("accessibilityLabel", "Your note")
-                .on("input", ({ value }) => Message.ChangeDraft({ value }))
-                .style({
-                  minHeight: 320,
-                  fontSize: 17,
-                  color: theme.ink,
-                  textAlignVertical: "top",
-                }),
-            ),
-        ),
+      KeyboardAvoidingView(h, {
+        props: { behavior: "padding" },
+        view: (avoiding) =>
+          avoiding.root(h.view.style({ flex: 1 })).children(
+            h.view
+              .style({
+                flex: 1,
+                gap: 14,
+                paddingHorizontal: 20,
+                paddingVertical: 12,
+              })
+              .children(
+                model.loading && loading(h, "Loading note"),
+                model.problem !== null &&
+                  problem(h, model.problem, {
+                    onPress: Message.Load({ noteId: h.props.noteId }),
+                  }),
+                model.deleted &&
+                  text(
+                    h,
+                    "This note was deleted.",
+                    type.subheadline,
+                    theme.muted,
+                  ),
+                model.loaded &&
+                  !model.loading &&
+                  !model.deleted &&
+                  model.problem === null &&
+                  note === null &&
+                  text(
+                    h,
+                    "This note is no longer available.",
+                    type.subheadline,
+                    theme.muted,
+                  ),
+                note !== null &&
+                  model.header !== null &&
+                  article === null &&
+                  text(
+                    h,
+                    "Article no longer in your library",
+                    type.caption,
+                    theme.muted,
+                  ),
+                note !== null &&
+                  typeof note.prompt === "string" &&
+                  note.prompt !== "" &&
+                  text(h, note.prompt, type.subheadline, theme.muted),
+                note !== null &&
+                  note.selectedText !== "" &&
+                  quoteText(h, note.selectedText, 3),
+                note !== null &&
+                  model.actionProblem !== null &&
+                  problem(
+                    h,
+                    model.actionProblem,
+                    model.lastFailedAction === null
+                      ? undefined
+                      : {
+                          onPress:
+                            model.lastFailedAction === "save"
+                              ? Message.Save()
+                              : Message.DeleteDecision({ confirmed: true }),
+                          disabled: busy,
+                        },
+                  ),
+                model.saving && loading(h, "Saving…"),
+                model.deleting && loading(h, "Deleting…"),
+                model.justSaved && text(h, "Saved.", type.caption, theme.muted),
+                note !== null &&
+                  h.input
+                    .key("draft")
+                    .ref(draftRef)
+                    .value(model.draft)
+                    .prop("placeholder", "Write your note")
+                    .prop("placeholderTextColor", theme.muted)
+                    .prop("multiline", true)
+                    .prop("autoFocus", true)
+                    .prop("editable", !busy)
+                    .prop("accessibilityLabel", "Your note")
+                    .on("input", ({ value }) => Message.ChangeDraft({ value }))
+                    .on("selectionChange", ({ selection }) =>
+                      Message.ChangeSelection(selection),
+                    )
+                    .style({
+                      flex: 1,
+                      fontSize: 17,
+                      color: theme.ink,
+                      textAlignVertical: "top",
+                    }),
+                note !== null &&
+                  h.view
+                    .key("tools")
+                    .style({
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                    })
+                    .children(
+                      ...formatTools.map((tool) =>
+                        iconButton(h, {
+                          symbol: tool.symbol,
+                          label: tool.label,
+                          disabled: busy,
+                          onPress: Message.Format({
+                            mark: tool.mark,
+                            line: tool.line,
+                          }),
+                        }).key(tool.label),
+                      ),
+                    ),
+              ),
+          ),
+      }),
     );
   },
 });

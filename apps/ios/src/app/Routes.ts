@@ -3,6 +3,14 @@ import { Route } from "effect/ui";
 
 const articleId = { articleId: Schema.String };
 
+export const passageSearch = {
+  quote: Schema.optionalKey(Schema.String),
+  unit: Schema.optionalKey(Schema.Finite),
+  paragraph: Schema.optionalKey(Schema.Finite),
+  note: Schema.optionalKey(Schema.String),
+  answer: Schema.optionalKey(Schema.String),
+};
+
 export const AppRoute = Route.union({
   Runtime: Route.make("/"),
   Build: Route.make("/build"),
@@ -13,7 +21,10 @@ export const AppRoute = Route.union({
   Shelves: Route.make("/shelves"),
   Downloads: Route.make("/downloads"),
   AddLink: Route.make("/add"),
-  Article: Route.make("/article/:articleId", { params: articleId }),
+  Article: Route.make("/article/:articleId", {
+    params: articleId,
+    search: passageSearch,
+  }),
   ArticleAsk: Route.make("/article/:articleId/ask", { params: articleId }),
   ArticleMargin: Route.make("/article/:articleId/margin", {
     params: articleId,

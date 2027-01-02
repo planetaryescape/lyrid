@@ -7,6 +7,13 @@ import {
 
 export const ReadingSpacing = Schema.Literals([0.16, 0.32, 0.5]);
 
+export const ReadingWidth = Schema.Literals([520, 660, 800]);
+export const DropCap = Schema.Literals(["off", "text", "ornate", "gothic"]);
+export const AnswerLength = Schema.Literals(["brief", "standard", "detailed"]);
+export const AnswerLevel = Schema.Literals(["plain", "balanced", "expert"]);
+export const AnswerDepth = Schema.Literals(["quick", "deep"]);
+export const AnswerWeb = Schema.Literals(["off", "deep", "always"]);
+
 export const ReadingAppearance = Schema.Struct({
   theme: ParagraphTheme,
   typeface: ParagraphTypeface,
@@ -14,6 +21,16 @@ export const ReadingAppearance = Schema.Struct({
   spacing: ReadingSpacing,
   justified: Schema.Boolean,
   indented: Schema.Boolean,
+  width: ReadingWidth,
+  dropCap: DropCap,
+  dropLines: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 5 })),
+  focus: Schema.Boolean,
+  numbers: Schema.Boolean,
+  margins: Schema.Boolean,
+  length: AnswerLength,
+  level: AnswerLevel,
+  depth: AnswerDepth,
+  web: AnswerWeb,
 });
 export interface ReadingAppearance extends Schema.Schema.Type<
   typeof ReadingAppearance
@@ -26,12 +43,33 @@ export const DEFAULT_READING_APPEARANCE: ReadingAppearance = {
   spacing: 0.32,
   justified: false,
   indented: false,
+  width: 660,
+  dropCap: "text",
+  dropLines: 3,
+  focus: false,
+  numbers: false,
+  margins: true,
+  length: "standard",
+  level: "balanced",
+  depth: "quick",
+  web: "deep",
 };
 
 export function resetReadingAppearance(
   appearance: ReadingAppearance,
 ): ReadingAppearance {
-  return Struct.assign(DEFAULT_READING_APPEARANCE, { theme: appearance.theme });
+  const { theme, focus, numbers, margins, length, level, depth, web } =
+    appearance;
+  return Struct.assign(DEFAULT_READING_APPEARANCE, {
+    theme,
+    focus,
+    numbers,
+    margins,
+    length,
+    level,
+    depth,
+    web,
+  });
 }
 
 export function stepReadingSize(

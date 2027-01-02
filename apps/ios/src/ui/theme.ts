@@ -86,6 +86,8 @@ function palette(name: keyof typeof base) {
     pencil,
     track,
     rule: alpha(ink, 0.2),
+    separator: alpha(ink, 0.11),
+    chevron: alpha(ink, 0.27),
     chip: alpha(ink, 0.06),
     lit: alpha(ink, 0.1),
     loud: dark ? "#e8a596" : "#9c3b2a",
@@ -144,6 +146,12 @@ export const theme = {
   },
   get rule() {
     return color("rule");
+  },
+  get separator() {
+    return color("separator");
+  },
+  get chevron() {
+    return color("chevron");
   },
   get chip() {
     return color("chip");

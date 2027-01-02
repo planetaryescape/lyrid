@@ -24,6 +24,7 @@ it("starts at the Desk text defaults with a 20 point native base", () => {
 
 it("steps through every exact size and stops at both bounds without changing other settings", () => {
   const original: ReadingAppearance = {
+    ...DEFAULT_READING_APPEARANCE,
     theme: "ink",
     typeface: "sans",
     sizeStep: 20,
@@ -71,6 +72,7 @@ it("rejects unsupported controls, fractional steps and nonfinite size values", (
 it("resets all text settings while retaining every supported theme", () => {
   for (const theme of ParagraphTheme.literals) {
     const changed: ReadingAppearance = {
+      ...DEFAULT_READING_APPEARANCE,
       theme,
       typeface: "sans",
       sizeStep: 32,

@@ -339,7 +339,7 @@ export function formSection<M>(
                 paddingVertical: 12,
                 gap: 8,
                 borderBottomWidth: at === rows.length - 1 ? 0 : 1,
-                borderColor: theme.rule,
+                borderColor: theme.separator,
               })
               .children(row),
           ),

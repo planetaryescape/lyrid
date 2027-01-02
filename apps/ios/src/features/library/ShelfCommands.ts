@@ -1,6 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { AccountApi } from "../../account/AccountApi";
+import { unsentFact } from "../article/ArticleDeletionFacts";
+import { Downloads } from "../../downloads/Downloads";
 import { Counts, fetchCounts, fetchRows, Request, Row } from "./shelfData";
 
 export const Details = Schema.Struct({
@@ -39,7 +41,7 @@ export const LoadResult = UiSchema.TaggedEnum(loadFields);
 export const panelFields = {
   Inspected: { details: Details },
   Previewed: { warning: Schema.String },
-  Acted: {},
+  Acted: { archivedAt: Schema.NullOr(Schema.Finite) },
   PanelFailed: { message: Schema.String },
 };
 export const PanelResult = UiSchema.TaggedEnum(panelFields);
@@ -197,22 +199,33 @@ export class PreviewDeletion extends Command.Service<PreviewDeletion>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      AccountApi,
-      (api) =>
+      Effect.all([AccountApi, Downloads]),
+      ([api, downloads]) =>
         ({ id }) =>
-          api
-            .query("articles:deletionPreview", { articleId: id }, Preview)
-            .pipe(
-              Effect.match({
-                onSuccess: (preview) =>
-                  PanelResult.Previewed({ warning: deletionWarning(preview) }),
-                onFailure: ({ message }) =>
-                  PanelResult.PanelFailed({ message }),
-              }),
-            ),
+          Effect.all([
+            api.query("articles:deletionPreview", { articleId: id }, Preview),
+            downloads.drafts(id).pipe(Effect.orElseSucceed(() => ({}))),
+          ]).pipe(
+            Effect.match({
+              onSuccess: ([preview, drafts]) =>
+                PanelResult.Previewed({
+                  warning: [
+                    deletionWarning(preview),
+                    unsentFact(Object.keys(drafts).length),
+                  ]
+                    .filter((part) => part !== null)
+                    .join(" "),
+                }),
+              onFailure: ({ message }) => PanelResult.PanelFailed({ message }),
+            }),
+          ),
     ),
   );
 }
+
+const decodeArchived = Schema.decodeUnknownOption(
+  Schema.Struct({ changed: Schema.Boolean, finishedAt: Schema.Finite }),
+);
 
 export class ActOnRow extends Command.Service<ActOnRow>()("Shelves.act", {
   args: {
@@ -227,36 +240,140 @@ export class ActOnRow extends Command.Service<ActOnRow>()("Shelves.act", {
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => ({ id, action, finishedAt }) => {
-      const args = { articleId: id };
-      const paths = {
-        save: "savedArticles:save",
-        unsave: "savedArticles:unsave",
-        love: "lovedArticles:love",
-        unlove: "lovedArticles:unlove",
-        archive: "articles:archive",
-        delete: "articles:remove",
-        restore: "articles:restore",
-        finish: "sessions:recordInteraction",
-      } as const;
-      return api
-        .mutation(
-          paths[action],
-          {
-            ...args,
-            ...(action === "finish" ? { action: "finished" } : {}),
-            ...(action === "restore" && finishedAt !== null
-              ? { expectedFinishedAt: finishedAt }
-              : {}),
-          },
-          Schema.Unknown,
-        )
-        .pipe(
-          Effect.match({
-            onSuccess: () => PanelResult.Acted(),
-            onFailure: ({ message }) => PanelResult.PanelFailed({ message }),
-          }),
-        );
-    }),
+    Effect.map(
+      Effect.all([AccountApi, Downloads]),
+      ([api, downloads]) =>
+        ({ id, action, finishedAt }) => {
+          const args = { articleId: id };
+          const paths = {
+            save: "savedArticles:save",
+            unsave: "savedArticles:unsave",
+            love: "lovedArticles:love",
+            unlove: "lovedArticles:unlove",
+            archive: "articles:archive",
+            delete: "articles:remove",
+            restore: "articles:restore",
+            finish: "sessions:recordInteraction",
+          } as const;
+          return api
+            .mutation(
+              paths[action],
+              {
+                ...args,
+                ...(action === "finish" ? { action: "finished" } : {}),
+                ...(action === "restore" && finishedAt !== null
+                  ? { expectedFinishedAt: finishedAt }
+                  : {}),
+              },
+              Schema.Unknown,
+            )
+            .pipe(
+              Effect.tap(() =>
+                action === "delete"
+                  ? downloads.remove(id, true).pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+              Effect.match({
+                onSuccess: (result) => {
+                  const archived =
+                    action === "archive"
+                      ? Option.getOrNull(decodeArchived(result))
+                      : null;
+                  return PanelResult.Acted({
+                    archivedAt: archived?.changed ? archived.finishedAt : null,
+                  });
+                },
+                onFailure: ({ message }) =>
+                  PanelResult.PanelFailed({ message }),
+              }),
+            );
+        },
+    ),
+  );
+}
+
+export const undoFields = {
+  Undone: {},
+  UndoFailed: { message: Schema.String },
+};
+const UndoResult = UiSchema.TaggedEnum(undoFields);
+
+export class UndoArchive extends Command.Service<UndoArchive>()(
+  "Shelves.undoArchive",
+  {
+    args: { id: Schema.String, finishedAt: Schema.Finite },
+    success: Schema.Union([
+      UndoResult.cases.Undone,
+      UndoResult.cases.UndoFailed,
+    ]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ id, finishedAt }) =>
+          api
+            .mutation(
+              "articles:restore",
+              { articleId: id, expectedFinishedAt: finishedAt },
+              Schema.Unknown,
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: () => UndoResult.Undone(),
+                onFailure: ({ message }) => UndoResult.UndoFailed({ message }),
+              }),
+            ),
+    ),
+  );
+}
+
+export const OfflineCopy = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  book: Schema.Boolean,
+  label: Schema.String,
+});
+export type OfflineCopy = typeof OfflineCopy.Type;
+
+export const offlineFields = {
+  Offline: { copies: Schema.Array(OfflineCopy) },
+};
+const OfflineResult = UiSchema.TaggedEnum(offlineFields);
+
+export class LoadOffline extends Command.Service<LoadOffline>()(
+  "Shelves.offline",
+  { success: OfflineResult.cases.Offline, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Downloads,
+      (downloads) => () =>
+        Effect.gen(function* () {
+          const shelf = yield* downloads.shelf;
+          if (shelf._tag !== "Ready") return [];
+          return yield* Effect.forEach(shelf.items, (item) =>
+            Effect.map(downloads.read(item.articleId, null), (found) => {
+              const book = found._tag === "Copy" && found.unitIndex !== null;
+              const count = found._tag === "Copy" ? found.unitCount : 0;
+              return {
+                id: item.articleId,
+                title: item.title,
+                book,
+                label: !book
+                  ? "Available offline"
+                  : count === 1
+                    ? "1 chapter offline"
+                    : `${count} chapters offline`,
+              };
+            }),
+          );
+        }).pipe(
+          Effect.orElseSucceed(() => []),
+          Effect.map((copies) => OfflineResult.Offline({ copies })),
+        ),
+    ),
   );
 }
