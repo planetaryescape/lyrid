@@ -60,6 +60,36 @@ function menu({
     ...landmarks.map(({ row, title }) => ({ id: `row-${row}`, title })),
   ];
   const more = !online || article.remarks.length === 0 || article.scripture;
+  const noteItems = () => {
+    if (writing) {
+      return [
+        {
+          id: "writing",
+          title: "Writing margin notes…",
+          symbol: "hourglass",
+          disabled: true,
+        },
+      ];
+    }
+    return more
+      ? []
+      : [
+          {
+            id: "more-notes",
+            title: "More margin notes",
+            symbol: "text.badge.plus",
+          },
+          ...(book
+            ? []
+            : [
+                {
+                  id: "replace-notes",
+                  title: "Replace margin notes…",
+                  symbol: "arrow.counterclockwise",
+                },
+              ]),
+        ];
+  };
   const items = [
     { id: "map", title: "Map and search", symbol: "list.number" },
     {
@@ -78,33 +108,7 @@ function menu({
           { id: "end", title: "Rate this article", symbol: "star" },
         ]
       : []),
-    ...(writing
-      ? [
-          {
-            id: "writing",
-            title: "Writing margin notes…",
-            symbol: "hourglass",
-            disabled: true,
-          },
-        ]
-      : more
-        ? []
-        : [
-            {
-              id: "more-notes",
-              title: "More margin notes",
-              symbol: "text.badge.plus",
-            },
-            ...(book
-              ? []
-              : [
-                  {
-                    id: "replace-notes",
-                    title: "Replace margin notes…",
-                    symbol: "arrow.counterclockwise",
-                  },
-                ]),
-          ]),
+    ...noteItems(),
     ...(online
       ? [
           { id: "listen", title: "Listen from here", symbol: "headphones" },
@@ -121,26 +125,30 @@ function menu({
       ? [{ id: "original", title: "Original", symbol: "safari" }]
       : []),
   ];
-  const keeping = [
-    ...(downloaded
+  const downloadItems = () => {
+    if (downloaded) {
+      return [
+        {
+          id: "remove-download",
+          title: "Remove download",
+          symbol: "minus.circle",
+          disabled: downloading,
+        },
+      ];
+    }
+    return online
       ? [
           {
-            id: "remove-download",
-            title: "Remove download",
-            symbol: "minus.circle",
+            id: "download",
+            title: downloading ? "Downloading…" : "Download",
+            symbol: "arrow.down.circle",
             disabled: downloading,
           },
         ]
-      : online
-        ? [
-            {
-              id: "download",
-              title: downloading ? "Downloading…" : "Download",
-              symbol: "arrow.down.circle",
-              disabled: downloading,
-            },
-          ]
-        : []),
+      : [];
+  };
+  const keeping = [
+    ...downloadItems(),
     ...(online && !article.finished
       ? [
           {

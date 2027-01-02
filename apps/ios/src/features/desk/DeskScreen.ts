@@ -916,25 +916,23 @@ const DeskView = Native.component({
       }
       if (!signedIn && offer !== undefined) return card(offer);
       if (!signedIn) {
+        const awayDetail = () => {
+          if (model.status === "offline") {
+            return "Your account needs a connection. Your downloads still work.";
+          }
+          return model.status === "signed_out"
+            ? "Sign in to carry on. Your downloads are still on this device."
+            : "Read on this device, or connect your account to sync your library.";
+        };
+        const awayTitle = () => {
+          if (model.status === "offline") return "You’re offline.";
+          return model.status === "signed_out"
+            ? "You’re signed out."
+            : "Start with a piece you’ve saved.";
+        };
         return h.view.style({ gap: 10 }).children(
-          title(
-            h,
-            model.status === "offline"
-              ? "You’re offline."
-              : model.status === "signed_out"
-                ? "You’re signed out."
-                : "Start with a piece you’ve saved.",
-          ),
-          text(
-            h,
-            model.status === "offline"
-              ? "Your account needs a connection. Your downloads still work."
-              : model.status === "signed_out"
-                ? "Sign in to carry on. Your downloads are still on this device."
-                : "Read on this device, or connect your account to sync your library.",
-            type.subheadline,
-            theme.pencil,
-          ),
+          title(h, awayTitle()),
+          text(h, awayDetail(), type.subheadline, theme.pencil),
           model.locked &&
             filledButton(h, {
               label: "Unlock my downloads",
@@ -1003,29 +1001,28 @@ const DeskView = Native.component({
             quietButton(h, { label: "Previous", onPress: Message.Previous() }),
           );
       }
+      const emptyDetail = () => {
+        if (model.query.trim() !== "")
+          return "Try another topic or a longer time.";
+        return model.time === null
+          ? "Choose a time, and your account offers an article that fits."
+          : "New articles arrive as your sources update.";
+      };
+      const emptyTitle = () => {
+        if (model.query.trim() !== "") {
+          return `Nothing here about “${model.query.trim()}”.`;
+        }
+        if (model.scope === "bible")
+          return "Choose a time for a Bible passage.";
+        return model.time === null
+          ? "Nothing in progress."
+          : "You have read everything waiting.";
+      };
       return h.view
         .style({ gap: 10 })
         .children(
-          title(
-            h,
-            model.query.trim() !== ""
-              ? `Nothing here about “${model.query.trim()}”.`
-              : model.scope === "bible"
-                ? "Choose a time for a Bible passage."
-                : model.time === null
-                  ? "Nothing in progress."
-                  : "You have read everything waiting.",
-          ),
-          text(
-            h,
-            model.query.trim() !== ""
-              ? "Try another topic or a longer time."
-              : model.time === null
-                ? "Choose a time, and your account offers an article that fits."
-                : "New articles arrive as your sources update.",
-            type.subheadline,
-            theme.pencil,
-          ),
+          title(h, emptyTitle()),
+          text(h, emptyDetail(), type.subheadline, theme.pencil),
         );
     };
 

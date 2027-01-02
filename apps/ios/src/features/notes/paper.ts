@@ -2,7 +2,7 @@ import type { Native } from "@effect/ui-native";
 import { Modal, PlatformColor, Pressable } from "@effect/ui-native/kit";
 import { nativeButtons } from "../../ui/native";
 import { screenScroll, symbol, text, title } from "../../ui/pieces";
-import { colorPair, currentTheme, theme } from "../../ui/theme";
+import { actionColor, colorPair, currentTheme, theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
 
 export type Child<M> = Native.NoTextInput<M, never>;
@@ -126,13 +126,11 @@ export function deskButton<M>(
 ) {
   const off = options.disabled === true;
   const filled = options.primary === true && !off;
-  const color = off
-    ? theme.muted
-    : options.danger === true
-      ? theme.loud
-      : filled
-        ? theme.page
-        : theme.soft;
+  const color = actionColor(
+    off,
+    options.danger,
+    filled ? theme.page : theme.soft,
+  );
   return Pressable(h, {
     props: { disabled: off, pressedStyle: { opacity: 0.7 } },
     onPress: options.onPress,

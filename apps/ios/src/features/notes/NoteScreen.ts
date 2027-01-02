@@ -233,12 +233,13 @@ const NoteView = Native.component({
         justSaved: false,
       }).run(LoadNote.make({ noteId })),
     Loaded: ($, { note, header }) => {
-      const words =
-        note === null
-          ? ""
-          : note.content === undefined
-            ? note.contentPlain
-            : noteText(note.content);
+      const loadedWords = () => {
+        if (note === null) return "";
+        return note.content === undefined
+          ? note.contentPlain
+          : noteText(note.content);
+      };
+      const words = loadedWords();
       return $.evolve({
         loading: false,
         loaded: true,
@@ -405,6 +406,10 @@ const NoteView = Native.component({
     const note = model.note;
     const article = model.header?.article ?? null;
 
+    const barMessage = (id: string) => {
+      if (id === "cancel") return Message.Back();
+      return id === "delete" ? Message.AskDelete() : Message.Save();
+    };
     return screen(h).children(
       topBar(h, {
         title: "Your note",
@@ -450,12 +455,7 @@ const NoteView = Native.component({
                   disabled: busy || trimmed.length === 0 || !changed,
                 },
               ],
-        onPress: (id) =>
-          id === "cancel"
-            ? Message.Back()
-            : id === "delete"
-              ? Message.AskDelete()
-              : Message.Save(),
+        onPress: (id) => barMessage(id),
         onSelect: () =>
           note === null
             ? undefined

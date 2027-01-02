@@ -1,7 +1,15 @@
 import { Native } from "@effect/ui-native";
 import { TestDevice } from "@effect/ui-native/testing";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
+import {
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+  Struct,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { AccountApi, AccountApiError } from "../src/account/AccountApi";
 import { AccountSessionHost } from "../src/app/AccountSessionHost";
@@ -144,17 +152,18 @@ function makeDevice() {
   const stored: Record<string, unknown> = {};
   const native = Layer.effect(
     Native.Device,
-    Effect.map(Native.Device, (base): Native.Device => ({
-      ...base,
-      module: (name) =>
-        name === "SettingsManager"
-          ? {
-              getConstants: () => ({ settings: { ...stored } }),
-              setValues: (values: Record<string, unknown>) =>
-                Object.assign(stored, values),
-            }
-          : base.module(name),
-    })),
+    Effect.map(Native.Device, (base): Native.Device =>
+      Struct.assign(base, {
+        module: (name: string): unknown =>
+          name === "SettingsManager"
+            ? {
+                getConstants: () => ({ settings: { ...stored } }),
+                setValues: (values: Record<string, unknown>) =>
+                  Object.assign(stored, values),
+              }
+            : base.module(name),
+      }),
+    ),
   ).pipe(Layer.provide(TestDevice.layer("ios")));
 
   let signedIn = true;

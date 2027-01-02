@@ -81,7 +81,7 @@ const api: typeof AccountApi.Service = {
     Schema.decodeUnknownEffect(result)(answers[path]).pipe(Effect.orDie),
   mutation: (path, _args, result) =>
     Effect.sync(() => saved.push(path)).pipe(
-      Effect.andThen(Schema.decodeUnknownEffect(result)(null)),
+      Effect.andThen(Schema.decodeEffect(result)(null)),
       Effect.orDie,
     ),
   action: (path, _args, result) =>
@@ -207,18 +207,20 @@ it.effect("opens the article normally when the passage is gone", () =>
 
 const chapter: typeof AccountApi.Service = {
   ...api,
-  query: (path, args, result) =>
-    path === "readerBootstrap:get"
-      ? Schema.decodeUnknownEffect(result)({
-          article: { title: "Chapter", content: "One paragraph." },
-          feed: null,
-          isBook: true,
-          unitIndex: 0,
-          unitTitle: "One",
-        }).pipe(Effect.orDie)
-      : path === "books:get" || path === "readerBootstrap:progress"
-        ? Schema.decodeUnknownEffect(result)(null).pipe(Effect.orDie)
-        : api.query(path, args, result),
+  query: (path, args, result) => {
+    if (path === "readerBootstrap:get") {
+      return Schema.decodeEffect(result)({
+        article: { title: "Chapter", content: "One paragraph." },
+        feed: null,
+        isBook: true,
+        unitIndex: 0,
+        unitTitle: "One",
+      }).pipe(Effect.orDie);
+    }
+    return path === "books:get" || path === "readerBootstrap:progress"
+      ? Schema.decodeEffect(result)(null).pipe(Effect.orDie)
+      : api.query(path, args, result);
+  },
 };
 
 const opened = (articleId: string) =>

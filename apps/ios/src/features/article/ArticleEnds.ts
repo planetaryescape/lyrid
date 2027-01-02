@@ -8,6 +8,7 @@ import type { LoadedArticle } from "./ArticleData";
 import { Message } from "./ArticleMessage";
 import { action } from "./ArticlePanel";
 import { readMinutes } from "./ArticlePlace";
+import { firstText } from "../../firstText";
 
 export function articleHead(
   h: Native.H<Message>,
@@ -108,7 +109,7 @@ function bookFoot(h: Native.H<Message>, article: LoadedArticle) {
             type.footnote,
             theme.muted,
           ),
-          text(h, next?.title || `Part ${unit + 2}`, type.title2),
+          text(h, firstText(next?.title, `Part ${unit + 2}`), type.title2),
         ),
     h.view.style({ flexDirection: "row", gap: 24 }).children(
       unit > 0 &&

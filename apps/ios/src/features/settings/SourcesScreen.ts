@@ -435,36 +435,44 @@ const SourcesView = Native.component({
     const removingFeed = model.snapshot?.feeds.find(
       (feed) => feed._id === model.removingFeedId,
     );
-    const page =
-      model.status !== "signed_in"
-        ? "closed"
-        : removingFeed !== undefined
-          ? "removal"
-          : model.apps
-            ? "apps"
-            : "list";
+    const shownPage = () => {
+      if (model.status !== "signed_in") return "closed";
+      if (removingFeed !== undefined) return "removal";
+      return model.apps ? "apps" : "list";
+    };
+    const page = shownPage();
+    const pageContent = () => {
+      if (page === "closed") return signedOutSources(h, model);
+      if (removingFeed !== undefined) {
+        return removal(h, model, removingFeed.title);
+      }
+      return page === "apps" ? connectedApps(h, model) : sourceList(h, model);
+    };
+    const pageLeading = () => {
+      if (page === "removal") {
+        return {
+          leading: [
+            {
+              id: "cancel",
+              title: "Cancel",
+              label: "Cancel",
+              disabled: model.removing,
+            },
+          ],
+        };
+      }
+      return h.props.canGoBack || page === "apps"
+        ? { back: Message.Back() }
+        : {};
+    };
+    const pageTitle = () => {
+      if (page === "removal") return "Unsubscribe";
+      return page === "apps" ? "Sending from other apps" : "Sources";
+    };
     return edgeScreen(h).children(
       topBar(h, {
-        title:
-          page === "removal"
-            ? "Unsubscribe"
-            : page === "apps"
-              ? "Sending from other apps"
-              : "Sources",
-        ...(page === "removal"
-          ? {
-              leading: [
-                {
-                  id: "cancel",
-                  title: "Cancel",
-                  label: "Cancel",
-                  disabled: model.removing,
-                },
-              ],
-            }
-          : h.props.canGoBack || page === "apps"
-            ? { back: Message.Back() }
-            : {}),
+        title: pageTitle(),
+        ...pageLeading(),
         ...(page === "list"
           ? {
               trailing: [
@@ -482,15 +490,7 @@ const SourcesView = Native.component({
       }),
       formScroll(h)
         .key(page)
-        .children(
-          ...(page === "closed"
-            ? signedOutSources(h, model)
-            : removingFeed !== undefined
-              ? removal(h, model, removingFeed.title)
-              : page === "apps"
-                ? connectedApps(h, model)
-                : sourceList(h, model)),
-        ),
+        .children(...pageContent()),
     );
   },
 });

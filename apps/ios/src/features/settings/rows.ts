@@ -2,7 +2,7 @@ import type { Native } from "@effect/ui-native";
 import { Pressable, Switch } from "@effect/ui-native/kit";
 import { type MenuSection, nativeButtons } from "../../ui/native";
 import { screenScroll, symbol, tabBarClearance, text } from "../../ui/pieces";
-import { theme } from "../../ui/theme";
+import { actionColor, theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 
 /** `headed` is for a page that starts with a section heading. */
@@ -103,11 +103,7 @@ export function pressCell<M>(
   },
 ) {
   const disabled = options.disabled === true;
-  const color = disabled
-    ? theme.muted
-    : options.danger === true
-      ? theme.loud
-      : theme.ink;
+  const color = actionColor(disabled, options.danger, theme.ink);
   return h.view.children(
     Pressable(h, {
       props: { disabled, pressedStyle: { opacity: 0.55 } },

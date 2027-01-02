@@ -63,7 +63,10 @@ const narrator = Effect.gen(function* () {
   ) =>
     Effect.suspend(() =>
       isNarratorModule(native)
-        ? Effect.tryPromise(() => run(native)).pipe(
+        ? Effect.tryPromise({
+            try: () => run(native),
+            catch: () => "unavailable",
+          }).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(result)),
             Effect.mapError(() => "unavailable"),
           )

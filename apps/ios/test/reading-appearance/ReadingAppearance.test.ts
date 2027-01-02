@@ -23,15 +23,17 @@ it("starts at the Desk text defaults with a 20 point native base", () => {
 });
 
 it("steps through every exact size and stops at both bounds without changing other settings", () => {
-  const original: ReadingAppearance = {
-    ...DEFAULT_READING_APPEARANCE,
-    theme: "ink",
-    typeface: "sans",
-    sizeStep: 20,
-    spacing: 0.5,
-    justified: true,
-    indented: true,
-  };
+  const original: ReadingAppearance = Struct.assign(
+    DEFAULT_READING_APPEARANCE,
+    {
+      theme: "ink",
+      typeface: "sans",
+      sizeStep: 20,
+      spacing: 0.5,
+      justified: true,
+      indented: true,
+    } satisfies Partial<ReadingAppearance>,
+  );
   let appearance = original;
   for (let count = 0; count < 30; count += 1) {
     appearance = stepReadingSize(appearance, -1);
@@ -71,17 +73,23 @@ it("rejects unsupported controls, fractional steps and nonfinite size values", (
 
 it("resets all text settings while retaining every supported theme", () => {
   for (const theme of ParagraphTheme.literals) {
-    const changed: ReadingAppearance = {
-      ...DEFAULT_READING_APPEARANCE,
-      theme,
-      typeface: "sans",
-      sizeStep: 32,
-      spacing: 0.5,
-      indented: true,
-      justified: true,
-    };
+    const changed: ReadingAppearance = Struct.assign(
+      DEFAULT_READING_APPEARANCE,
+      {
+        theme,
+        typeface: "sans",
+        sizeStep: 32,
+        spacing: 0.5,
+        indented: true,
+        justified: true,
+      } satisfies Partial<ReadingAppearance>,
+    );
     const reset = resetReadingAppearance(changed);
-    expect(reset).toEqual(Struct.assign(DEFAULT_READING_APPEARANCE, { theme }));
+    expect(reset).toEqual(
+      Struct.assign(DEFAULT_READING_APPEARANCE, {
+        theme,
+      } satisfies Partial<ReadingAppearance>),
+    );
     expect(resetReadingAppearance(reset)).toEqual(reset);
     expect(changed.sizeStep).toBe(32);
   }

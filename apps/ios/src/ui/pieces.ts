@@ -8,7 +8,7 @@ import {
   Switch,
 } from "@effect/ui-native/kit";
 import { type BarItem, nativeButtons, sheetSize } from "./native";
-import { theme } from "./theme";
+import { actionColor, theme } from "./theme";
 import { type } from "./type";
 
 /** From the screen edge, so it includes the home indicator. */
@@ -181,13 +181,11 @@ function boxButton<M>(
         h,
         options.label,
         { ...type.button, textAlign: "center" },
-        options.disabled === true
-          ? theme.muted
-          : options.danger === true
-            ? theme.loud
-            : filled
-              ? theme.page
-              : theme.soft,
+        actionColor(
+          options.disabled,
+          options.danger,
+          filled ? theme.page : theme.soft,
+        ),
       ),
     );
 }
@@ -205,11 +203,7 @@ export function textButton<M>(h: Native.H<M>, options: ButtonOptions<M>) {
         h,
         options.label,
         type.subheadline,
-        options.disabled === true
-          ? theme.muted
-          : options.danger === true
-            ? theme.loud
-            : theme.soft,
+        actionColor(options.disabled, options.danger, theme.soft),
       ),
     );
 }

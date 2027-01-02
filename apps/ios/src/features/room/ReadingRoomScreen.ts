@@ -18,7 +18,7 @@ import {
   topBar,
   edgeScreen,
 } from "../../ui/pieces";
-import { theme } from "../../ui/theme";
+import { actionColor, theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
 import {
   ArticleOption,
@@ -851,11 +851,7 @@ function roomyTextButton<M>(
         options.serifTitle === true
           ? { fontFamily: serif, fontSize: 17, fontWeight: "600" }
           : type.body,
-        options.disabled === true
-          ? theme.muted
-          : options.danger === true
-            ? theme.loud
-            : theme.ink,
+        actionColor(options.disabled, options.danger, theme.ink),
       ),
     );
 }
@@ -940,6 +936,11 @@ function splitBarRow<M>(
         ),
     text(h, info.text, type.footnote, theme.muted),
   );
+}
+
+function mergeChoice(id: string | undefined) {
+  if (id === "merge") return "merge";
+  return id === "keep" ? "keep" : "cancel";
 }
 
 const ReadingRoomView = Native.component({
@@ -1207,8 +1208,7 @@ const ReadingRoomView = Native.component({
         }).pipe(
           Command.map((pressed) => {
             const id = Result.getOrUndefined(pressed);
-            const choice =
-              id === "merge" ? "merge" : id === "keep" ? "keep" : "cancel";
+            const choice = mergeChoice(id);
             return Message.MergeChoiceConfirmed({ suggestionId, choice });
           }),
         ),

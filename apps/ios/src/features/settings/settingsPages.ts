@@ -59,6 +59,13 @@ function readerLine(model: SettingsModel): string | undefined {
   return reader.isOwner ? `${reader.email} · Owner` : reader.email;
 }
 
+function serverTitle(unconnected: boolean, origin: string | null): string {
+  if (unconnected) return "Connect your account";
+  return origin === null || origin === DEFAULT_SERVER_ORIGIN
+    ? "Use your own server"
+    : "Change server";
+}
+
 function signedOut(h: H, model: SettingsModel) {
   return section(
     h,
@@ -85,12 +92,7 @@ function signedOut(h: H, model: SettingsModel) {
         }),
       pressCell(h, {
         id: "server",
-        title:
-          model.status === "no_server"
-            ? "Connect your account"
-            : model.origin === null || model.origin === DEFAULT_SERVER_ORIGIN
-              ? "Use your own server"
-              : "Change server",
+        title: serverTitle(model.status === "no_server", model.origin),
         onPress: Message.OpenLink({ target: "Server" }),
       }),
     ],
@@ -436,6 +438,11 @@ function services(h: H, model: SettingsModel) {
   ];
 }
 
+function providerState(blocked: boolean, paused: boolean): string {
+  if (blocked) return "Unavailable";
+  return paused ? "Paused" : "Connected";
+}
+
 function keys(h: H, model: SettingsModel) {
   const snapshot = model.snapshot;
   if (snapshot === null) return [trouble(h, model)];
@@ -474,7 +481,7 @@ function keys(h: H, model: SettingsModel) {
           saved !== undefined &&
             infoCell(
               h,
-              blocked ? "Unavailable" : paused ? "Paused" : "Connected",
+              providerState(blocked, paused),
               `Key ending ${saved.last4}`,
             ),
           saved !== undefined &&
@@ -535,18 +542,19 @@ function voices(h: H, model: SettingsModel) {
   const current = catalogue?.voices.find(
     (voice) => voice.id === catalogue.selected,
   );
+  const voiceName = () => {
+    if (catalogue === null) return null;
+    return current === undefined || !current.available
+      ? "Choose"
+      : current.name;
+  };
   return [
     trouble(h, model),
     VoiceControls(h, {
       key: "device-voice",
       props: {
         choosing: false,
-        account:
-          catalogue === null
-            ? null
-            : current === undefined || !current.available
-              ? "Choose"
-              : current.name,
+        account: voiceName(),
       },
       onEmit: (event) =>
         Message.OpenPage({

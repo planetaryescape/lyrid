@@ -52,12 +52,11 @@ export function ideaSlots(
   for (const node of nodes) {
     if (slots.has(node.key)) continue;
     const nearby = edges.flatMap((edge) => {
-      const other =
-        edge.a === node.key
-          ? slots.get(edge.b)
-          : edge.b === node.key
-            ? slots.get(edge.a)
-            : undefined;
+      const neighbourSlot = () => {
+        if (edge.a === node.key) return slots.get(edge.b);
+        return edge.b === node.key ? slots.get(edge.a) : undefined;
+      };
+      const other = neighbourSlot();
       return other === undefined ? [] : [other];
     });
     const distance = (slot: number) =>
@@ -88,20 +87,20 @@ export function rowSpan(slots: ReadonlyMap<string, number>): number {
 export function edgePhrase(edge: MapEdge): string {
   const first = edge.reasons[0];
   if (first === undefined) return "";
-  const phrase =
-    first.type === "linked"
-      ? "you linked these"
-      : first.type === "connection"
-        ? "Lyrid noticed"
-        : first.type === "article"
-          ? first.text.startsWith("From")
-            ? "from this article"
-            : "same article"
-          : first.type === "similar"
-            ? "close in meaning"
-            : first.type === "tag" && first.text.startsWith("Shared tag")
-              ? `shared tag${first.text.slice("Shared tag".length)}`
-              : first.text;
+  const reasonPhrase = () => {
+    if (first.type === "linked") return "you linked these";
+    if (first.type === "connection") return "Lyrid noticed";
+    if (first.type === "article") {
+      return first.text.startsWith("From")
+        ? "from this article"
+        : "same article";
+    }
+    if (first.type === "similar") return "close in meaning";
+    return first.type === "tag" && first.text.startsWith("Shared tag")
+      ? `shared tag${first.text.slice("Shared tag".length)}`
+      : first.text;
+  };
+  const phrase = reasonPhrase();
   return edge.reasons.length > 1
     ? `${phrase} +${edge.reasons.length - 1}`
     : phrase;
@@ -301,13 +300,17 @@ function nodeCard<M>(
 ) {
   const centre = options.slot === centreSlot;
   const outer = node.hop === 2;
-  const color = outer
-    ? theme.muted
-    : node.kind === "note" || node.kind === "highlight"
-      ? penColor()
-      : node.kind === "answer"
-        ? theme.pencil
-        : theme.ink;
+  const nodeColor = () => {
+    if (outer) return theme.muted;
+    if (node.kind === "note" || node.kind === "highlight") return penColor();
+    return node.kind === "answer" ? theme.pencil : theme.ink;
+  };
+  const color = nodeColor();
+  const depth = () => {
+    if (options.lift !== undefined) return 3;
+    if (centre) return 2;
+    return outer ? 0 : 1;
+  };
   return Pressable(h, {
     props: {
       delayLongPress: 400,
@@ -349,7 +352,7 @@ function nodeCard<M>(
             shadowOffset: { width: 0, height: 3 },
           }
         : {}),
-      zIndex: options.lift === undefined ? (centre ? 2 : outer ? 0 : 1) : 3,
+      zIndex: depth(),
       transform:
         options.lift === undefined
           ? []
@@ -374,6 +377,11 @@ function nodeCard<M>(
         outer ? theme.muted : theme.ink,
       ).prop("numberOfLines", centre ? 3 : 2),
     );
+}
+
+function lineWeight(travelled: boolean, linked: boolean): number {
+  if (travelled) return 2.2;
+  return linked ? 1.5 : 1;
 }
 
 export function ideaMap<M>(
@@ -435,15 +443,12 @@ export function ideaMap<M>(
       options.traversed !== null &&
       [edge.a, edge.b].includes(options.traversed.from) &&
       [edge.a, edge.b].includes(options.traversed.to);
-    const color = inkAt(
-      travelled
-        ? 0.92
-        : linked
-          ? 0.65
-          : a === centreSlot || b === centreSlot
-            ? 0.42
-            : 0.22,
-    );
+    const lineStrength = () => {
+      if (travelled) return 0.92;
+      if (linked) return 0.65;
+      return a === centreSlot || b === centreSlot ? 0.42 : 0.22;
+    };
+    const color = inkAt(lineStrength());
     const dot = travelled ? 5 : 4;
     const dots =
       linked || travelled
@@ -467,7 +472,7 @@ export function ideaMap<M>(
       ...stroke(h, {
         id: `line-${options.centreKey}-${edge.id}`,
         points,
-        weight: travelled ? 2.2 : linked ? 1.5 : 1,
+        weight: lineWeight(travelled, linked),
         color,
         dashed: edge.needsAi && !travelled,
       }),

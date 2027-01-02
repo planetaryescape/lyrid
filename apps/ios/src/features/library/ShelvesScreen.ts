@@ -328,19 +328,21 @@ const ShelvesView = Native.component({
       const gone =
         archived?.id === selected?.id &&
         (confirming === "restore" || confirming === "delete");
+      const undoChange = () => {
+        if (archivedAt !== null && selected !== null) {
+          return {
+            archived: { ...selected, finishedAt: archivedAt },
+            undoError: null,
+          };
+        }
+        return gone ? { archived: null, undoError: null } : {};
+      };
       return $.evolve({
         ...closed,
         loadingMore: false,
         refreshing: true,
         attempt: $.model.attempt + 1,
-        ...(archivedAt !== null && selected !== null
-          ? {
-              archived: { ...selected, finishedAt: archivedAt },
-              undoError: null,
-            }
-          : gone
-            ? { archived: null, undoError: null }
-            : {}),
+        ...undoChange(),
       }).run(load($.model), LoadCounts.make({}));
     },
     PanelFailed: ($, { message }) =>

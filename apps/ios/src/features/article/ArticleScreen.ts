@@ -1,6 +1,14 @@
 import { Native } from "@effect/ui-native";
 import { Alert, VirtualList } from "@effect/ui-native/kit";
-import { Effect, Layer, Result, Schema, Stream, SubscriptionRef } from "effect";
+import {
+  Effect,
+  Layer,
+  Result,
+  Schema,
+  Stream,
+  Struct,
+  SubscriptionRef,
+} from "effect";
 import { Command, Component, Router, Subscription } from "effect/ui";
 import { AccountStatus } from "../../account/AccountApi";
 import { AppRoute, passageSearch } from "../../app/Routes";
@@ -172,12 +180,12 @@ const landmarks = (article: LoadedArticle) =>
       : [],
   );
 
-const backTitle = (paragraph: number | null) =>
-  paragraph === null
-    ? null
-    : paragraph === 0
-      ? "Back to the beginning"
-      : `Back to ¶${paragraph + 1}`;
+const backTitle = (paragraph: number | null) => {
+  if (paragraph === null) return null;
+  return paragraph === 0
+    ? "Back to the beginning"
+    : `Back to ¶${paragraph + 1}`;
+};
 
 const openBlocks = (model: Model): ReadonlyArray<TextBlock> => {
   const { article, open, through } = model;
@@ -278,7 +286,9 @@ const View = Native.component({
       drafts: {},
       noteKeys: {},
       answers: {},
-      appearance: { ...DEFAULT_READING_APPEARANCE, theme: currentTheme() },
+      appearance: Struct.assign(DEFAULT_READING_APPEARANCE, {
+        theme: currentTheme(),
+      }),
     })
       .run(RestoreAppearance.make({}))
       .run(
@@ -953,11 +963,11 @@ const View = Native.component({
     const resume = article.blocks.findIndex(
       (block) => block.kind === "text" && block.index === article.resumeAt,
     );
-    const scrollTo = model.jump
-      ? { row: model.jump.row, id: model.jump.id }
-      : resume > 0
-        ? { row: resume + 1, id: article.visitId }
-        : null;
+    const scrollTarget = () => {
+      if (model.jump) return { row: model.jump.row, id: model.jump.id };
+      return resume > 0 ? { row: resume + 1, id: article.visitId } : null;
+    };
+    const scrollTo = scrollTarget();
     const position = paragraphPlace(article, model.line);
     const opened = openBlocks(model);
     const lastOpened = opened.at(-1);

@@ -30,6 +30,7 @@ import {
   type StoredAccountCopy,
 } from "../library/ReadingLibrary";
 import { StoryId } from "../story/SwiftPrimitives";
+import { isFunction } from "../isFunction";
 
 export class DownloadError extends Schema.TaggedError<
   DownloadError,
@@ -132,7 +133,7 @@ const decodeOrigin = Schema.decodeUnknownOption(ServerOrigin);
 
 const DELETED = "lyridDeletedAccounts";
 const isSettings = Schema.is(
-  Schema.Struct({ getConstants: Schema.Any, setValues: Schema.Any }),
+  Schema.Struct({ getConstants: Schema.Unknown, setValues: Schema.Unknown }),
 );
 const decodeDeleted = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -167,7 +168,7 @@ export const DownloadsLive = Layer.effect(
     const deleted = yield* Ref.make(
       Option.match(
         decodeDeleted(
-          typeof settings?.getConstants === "function"
+          isFunction(settings?.getConstants)
             ? settings.getConstants()
             : undefined,
         ),
@@ -184,7 +185,7 @@ export const DownloadsLive = Layer.effect(
     ) =>
       Ref.updateAndGet(deleted, change).pipe(
         Effect.map((keys) => {
-          if (typeof settings?.setValues === "function")
+          if (isFunction(settings?.setValues))
             settings.setValues({ [DELETED]: keys });
         }),
       );

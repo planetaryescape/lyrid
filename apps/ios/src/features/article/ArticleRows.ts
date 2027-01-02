@@ -52,18 +52,18 @@ const tints = {
   other: { light: "#5e5751", dark: "#bdb3aa" },
 };
 
+function tintPair(remark: Remark, place: string) {
+  if (remark.type === "question") return tints.question;
+  if (place === "pushback") return tints.pushback;
+  if (place === "support") return tints.support;
+  return remark.type === "context" || remark.type === "cross_reference"
+    ? tints.connection
+    : tints.other;
+}
+
 function tint(remark: Remark): Native.Color {
   const { place } = remarkLabel(remark);
-  const pair =
-    remark.type === "question"
-      ? tints.question
-      : place === "pushback"
-        ? tints.pushback
-        : place === "support"
-          ? tints.support
-          : remark.type === "context" || remark.type === "cross_reference"
-            ? tints.connection
-            : tints.other;
+  const pair = tintPair(remark, place);
   const name = currentTheme();
   if (name === "auto") return PlatformColor.dynamic(pair);
   return name === "dusk" || name === "night" || name === "ink"
@@ -194,27 +194,30 @@ export function blockRow(
     onLinkActivated: ({ url }) => Message.Link({ url }),
   });
   const look = block.look.block;
-  const body =
-    look._tag === "quote"
+  const framed = () => {
+    if (look._tag === "quote") {
+      return h.view
+        .style({
+          paddingLeft: 16,
+          borderLeftWidth: 2,
+          borderLeftColor: theme.rule,
+        })
+        .children(paragraph);
+    }
+    return look._tag === "item"
       ? h.view
           .style({
-            paddingLeft: 16,
-            borderLeftWidth: 2,
-            borderLeftColor: theme.rule,
+            flexDirection: "row",
+            gap: 10,
+            paddingLeft: Math.min(look.depth, 4) * style.fontSize,
           })
-          .children(paragraph)
-      : look._tag === "item"
-        ? h.view
-            .style({
-              flexDirection: "row",
-              gap: 10,
-              paddingLeft: Math.min(look.depth, 4) * style.fontSize,
-            })
-            .children(
-              text(h, look.marker, { fontSize: style.fontSize }),
-              h.view.style({ flex: 1 }).children(paragraph),
-            )
-        : paragraph;
+          .children(
+            text(h, look.marker, { fontSize: style.fontSize }),
+            h.view.style({ flex: 1 }).children(paragraph),
+          )
+      : paragraph;
+  };
+  const body = framed();
   const gap = appearance.indented ? 4 : 11;
   return h.view
     .prop("testID", options.arrived ? "arrival" : undefined)

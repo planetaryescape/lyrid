@@ -2,6 +2,7 @@ import { Native } from "@effect/ui-native";
 import { Appearance, PlatformColor } from "@effect/ui-native/kit";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command, Subscription } from "effect/ui";
+import { isFunction } from "../isFunction";
 
 export const ThemeName = Schema.Literals([
   "auto",
@@ -164,11 +165,20 @@ export const theme = {
   },
 };
 
+export const actionColor = <A>(
+  disabled: boolean | undefined,
+  danger: boolean | undefined,
+  otherwise: A,
+) => {
+  if (disabled === true) return theme.muted;
+  return danger === true ? theme.loud : otherwise;
+};
+
 const Stored = Schema.is(ThemeName);
 const Bridge = Schema.is(
   Schema.Struct({
-    current: Schema.Any,
-    save: Schema.Any,
+    current: Schema.Unknown,
+    save: Schema.Unknown,
   }),
 );
 
@@ -177,28 +187,30 @@ const bridge = Native.Device.useSync((device) => {
   return Bridge(found) ? found : undefined;
 });
 
+function colorScheme(name: ThemeName) {
+  if (name === "auto") return "auto";
+  return name === "dusk" || name === "night" || name === "ink"
+    ? "dark"
+    : "light";
+}
+
 const apply = Effect.fnUntraced(function* (name: ThemeName) {
   current = name;
-  yield* Appearance.setColorScheme(
-    name === "auto"
-      ? "auto"
-      : name === "dusk" || name === "night" || name === "ink"
-        ? "dark"
-        : "light",
-  );
+  yield* Appearance.setColorScheme(colorScheme(name));
   yield* SubscriptionRef.set(state, name);
 });
 
 export const loadTheme = Effect.gen(function* () {
   const native = yield* bridge;
-  const stored: unknown =
-    typeof native?.current === "function" ? native.current() : undefined;
+  const stored: unknown = isFunction(native?.current)
+    ? native.current()
+    : undefined;
   if (Stored(stored)) yield* apply(stored);
 });
 
 export const setTheme = Effect.fnUntraced(function* (name: ThemeName) {
   const native = yield* bridge;
-  if (typeof native?.save === "function") native.save(name);
+  if (isFunction(native?.save)) native.save(name);
   yield* apply(name);
 });
 

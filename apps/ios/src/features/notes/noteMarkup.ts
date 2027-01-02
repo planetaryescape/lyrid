@@ -1,3 +1,5 @@
+import { firstText } from "../../firstText";
+
 type Style = "words" | "marks" | "escaped" | "html";
 
 type Html =
@@ -149,6 +151,7 @@ function special(text: string, linked: boolean): boolean {
       return linked;
     case "]":
       return linked || text[1] === "(";
+    case undefined:
     default:
       return false;
   }
@@ -188,7 +191,7 @@ function address(text: string): string | undefined {
 
 function destination(text: string): string {
   let depth = 0;
-  const balanced = [...text].every((char) => {
+  const balanced = Array.from(text).every((char) => {
     if (char === "(") depth += 1;
     if (char === ")") depth -= 1;
     return depth >= 0 && !/\s/.test(char) && char !== "<" && char !== ">";
@@ -277,6 +280,16 @@ function pairs(open: Run, close: Run): boolean {
   );
 }
 
+function runTag(mark: string, size: number): string {
+  if (mark === "~") return "s";
+  return size === 2 ? "strong" : "em";
+}
+
+function runSize(mark: string, shortest: number): 1 | 2 {
+  if (mark === "~") return 2;
+  return shortest >= 2 ? 2 : 1;
+}
+
 function pair(runs: ReadonlyMap<number, Run>) {
   const order = [...runs.entries()];
   order.forEach(([, close], place) => {
@@ -292,9 +305,8 @@ function pair(runs: ReadonlyMap<number, Run>) {
         first -= 1;
         continue;
       }
-      const size =
-        open.mark === "~" ? 2 : Math.min(open.left, close.left) >= 2 ? 2 : 1;
-      const name = open.mark === "~" ? "s" : size === 2 ? "strong" : "em";
+      const size = runSize(open.mark, Math.min(open.left, close.left));
+      const name = runTag(open.mark, size);
       open.left -= size;
       open.starts = `<${name}>${open.starts}`;
       close.left -= size;
@@ -370,6 +382,11 @@ function inline(text: string, linked = false): string {
   return parts.join("");
 }
 
+function listOpening(ordered: boolean, number: number): string {
+  if (!ordered) return "<ul>";
+  return number === 1 ? "<ol>" : `<ol start="${number}">`;
+}
+
 function list(lines: ReadonlyArray<string>, from: number) {
   let index = from;
   const first = item.exec(lines[index] ?? "");
@@ -394,11 +411,7 @@ function list(lines: ReadonlyArray<string>, from: number) {
     index += 1;
   }
   const number = Number(first?.[2] ?? 1);
-  const open = ordered
-    ? number === 1
-      ? "<ol>"
-      : `<ol start="${number}">`
-    : "<ul>";
+  const open = listOpening(ordered, number);
   const body = items
     .map((lines) => `<li>${joinedBlocks(blocks(lines))}</li>`)
     .join("");
@@ -630,7 +643,8 @@ function block(element: Element, style: Style): string | undefined {
     }
     case "ul":
     case "ol": {
-      const start = Number(element.attributes.get("start") || 1) || 1;
+      const start =
+        Number(firstText(element.attributes.get("start"), "1")) || 1;
       return element.children
         .filter(
           (node): node is Element =>

@@ -2,7 +2,7 @@ import { Native } from "@effect/ui-native";
 import { Alert } from "@effect/ui-native/kit";
 import { TestDevice } from "@effect/ui-native/testing";
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Result, Schema, Struct } from "effect";
 import { Locator, Play, Scene, Story, TestHost } from "effect/ui/testing";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -62,15 +62,16 @@ function choose(
   const shown = scene.get(preview).props ?? {};
   scene.emitted(
     changed(
-      Schema.decodeUnknownSync(ReadingAppearance)({
-        ...DEFAULT_READING_APPEARANCE,
-        theme: shown.theme,
-        typeface: shown.typeface,
-        sizeStep: shown.fontSize,
-        spacing: shown.lineSpacing,
-        justified: shown.justified,
-        indented: shown.indented,
-      }),
+      Schema.decodeUnknownSync(ReadingAppearance)(
+        Struct.assign(DEFAULT_READING_APPEARANCE, {
+          theme: shown.theme,
+          typeface: shown.typeface,
+          sizeStep: shown.fontSize,
+          spacing: shown.lineSpacing,
+          justified: shown.justified,
+          indented: shown.indented,
+        }),
+      ),
     ),
   );
   scene.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
@@ -165,7 +166,13 @@ it.effect(
       expect(scene.get(preview).props?.fontSize).toBe(32);
       scene.fire(control("reset text settings"), "press", press);
       scene.resolve(Alert.Alert, Result.succeed("reset"));
-      scene.emitted(changed({ ...DEFAULT_READING_APPEARANCE, theme: "night" }));
+      scene.emitted(
+        changed(
+          Struct.assign(DEFAULT_READING_APPEARANCE, {
+            theme: "night",
+          } satisfies Partial<ReadingAppearance>),
+        ),
+      );
       scene.resolve(SaveAppearance, ReadingAppearanceMessage.Kept());
       expect(scene.get(preview).props).toMatchObject({
         theme: "night",
@@ -268,11 +275,12 @@ it.effect("keeps the text settings on the device", () =>
           TestHost.layer(),
           Layer.effect(
             Native.Device,
-            Effect.map(Native.Device, (base): Native.Device => ({
-              ...base,
-              module: (name) =>
-                name === "SettingsManager" ? settings : base.module(name),
-            })),
+            Effect.map(Native.Device, (base): Native.Device =>
+              Struct.assign(base, {
+                module: (name: string): unknown =>
+                  name === "SettingsManager" ? settings : base.module(name),
+              }),
+            ),
           ).pipe(Layer.provideMerge(TestDevice.layer("ios"))),
         ),
       ),

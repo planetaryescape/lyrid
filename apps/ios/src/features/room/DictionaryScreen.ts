@@ -128,6 +128,23 @@ const DictionaryView = Native.component({
     );
     const trimmed = model.query.trim();
 
+    const accountAction = () => {
+      if (model.status === "signed_out") {
+        return quietButton(h, {
+          label: "Sign in",
+          onPress: Message.OpenSignIn(),
+        });
+      }
+      return model.status === "no_server"
+        ? quietButton(h, {
+            label: "Connect your account",
+            onPress: Message.OpenServer(),
+          })
+        : quietButton(h, {
+            label: "Open your reading room",
+            onPress: Message.OpenReadingRoom(),
+          });
+    };
     return edgeScreen(h).children(
       topBar(h, {
         title: "Device dictionary",
@@ -196,22 +213,7 @@ const DictionaryView = Native.component({
                       { ...type.subheadline, textAlign: "center" },
                       theme.muted,
                     ),
-                    h.view.style({ paddingTop: 6 }).children(
-                      model.status === "signed_out"
-                        ? quietButton(h, {
-                            label: "Sign in",
-                            onPress: Message.OpenSignIn(),
-                          })
-                        : model.status === "no_server"
-                          ? quietButton(h, {
-                              label: "Connect your account",
-                              onPress: Message.OpenServer(),
-                            })
-                          : quietButton(h, {
-                              label: "Open your reading room",
-                              onPress: Message.OpenReadingRoom(),
-                            }),
-                    ),
+                    h.view.style({ paddingTop: 6 }).children(accountAction()),
                   )
                 : emptyState(h, {
                     symbol: "magnifyingglass",

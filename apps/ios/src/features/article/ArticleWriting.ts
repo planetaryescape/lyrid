@@ -13,6 +13,13 @@ const args = (articleId: string, unitIndex: number | null) => ({
   ...(unitIndex === null ? {} : { unitIndex }),
 });
 
+function writtenNotice(added: number): string {
+  if (added === 0) return "Nothing more here earned a note.";
+  return added === 1
+    ? "1 more note in the margin."
+    : `${added} more notes in the margin.`;
+}
+
 export class MoreNotes extends Command.Service<MoreNotes>()(
   "Article.moreNotes",
   {
@@ -48,12 +55,7 @@ export class MoreNotes extends Command.Service<MoreNotes>()(
                 : null;
             return Message.NotesWritten({
               remarks,
-              notice:
-                added === 0
-                  ? "Nothing more here earned a note."
-                  : added === 1
-                    ? "1 more note in the margin."
-                    : `${added} more notes in the margin.`,
+              notice: writtenNotice(added),
             });
           }).pipe(
             Effect.catch(({ message }) =>

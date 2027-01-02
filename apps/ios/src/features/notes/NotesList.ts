@@ -37,6 +37,7 @@ import {
   quoteText,
   stamp,
 } from "./paper";
+import { firstText } from "../../firstText";
 
 const NotePreview = Schema.Struct({
   _id: Schema.String,
@@ -1080,12 +1081,13 @@ const NotesListView = Native.component({
       const header = headerMap.get(group.articleId);
       const article = header?.article ?? null;
       const host = article ? hostOf(article.url) : null;
-      const name =
-        article !== null
-          ? article.title
-          : header === undefined
-            ? "Loading article"
-            : "Article no longer in your library";
+      const groupName = () => {
+        if (article !== null) return article.title;
+        return header === undefined
+          ? "Loading article"
+          : "Article no longer in your library";
+      };
+      const name = groupName();
       const words = [
         title(h, name, {
           ...type.title2,
@@ -1201,7 +1203,7 @@ const NotesListView = Native.component({
       const annotated =
         answer.annotation !== undefined && answer.annotation !== null;
       const heading = `${annotated ? "Lyrid’s note" : "Lyrid’s answer"} · ${answerLabel(answer.mode, answer.annotation)}`;
-      const subject = answer.question || answer.selection;
+      const subject = firstText(answer.question, answer.selection);
       const transcript =
         model.answerTranscript?._id === answer._id
           ? model.answerTranscript

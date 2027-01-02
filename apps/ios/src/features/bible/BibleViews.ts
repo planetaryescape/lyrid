@@ -643,12 +643,12 @@ function renderRead(h: Native.H<BibleMessage>, model: BibleModel) {
       })
       .children(
         quietButton(h, {
-          label: nav.previous !== null ? nav.previous : "Previous",
+          label: nav.previous ?? "Previous",
           onPress: BibleMessage.PreviousChapter(),
           disabled: model.readingLoading || nav.previous === null,
         }),
         filledButton(h, {
-          label: nav.next !== null ? nav.next : "Next",
+          label: nav.next ?? "Next",
           onPress: BibleMessage.NextChapter(),
           disabled: model.readingLoading || nav.next === null,
         }),

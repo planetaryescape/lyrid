@@ -1486,6 +1486,31 @@ const IdeasView = Native.component({
         ? Message.AskRemoveLink({ a: edge.a, b: edge.b })
         : Message.KeepLink({ a: edge.a, b: edge.b });
       const idea = { fontFamily: serif, fontSize: 20 };
+      const explanationBlock = () => {
+        if (edge.needsAi && !asked) {
+          return deskButton(h, {
+            label: "Why these connect",
+            onPress: Message.ExplainEdge({ pair: pairOf(graph, edge) }),
+          });
+        }
+        if (!edge.needsAi) {
+          return h.view
+            .style({ gap: 10 })
+            .children(
+              ...edge.reasons.map((reason, index) =>
+                text(h, reason.text).key(`reason-${index}`),
+              ),
+            );
+        }
+        if (explanation !== undefined) {
+          return text(h, explanation).prop("selectable", true);
+        }
+        return failed
+          ? problem(h, "Couldn’t explain this link. Try again.", {
+              onPress: Message.ExplainEdge({ pair: pairOf(graph, edge) }),
+            })
+          : loading(h, "Looking at both ideas");
+      };
       return editorSheet(h, {
         title:
           chosen.explain && edge.reasons.length > 0
@@ -1499,28 +1524,7 @@ const IdeasView = Native.component({
           symbol(h, "link", { color: theme.muted }),
           text(h, b.label, idea),
           hairline(h),
-          edge.needsAi && !asked
-            ? deskButton(h, {
-                label: "Why these connect",
-                onPress: Message.ExplainEdge({ pair: pairOf(graph, edge) }),
-              })
-            : edge.needsAi
-              ? explanation !== undefined
-                ? text(h, explanation).prop("selectable", true)
-                : failed
-                  ? problem(h, "Couldn’t explain this link. Try again.", {
-                      onPress: Message.ExplainEdge({
-                        pair: pairOf(graph, edge),
-                      }),
-                    })
-                  : loading(h, "Looking at both ideas")
-              : h.view
-                  .style({ gap: 10 })
-                  .children(
-                    ...edge.reasons.map((reason, index) =>
-                      text(h, reason.text).key(`reason-${index}`),
-                    ),
-                  ),
+          explanationBlock(),
           deskButton(h, {
             label: linked ? "Remove link" : "Keep this link",
             ...(linked ? { danger: true } : { symbol: "link", primary: true }),

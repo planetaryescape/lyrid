@@ -7,6 +7,7 @@ import { loading, problem, text, textButton } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { type } from "../../ui/type";
 import { footnote, section } from "./rows";
+import { firstText } from "../../firstText";
 
 const Person = Schema.Struct({
   _id: Schema.String,
@@ -102,6 +103,11 @@ const day = (time: number) =>
     year: "numeric",
   });
 
+function readerState(deleting: boolean, active: boolean): string {
+  if (deleting) return "Deleting their account";
+  return active ? "Active" : "Disabled";
+}
+
 const ReadersView = Native.component({
   name: "ReadersPanel",
   props: Schema.Struct({}),
@@ -190,12 +196,8 @@ const ReadersView = Native.component({
               ]
             : model.people.map((person) => {
                 const active = person.status === "active";
-                const name = person.name?.trim() || person.email;
-                const state = person.deleting
-                  ? "Deleting their account"
-                  : active
-                    ? "Active"
-                    : "Disabled";
+                const name = firstText(person.name?.trim(), person.email);
+                const state = readerState(person.deleting === true, active);
                 return h.view
                   .style({
                     paddingVertical: 10,

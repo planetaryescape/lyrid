@@ -1064,6 +1064,14 @@ const ArticleMarginView = Native.component({
       model.notes.length,
     ];
 
+    const menuMessage = (id: string) => {
+      if (id === "new") {
+        return Message.StartNewNote({ quote: "", unitIndex: null });
+      }
+      return id === "article"
+        ? Message.OpenArticle({ articleId })
+        : Message.Load({ articleId });
+    };
     return screen(h).children(
       topBar(h, {
         title: "In the margin",
@@ -1101,12 +1109,7 @@ const ArticleMarginView = Native.component({
             ],
           },
         ],
-        onSelect: (id) =>
-          id === "new"
-            ? Message.StartNewNote({ quote: "", unitIndex: null })
-            : id === "article"
-              ? Message.OpenArticle({ articleId })
-              : Message.Load({ articleId }),
+        onSelect: (id) => menuMessage(id),
       }),
       screenScroll(h, { gap: 22 })
         .prop("contentContainerStyle", {

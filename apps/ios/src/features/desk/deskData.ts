@@ -236,6 +236,12 @@ export const findOffers = Effect.fnUntraced(function* (request: {
   const { item } = yield* api.query("sessions:getContinue", {}, Resume);
   if (item === null) return [];
   const part = item.part;
+  const resumeReason = () => {
+    if (part == null) return "Pick up where you stopped.";
+    return part.format === "epub"
+      ? `Pick up at “${part.title}”.`
+      : `Pick up at part ${Math.round(part.number)} of ${Math.round(part.count)}.`;
+  };
   return [
     {
       id: item.article._id,
@@ -247,12 +253,7 @@ export const findOffers = Effect.fnUntraced(function* (request: {
         item.remainingMinutes == null ? null : Math.ceil(item.remainingMinutes),
       progress: Math.min(1, Math.max(0, item.scrollPercent / 100)),
       role: "resume" as const,
-      reason:
-        part == null
-          ? "Pick up where you stopped."
-          : part.format === "epub"
-            ? `Pick up at “${part.title}”.`
-            : `Pick up at part ${Math.round(part.number)} of ${Math.round(part.count)}.`,
+      reason: resumeReason(),
     },
   ];
 });
@@ -284,6 +285,21 @@ const readingMinutes = (paragraphs: ReadonlyArray<string>) =>
     ),
   );
 
+function fitReason(
+  time: Parameters<typeof spoken>[0] | null,
+  minutes: number,
+): string {
+  if (time !== null) return `You can finish it in ${spoken(time)}.`;
+  return minutes <= 10
+    ? "Short enough for one sitting."
+    : "A longer read, for when you have the time.";
+}
+
+function fitRole(onTopic: boolean, time: number | null) {
+  if (onTopic) return "topic";
+  return time === null ? "best" : "fit";
+}
+
 export const downloadedOffers = Effect.fnUntraced(function* (request: {
   readonly time: Minutes | null;
   readonly topic: string;
@@ -314,13 +330,8 @@ export const downloadedOffers = Effect.fnUntraced(function* (request: {
             source: item.author ?? "On my device",
             minutes,
             progress: 0,
-            role: terms.length > 0 ? "topic" : time === null ? "best" : "fit",
-            reason:
-              time !== null
-                ? `You can finish it in ${spoken(time)}.`
-                : minutes <= 10
-                  ? "Short enough for one sitting."
-                  : "A longer read, for when you have the time.",
+            role: fitRole(terms.length > 0, time),
+            reason: fitReason(time, minutes),
           },
         ];
       }),

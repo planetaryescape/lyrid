@@ -1,5 +1,6 @@
 import type { ArticleNote, LoadedArticle, Mark, Remark } from "./ArticleData";
 import type { TextBlock } from "./ArticleContent";
+import { firstText } from "../../firstText";
 
 export const textBlocks = (article: LoadedArticle): ReadonlyArray<TextBlock> =>
   article.blocks.filter((block): block is TextBlock => block.kind === "text");
@@ -109,14 +110,13 @@ export function remarkLabel(remark: Remark) {
     remark.type === "fallacy" && remark.fallacyName
       ? `${name} · ${remark.fallacyName}`
       : name;
-  const place =
-    remark.type === "cross_reference"
-      ? remark.articleRefId
-        ? "in your library"
-        : "in your notes"
-      : remark.type === "question"
-        ? "for you"
-        : family;
+  const placeLabel = () => {
+    if (remark.type === "cross_reference") {
+      return remark.articleRefId ? "in your library" : "in your notes";
+    }
+    return remark.type === "question" ? "for you" : family;
+  };
+  const place = placeLabel();
   return { label, place };
 }
 
@@ -138,7 +138,7 @@ export function findArrival(
   if (passage.unit !== undefined && passage.unit !== article.unitIndex)
     return null;
   const note = article.notes.find((item) => item._id === passage.note);
-  const quote = (passage.quote || note?.selectedText || "")
+  const quote = firstText(passage.quote, note?.selectedText)
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line !== "");

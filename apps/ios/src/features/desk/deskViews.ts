@@ -18,6 +18,7 @@ import {
   type Revisit,
   spoken,
 } from "./deskData";
+import { firstText } from "../../firstText";
 
 const choices: ReadonlyArray<Minutes> = [5, 10, 20, 30];
 
@@ -89,19 +90,24 @@ export function offerCard<M>(
 ) {
   const { time, topic } = options;
   const longer = offer.role === "longer";
-  const heading =
-    offer.role === "resume"
-      ? "Continue"
-      : offer.role === "best"
-        ? "Worth reading next"
-        : offer.role === "topic"
-          ? `About “${topic}”`
-          : `For ${time === null ? "now" : spoken(time)}`;
+  const offerHeading = () => {
+    if (offer.role === "resume") return "Continue";
+    if (offer.role === "best") return "Worth reading next";
+    return offer.role === "topic"
+      ? `About “${topic}”`
+      : `For ${time === null ? "now" : spoken(time)}`;
+  };
+  const heading = offerHeading();
   const share: `${number}%` = `${Math.round(offer.progress * 100)}%`;
   const detail =
     offer.minutes === null
       ? `${offer.source} · ${share} read`
       : `${offer.source} · ${offer.minutes} min${offer.progress > 0 ? " left" : ""}`;
+  const readLabel = () => {
+    if (options.opening) return "Opening…";
+    if (offer.role === "resume") return "Continue";
+    return longer ? "Read it anyway" : "Read now";
+  };
   return h.view.key(offer.id).children(
     longer && time !== null
       ? text(
@@ -144,13 +150,7 @@ export function offerCard<M>(
       .style({ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 })
       .children(
         filledButton(h, {
-          label: options.opening
-            ? "Opening…"
-            : offer.role === "resume"
-              ? "Continue"
-              : longer
-                ? "Read it anyway"
-                : "Read now",
+          label: readLabel(),
           onPress: options.onRead,
           disabled: options.opening,
         }),
@@ -186,9 +186,10 @@ export function importCard<M>(
   },
 ) {
   const kind = item.format === "epub" ? "EPUB" : "PDF";
-  const name =
-    item.title?.trim() ||
-    (kind === "EPUB" ? "Your EPUB" : item.fileName.replace(/\.[^.]+$/, ""));
+  const name = firstText(
+    item.title?.trim(),
+    kind === "EPUB" ? "Your EPUB" : item.fileName.replace(/\.[^.]+$/, ""),
+  );
   const facts: Array<string> = [];
   if (kind === "PDF" && item.pages !== undefined)
     facts.push(`${item.pages} pages`);
@@ -205,15 +206,12 @@ export function importCard<M>(
   }
   const ready = item.status === "ready";
   const failed = item.status === "failed";
+  const importLabel = () => {
+    if (ready) return "Ready to read";
+    return failed ? `Couldn’t read this ${kind}` : `Reading in your ${kind}`;
+  };
   return h.view.style({ gap: 10 }).children(
-    sectionLabel(
-      h,
-      ready
-        ? "Ready to read"
-        : failed
-          ? `Couldn’t read this ${kind}`
-          : `Reading in your ${kind}`,
-    ),
+    sectionLabel(h, importLabel()),
     title(h, name).prop("numberOfLines", 3),
     item.author?.trim()
       ? text(h, item.author, type.subheadline, theme.soft)
@@ -321,6 +319,10 @@ export function linkCard<M>(
   },
 ) {
   const host = options.url.match(/^https?:\/\/([^/?#]+)/i)?.[1] ?? options.url;
+  const saveLabel = () => {
+    if (options.busy) return "Downloading…";
+    return options.problem === null ? "Save to account and read" : "Try again";
+  };
   return h.view.children(
     h.view.style({ marginBottom: 8 }).children(sectionLabel(h, "Your link")),
     title(h, host).prop("numberOfLines", 2),
@@ -336,11 +338,7 @@ export function linkCard<M>(
     h.view.style({ alignItems: "flex-start", marginTop: 16 }).children(
       options.signedIn
         ? filledButton(h, {
-            label: options.busy
-              ? "Downloading…"
-              : options.problem === null
-                ? "Save to account and read"
-                : "Try again",
+            label: saveLabel(),
             onPress: options.onRead,
             disabled: options.busy,
           })

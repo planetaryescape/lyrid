@@ -422,12 +422,13 @@ const View = Native.component({
           text(h, model.problem, type.subheadline, theme.pencil),
       );
 
-    const shown =
-      senses === null
-        ? []
-        : model.answer === null || senses.length > 1
-          ? senses.slice(0, 1)
-          : [];
+    const shownSenses = () => {
+      if (senses === null) return [];
+      return model.answer === null || senses.length > 1
+        ? senses.slice(0, 1)
+        : [];
+    };
+    const shown = shownSenses();
     const rest = senses?.slice(shown.length) ?? [];
     const meaning = (sense: typeof Sense.Type, at: number) =>
       h.view

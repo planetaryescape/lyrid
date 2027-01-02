@@ -343,6 +343,11 @@ export const offlineFields = {
 };
 const OfflineResult = UiSchema.TaggedEnum(offlineFields);
 
+function offlineLabel(book: boolean, count: number): string {
+  if (!book) return "Available offline";
+  return count === 1 ? "1 chapter offline" : `${count} chapters offline`;
+}
+
 export class LoadOffline extends Command.Service<LoadOffline>()(
   "Shelves.offline",
   { success: OfflineResult.cases.Offline, mode: "switch" },
@@ -362,11 +367,7 @@ export class LoadOffline extends Command.Service<LoadOffline>()(
                 id: item.articleId,
                 title: item.title,
                 book,
-                label: !book
-                  ? "Available offline"
-                  : count === 1
-                    ? "1 chapter offline"
-                    : `${count} chapters offline`,
+                label: offlineLabel(book, count),
               };
             }),
           );
