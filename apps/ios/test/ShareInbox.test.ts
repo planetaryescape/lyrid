@@ -50,6 +50,7 @@ function makeBridge(options?: { readonly fail?: boolean }) {
     module: (name) => {
       if (name !== "LyridShareInbox") return undefined;
       return {
+        getAccount: async () => ({ version: 1, kind: "none" }),
         setAccount: async (snapshot: unknown) => {
           calls.push({ name: "setAccount", args: [snapshot] });
           if (options?.fail) throw new Error("unavailable");
@@ -111,6 +112,9 @@ describe("ShareInbox", () => {
               authUserId: "user-1",
               readerId: "reader-1",
               sessionId: "session-1",
+              isOwner: false,
+              isDefaultServer: false,
+              capabilities: server.capabilities,
             },
           ],
         },

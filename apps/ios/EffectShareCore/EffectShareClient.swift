@@ -92,18 +92,20 @@ public final class EffectShareClient: @unchecked Sendable {
       try Self.validateToken(token, snapshot: snapshot, now: now())
       return token
     }
-    guard let group = EffectShareConstants.keychainGroup,
-      let origin = URL(string: snapshot.serverOrigin),
+    guard let origin = URL(string: snapshot.serverOrigin),
       let target = URL(string: snapshot.authBaseUrl + "/convex/token")
     else { throw EffectShareError.unavailable }
-    let store = try PrivateSessionCookieStore(
-      serverOrigin: origin, sessionHandle: snapshot.sessionHandle, authOrigin: origin,
-      keychain: SharedKeychainClient(accessGroup: group))
-    let cookies: [HTTPCookie]
-    do {
-      cookies = try await store.cookies(for: target, now: now())
-    } catch {
-      throw EffectShareError.unavailable
+    var cookies: [HTTPCookie] = []
+    for group in EffectShareConstants.keychainGroups {
+      guard
+        let store = try? PrivateSessionCookieStore(
+          serverOrigin: origin, sessionHandle: snapshot.sessionHandle, authOrigin: origin,
+          keychain: SharedKeychainClient(accessGroup: group))
+      else { continue }
+      if let found = try? await store.cookies(for: target, now: now()), !found.isEmpty {
+        cookies = found
+        break
+      }
     }
     guard !cookies.isEmpty else { throw EffectShareError.signedOut }
     var request = URLRequest(

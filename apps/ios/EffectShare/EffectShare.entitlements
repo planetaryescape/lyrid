@@ -5,6 +5,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share</string>
+		<string>$(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui</string>
 	</array>
 </dict>
 </plist>

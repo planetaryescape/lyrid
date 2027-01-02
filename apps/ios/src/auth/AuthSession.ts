@@ -72,6 +72,7 @@ export interface AuthSessionOptions {
   readonly requestTimeout?: Duration.Input;
   readonly maxReadRetries?: number;
   readonly retryBaseDelay?: Duration.Input;
+  readonly localScope?: AccountScope;
 }
 
 /** Contract for the direct iOS `AuthSession` Effect lifecycle service. */
@@ -612,6 +613,29 @@ const restoreFromOfflineUnderLock = Effect.fnUntraced(function* (
     } satisfies RestoreOutcome;
   }
   return yield* err;
+});
+
+const verifyLocalSession = Effect.fnUntraced(function* (rt: SessionRuntime) {
+  const current = yield* Ref.get(rt.stateRef);
+  if (
+    current.auth._tag !== "Authenticated" ||
+    current.auth.scope.locallyRestored !== true
+  ) {
+    return;
+  }
+  const { server } = current.auth;
+  const epoch = current.epoch;
+  const exit = yield* Effect.exit(
+    withContainer(rt, epoch, server, establishSession(rt, epoch, server)),
+  );
+  if (Exit.isSuccess(exit)) return;
+  const error = Cause.findErrorOption(exit.cause);
+  if (Option.isSome(error) && error.value._tag === "Auth.SessionRevoked") {
+    yield* atomic(
+      rt,
+      restoreFromRevokedUnderLock(rt, epoch, server, error.value),
+    ).pipe(Effect.ignore);
+  }
 });
 
 const runUnlockOffline = Effect.fnUntraced(function* (rt: SessionRuntime) {
@@ -1272,8 +1296,21 @@ export function makeAuthSessionLayer(
       const events = yield* PubSub.sliding<SessionEvent>(EVENT_BUFFER_CAPACITY);
       yield* Effect.addFinalizer(() => PubSub.shutdown(events));
 
+      const localScope =
+        options.localScope !== undefined &&
+        options.localScope.serverOrigin === initialServer.serverOrigin &&
+        options.localScope.sessionHandle === sessionHandleFor(initialServer)
+          ? options.localScope
+          : undefined;
       const stateRef = yield* Ref.make<AuthInternalState>({
-        auth: signedOut(initialServer, INITIAL_SESSION_EPOCH, "initial"),
+        auth:
+          localScope !== undefined
+            ? {
+                _tag: "Authenticated",
+                server: initialServer,
+                scope: localScope,
+              }
+            : signedOut(initialServer, INITIAL_SESSION_EPOCH, "initial"),
         epoch: INITIAL_SESSION_EPOCH,
         cachedJwt: Option.none(),
         inflightRenewal: Option.none(),
@@ -1310,6 +1347,9 @@ export function makeAuthSessionLayer(
       const [restore, invalidateRestore] =
         yield* Effect.cachedInvalidateWithTTL(runRestore(rt), 0);
       rt.invalidateRestore = invalidateRestore;
+      if (localScope !== undefined) {
+        yield* verifyLocalSession(rt).pipe(Effect.forkScoped);
+      }
 
       return AuthSession.of({
         currentState: Ref.get(stateRef).pipe(Effect.map((s) => s.auth)),

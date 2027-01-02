@@ -64,6 +64,7 @@ targets:
         CFBundleVersion: "1"
         ITSAppUsesNonExemptEncryption: false
         ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+        ShareAppKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
         UILaunchScreen: {}
         UIAppFonts: [Literata.ttf, Literata-Italic.ttf, AtkinsonHyperlegible-Regular.ttf, AtkinsonHyperlegible-Bold.ttf, AtkinsonHyperlegible-Italic.ttf, AtkinsonHyperlegible-BoldItalic.ttf, CinzelDecorative-Bold.ttf, UnifrakturMaguntia-Book.ttf]
         UIBackgroundModes: [audio]
@@ -96,6 +97,7 @@ targets:
       properties:
         keychain-access-groups:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+          - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
     info:
       path: ../EffectShare/Info.plist
       properties:
@@ -103,6 +105,7 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         ShareKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
+        ShareAppKeychainGroup: $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController

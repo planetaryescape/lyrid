@@ -7,13 +7,19 @@ import {
   Fiber,
   FiberSet,
   Layer,
+  Option,
   Ref,
+  Schema,
   Scope,
   Semaphore,
   Stream,
 } from "effect";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
-import { clearShareAccount, setShareAccount } from "../intake/ShareInbox";
+import {
+  clearShareAccount,
+  readShareAccount,
+  setShareAccount,
+} from "../intake/ShareInbox";
 import { NativeIdentityTransportLive } from "../identity/NativeIdentityTransport";
 import {
   IdentityProtocolError,
@@ -21,9 +27,11 @@ import {
   ReaderIdentityLayer,
 } from "../identity/ReaderIdentity";
 import {
+  AccountScope,
   AuthScopeChanged,
   type AuthState,
   AuthStorageError,
+  INITIAL_SESSION_EPOCH,
   type SessionHandle,
   SessionRequired,
   sessionHandleFor,
@@ -79,6 +87,22 @@ export function makeAccountServicesLayer(
     Layer.unwrap(
       Effect.gen(function* () {
         const device = yield* Native.Device;
+        const shareAccount = yield* readShareAccount(device);
+        const localScope =
+          shareAccount !== null &&
+          shareAccount.serverOrigin === server.serverOrigin &&
+          shareAccount.sessionHandle === expectedHandle
+            ? Schema.decodeOption(AccountScope)({
+                serverOrigin: server.serverOrigin,
+                sessionHandle: expectedHandle,
+                authUserId: shareAccount.authUserId,
+                readerId: shareAccount.readerId,
+                sessionId: shareAccount.sessionId,
+                isOwner: shareAccount.isOwner ?? false,
+                epoch: INITIAL_SESSION_EPOCH,
+                locallyRestored: true,
+              })
+            : Option.none();
         const layerScope = yield* Effect.scope;
         const capabilityScope = yield* Scope.fork(layerScope);
         const inFlight = yield* Scope.provide(FiberSet.make(), capabilityScope);
@@ -222,7 +246,12 @@ export function makeAccountServicesLayer(
           }),
         );
 
-        const sessionLayer = makeAuthSessionLayer(server, options).pipe(
+        const sessionLayer = makeAuthSessionLayer(server, {
+          ...options,
+          ...(Option.isSome(localScope)
+            ? { localScope: localScope.value }
+            : {}),
+        }).pipe(
           Layer.provide(
             Layer.merge(privateTransportLayer, scopedDeviceOwnerAuthLayer),
           ),

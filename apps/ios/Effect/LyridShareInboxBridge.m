@@ -2,6 +2,9 @@
 
 @interface RCT_EXTERN_MODULE(LyridShareInbox, NSObject)
 
+RCT_EXTERN_METHOD(getAccount:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(setAccount:(NSDictionary *)snapshot
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)

@@ -5,6 +5,9 @@ import type { AccountScope } from "../auth/AuthModels";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
 
 const ShareInboxModuleSchema = Schema.Struct({
+  getAccount: Schema.declare(
+    (value): value is () => Promise<unknown> => typeof value === "function",
+  ),
   setAccount: Schema.declare(
     (value): value is (snapshot: unknown) => Promise<unknown> =>
       typeof value === "function",
@@ -24,6 +27,47 @@ const ShareInboxModuleSchema = Schema.Struct({
 });
 
 const decodeModule = Schema.decodeUnknownOption(ShareInboxModuleSchema);
+
+const ShareCapabilitiesSchema = Schema.Struct({
+  password: Schema.Boolean,
+  passkey: Schema.Boolean,
+  twoFactor: Schema.Boolean,
+  browserPasskeySignIn: Schema.Boolean,
+  convexJwt: Schema.Boolean,
+  mobileProtocolVersions: Schema.Array(Schema.Finite),
+});
+
+export const ShareAccountSnapshotSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  serverOrigin: Schema.String,
+  authBaseUrl: Schema.String,
+  convexUrl: Schema.String,
+  convexSiteUrl: Schema.String,
+  sessionHandle: Schema.String,
+  authUserId: Schema.String,
+  readerId: Schema.String,
+  sessionId: Schema.String,
+  isOwner: Schema.optionalKey(Schema.Boolean),
+  isDefaultServer: Schema.optionalKey(Schema.Boolean),
+  capabilities: Schema.optionalKey(ShareCapabilitiesSchema),
+});
+export type ShareAccountSnapshot = typeof ShareAccountSnapshotSchema.Type;
+
+const ShareAccountReplySchema = Schema.Union([
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("none"),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("account"),
+    account: ShareAccountSnapshotSchema,
+  }),
+]);
+
+const decodeAccountReply = Schema.decodeUnknownOption(ShareAccountReplySchema, {
+  onExcessProperty: "error",
+});
 
 const ShareInboxReportSchema = Schema.Struct({
   itemId: Schema.String,
@@ -50,6 +94,21 @@ function moduleFor(device: Native.Device) {
   return decodeModule(device.module("LyridShareInbox"));
 }
 
+export const readShareAccount = (device: Native.Device) =>
+  Effect.gen(function* () {
+    const bridge = moduleFor(device);
+    if (Option.isNone(bridge)) return null;
+    const raw = yield* Effect.tryPromise({
+      try: () => bridge.value.getAccount(),
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (raw === null) return null;
+    const decoded = decodeAccountReply(raw);
+    return Option.isSome(decoded) && decoded.value.kind === "account"
+      ? decoded.value.account
+      : null;
+  });
+
 export const setShareAccount = (
   device: Native.Device,
   server: DiscoveredServer,
@@ -68,6 +127,16 @@ export const setShareAccount = (
       authUserId: scope.authUserId,
       readerId: scope.readerId,
       sessionId: scope.sessionId,
+      isOwner: scope.isOwner,
+      isDefaultServer: server.isDefaultServer,
+      capabilities: {
+        password: server.capabilities.password,
+        passkey: server.capabilities.passkey,
+        twoFactor: server.capabilities.twoFactor,
+        browserPasskeySignIn: server.capabilities.browserPasskeySignIn,
+        convexJwt: server.capabilities.convexJwt,
+        mobileProtocolVersions: [...server.capabilities.mobileProtocolVersions],
+      },
     };
     yield* Effect.tryPromise({
       try: () => bridge.value.setAccount(snapshot),

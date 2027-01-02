@@ -44,6 +44,8 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).ShareController</string>
 	</dict>
+	<key>ShareAppKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui</string>
 	<key>ShareKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share</string>
 </dict>

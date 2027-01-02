@@ -7,11 +7,55 @@ public enum EffectShareConstants {
   public static let maxLinkBytes = 8_192
 
   public static var keychainGroup: String? {
+    group(forInfoKey: "ShareKeychainGroup")
+  }
+
+  public static var appKeychainGroup: String? {
+    group(forInfoKey: "ShareAppKeychainGroup")
+  }
+
+  public static var keychainGroups: [String] {
+    var groups: [String] = []
+    for group in [keychainGroup, appKeychainGroup].compactMap({ $0 })
+    where !groups.contains(group) {
+      groups.append(group)
+    }
+    return groups
+  }
+
+  private static func group(forInfoKey key: String) -> String? {
     guard
-      let value = Bundle.main.object(forInfoDictionaryKey: "ShareKeychainGroup") as? String,
+      let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
       !value.isEmpty, !value.contains("$(")
     else { return nil }
     return value
+  }
+}
+
+public struct ShareServerCapabilities: Codable, Equatable, Sendable {
+  public let password: Bool
+  public let passkey: Bool
+  public let twoFactor: Bool
+  public let browserPasskeySignIn: Bool
+  public let convexJwt: Bool
+  public let mobileProtocolVersions: [Int]
+
+  public init(
+    password: Bool, passkey: Bool, twoFactor: Bool, browserPasskeySignIn: Bool,
+    convexJwt: Bool, mobileProtocolVersions: [Int]
+  ) {
+    self.password = password
+    self.passkey = passkey
+    self.twoFactor = twoFactor
+    self.browserPasskeySignIn = browserPasskeySignIn
+    self.convexJwt = convexJwt
+    self.mobileProtocolVersions = mobileProtocolVersions
+  }
+
+  public func validate() -> Bool {
+    convexJwt && mobileProtocolVersions.contains(1)
+      && mobileProtocolVersions.allSatisfy { $0 >= 1 }
+      && mobileProtocolVersions.count <= 16
   }
 }
 
@@ -25,11 +69,15 @@ public struct ShareAccountSnapshot: Codable, Equatable, Sendable {
   public let authUserId: String
   public let readerId: String
   public let sessionId: String
+  public let isOwner: Bool?
+  public let isDefaultServer: Bool?
+  public let capabilities: ShareServerCapabilities?
 
   public init(
     version: Int = 1, serverOrigin: String, authBaseUrl: String, convexUrl: String,
     convexSiteUrl: String, sessionHandle: String, authUserId: String,
-    readerId: String, sessionId: String
+    readerId: String, sessionId: String, isOwner: Bool? = nil,
+    isDefaultServer: Bool? = nil, capabilities: ShareServerCapabilities? = nil
   ) {
     self.version = version
     self.serverOrigin = serverOrigin
@@ -40,10 +88,13 @@ public struct ShareAccountSnapshot: Codable, Equatable, Sendable {
     self.authUserId = authUserId
     self.readerId = readerId
     self.sessionId = sessionId
+    self.isOwner = isOwner
+    self.isDefaultServer = isDefaultServer
+    self.capabilities = capabilities
   }
 
   public var accountKey: String {
-    "\(serverOrigin)|\(authUserId)|\(readerId)"
+    "\(serverOrigin)|\(authUserId)"
   }
 
   public func validate() throws {
@@ -56,8 +107,14 @@ public struct ShareAccountSnapshot: Codable, Equatable, Sendable {
       !authUserId.isEmpty, authUserId.utf8.count <= 256,
       !readerId.isEmpty, readerId.utf8.count <= 256,
       !sessionId.isEmpty, sessionId.utf8.count <= 256,
-      sessionHandle == "server:\(serverOrigin)"
+      sessionHandle == "server:\(serverOrigin)",
+      capabilities?.validate() != false
     else { throw EffectShareError.invalidAccount }
+  }
+
+  public var jsonObject: [String: Any]? {
+    guard let data = try? JSONEncoder().encode(self) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
   }
 }
 

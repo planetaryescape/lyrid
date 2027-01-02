@@ -52,6 +52,7 @@ export const AccountScope = Schema.Struct({
   sessionId: SessionId,
   isOwner: Schema.Boolean,
   epoch: SessionEpoch,
+  locallyRestored: Schema.optionalKey(Schema.Boolean),
 });
 export interface AccountScope extends Schema.Schema.Type<typeof AccountScope> {}
 

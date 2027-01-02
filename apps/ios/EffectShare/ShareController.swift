@@ -46,8 +46,12 @@ final class ShareController: UIViewController {
   private func keep() async {
     let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
     let providers = items.flatMap { $0.attachments ?? [] }
-    guard let snapshot = EffectShareAccount.current() else {
-      save.stage = .failed("Sign in to Lyrid Effect to share this.")
+    var snapshot = EffectShareAccount.current()
+    if snapshot == nil {
+      snapshot = await EffectShareRecovery.resolve()
+    }
+    guard let snapshot else {
+      save.stage = .failed("Open Lyrid Effect and sign in to share this.")
       save.openURL = URL(string: "lyrid-effect://")
       return
     }

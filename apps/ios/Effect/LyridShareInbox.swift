@@ -13,6 +13,18 @@ public final class LyridShareInbox: NSObject, RCTBridgeModule {
     DispatchQueue(label: "xyz.planetaryescape.lyrid.effectui.share-inbox")
   }
 
+  @objc(getAccount:reject:)
+  public func getAccount(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    guard let snapshot = EffectShareAccount.current(), let account = snapshot.jsonObject else {
+      resolve(["version": 1, "kind": "none"])
+      return
+    }
+    resolve(["version": 1, "kind": "account", "account": account])
+  }
+
   @objc(setAccount:resolve:reject:)
   public func setAccount(
     _ raw: NSDictionary,
