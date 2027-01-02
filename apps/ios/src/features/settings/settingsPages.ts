@@ -6,6 +6,7 @@ import { aboutLyrid, licences } from "./aboutViews";
 import { deletionWord } from "./accountDeletion";
 import { chatGptPlanSection } from "./chatGptPlan";
 import { DiagnosticsPanel } from "../diagnostics/DiagnosticsPanel";
+import { LocalAnswersPanel } from "./LocalAnswersPanel";
 import { OfflinePanel } from "./OfflinePanel";
 import { OwnerSetupPanel } from "./OwnerSetupPanel";
 import { ReadersPanel } from "./ReadersPanel";
@@ -485,19 +486,7 @@ function services(h: H, model: SettingsModel) {
         }),
       ],
     ),
-    section(
-      h,
-      {
-        id: "local-answers",
-        header: "On this device",
-        footer:
-          "On-device answer models aren’t available in this build. This device only keeps online answers off.",
-      },
-      [
-        infoCell(h, "Built-in answers", "Unavailable"),
-        infoCell(h, "Downloaded answers", "Unavailable"),
-      ],
-    ),
+    LocalAnswersPanel(h, { key: "local-answers", props: {} }),
   ];
 }
 

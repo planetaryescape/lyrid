@@ -2,6 +2,10 @@ name: LyridEffect
 options:
   deploymentTarget:
     iOS: "26.0"
+packages:
+  LiteRTLM:
+    url: https://github.com/google-ai-edge/LiteRT-LM.git
+    exactVersion: 0.20.2
 settings:
   base:
     DEVELOPMENT_TEAM: WAVMJLFY95
@@ -44,6 +48,7 @@ targets:
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui
           - $(AppIdentifierPrefix)xyz.planetaryescape.lyrid.effectui.share
     dependencies:
+      - package: LiteRTLM
       - target: LyridEffectShare
       - target: LyridEffectWidgets
       - sdk: AppIntents.framework
@@ -60,6 +65,20 @@ targets:
             'BEGIN; DROP TABLE IF EXISTS words; CREATE TABLE words (word TEXT, sense INTEGER, part TEXT, sound TEXT, base TEXT, definition TEXT, clues TEXT);' \
             '.mode ascii' '.separator "\t" "\n"' '.import --skip 1 /dev/stdin words' \
             'CREATE INDEX by_word ON words(word); COMMIT;'
+      - name: Include LiteRT-LM API declarations
+        inputFiles:
+          - $(SRCROOT)/../Privacy/CLiteRTLM.xcprivacy
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/CLiteRTLM.framework/Info.plist
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/CLiteRTLM.framework/PrivacyInfo.xcprivacy
+        script: |
+          set -eu
+          if [ ! -e "$SCRIPT_OUTPUT_FILE_0" ] || ! cmp -s "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"; then
+            install -m 644 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+            if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+              /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
+            fi
+          fi
     preBuildScripts:
       - name: Bundle Effect UI
         basedOnDependencyAnalysis: false

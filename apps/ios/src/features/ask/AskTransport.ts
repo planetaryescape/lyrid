@@ -4,7 +4,7 @@ import { AccountApiError } from "../../account/AccountApi";
 import { postJson } from "../../account/postJson";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import type { AuthSessionInterface } from "../../auth/AuthSession";
-import { loadDeviceOnly } from "../settings/askPreferences";
+import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const ErrorBody = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
@@ -43,8 +43,7 @@ const tooLarge = new AccountApiError({
 
 export const deviceOnlyBlocked = new AccountApiError({
   reason: "refused",
-  message:
-    "On-device answers aren’t available in this build. Change Answer with in Settings to ask online.",
+  message: deviceOnlyMessage,
 });
 
 export const POST_STREAM_MODULE_NAME = "LyridPostStream";

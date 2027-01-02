@@ -26,6 +26,16 @@ import {
   splitParagraphs,
   streamSiteEndpoint,
 } from "../ask/AskTransport";
+import {
+  condenseForLocalModel,
+  localReadingInstructions,
+  localSummaryQuestion,
+} from "../ask/LocalAnswers";
+import {
+  answerLocally,
+  LocalModelFailure,
+  localModelsAvailable,
+} from "../../localModels/LocalModels";
 import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const Turn = Schema.Struct({
@@ -137,6 +147,7 @@ const Message = UiSchema.TaggedEnum({
     summaryThesis: Schema.NullOr(Schema.String),
     summaryGist: Schema.NullOr(Schema.String),
     deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
   },
   LoadFailed: { message: Schema.String },
   DraftChanged: { text: Schema.String },
@@ -215,6 +226,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
         ({ articleId, thread }) =>
           Effect.gen(function* () {
             const deviceOnly = yield* loadDeviceOnly;
+            const localAvailable = deviceOnly ? yield* localModelsAvailable : false;
             const article = yield* api.query(
               "articles:getById",
               { articleId },
@@ -231,6 +243,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
                 summaryThesis: null,
                 summaryGist: null,
                 deviceOnly,
+                localAvailable,
               });
             }
             const isBook = article.bookUnitCount !== undefined;
@@ -292,6 +305,7 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
               summaryThesis: summary?.thesis ?? null,
               summaryGist: summary?.gist ?? null,
               deviceOnly,
+              localAvailable,
             });
           }).pipe(
             Effect.catch((error) =>
@@ -333,93 +347,152 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
         readonly paragraphs: ReadonlyArray<string>;
         readonly question: string;
         readonly answerId: string;
-      }) => {
-        const payload = {
-          mode: "article",
-          articleId,
-          ...(unitIndex !== null ? { unitIndex } : {}),
-          title: clipText(articleTitle, 500),
-          paragraphs,
-          selection: "",
-          paragraphIndex: null,
-          question,
-          length: "standard",
-          level: "balanced",
-          depth: "quick",
-          web: false,
-          history: [],
-        };
-        return streamSiteEndpoint("/api/companion", payload).pipe(
-          Stream.provideService(AccountSessionHost, host),
-          Stream.flatMap(
-            (update): Stream.Stream<AskArticleResult, never, never> => {
-            if (update._tag === "Progress") {
-              return Stream.succeed(
-                Message.AskProgress({
-                  answerId,
-                  text: update.text,
+      }) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            if (deviceOnly) {
+              return Stream.fromEffect(
+                Effect.gen(function* () {
+                  if (!(yield* localModelsAvailable)) {
+                    return Message.AskFailed({
+                      answerId,
+                      question,
+                      message: deviceOnlyMessage,
+                    });
+                  }
+                  const input =
+                    question +
+                    "\n\nPassage:\n" +
+                    condenseForLocalModel(paragraphs);
+                  return yield* answerLocally({
+                    instructions: localReadingInstructions,
+                    input,
+                  }).pipe(
+                    Effect.map((reply) => {
+                      const turns: Array<typeof Turn.Type> = [
+                        { role: "assistant", content: reply.text },
+                      ];
+                      return Message.Asked({
+                        answerId,
+                        thread: {
+                          _id: answerId,
+                          mode: "article",
+                          selection: "",
+                          question,
+                          ...(unitIndex !== null ? { unitIndex } : {}),
+                          turns,
+                          model: reply.source,
+                          answerId,
+                          updatedAt: Date.now(),
+                        },
+                        saveProblem: null,
+                      });
+                    }),
+                    Effect.catch((error: LocalModelFailure) =>
+                      Effect.succeed(
+                        Message.AskFailed({
+                          answerId,
+                          question,
+                          message: error.message,
+                        }),
+                      ),
+                    ),
+                  );
                 }),
               );
             }
-            return Stream.fromEffect(
-              Effect.gen(function* () {
-                const turns: Array<typeof Turn.Type> = [
-                  { role: "assistant", content: update.text },
-                ];
-                const saved = yield* api
-                  .mutation(
-                    "companionThreads:keep",
-                    {
-                      articleId,
-                      answerId,
-                      mode: "article",
-                      selection: "",
-                      question,
-                      ...(unitIndex !== null ? { unitIndex } : {}),
-                      turns,
-                      ...(update.model !== null ? { model: update.model } : {}),
-                    },
-                    Schema.String,
-                  )
-                  .pipe(
-                    Effect.match({
-                      onSuccess: (id) => ({ id, saveProblem: null }),
-                      onFailure: (error) => ({
-                        id: answerId,
-                        saveProblem: `Answered, but could not save this thread: ${error.message}`,
+            const payload = {
+              mode: "article",
+              articleId,
+              ...(unitIndex !== null ? { unitIndex } : {}),
+              title: clipText(articleTitle, 500),
+              paragraphs,
+              selection: "",
+              paragraphIndex: null,
+              question,
+              length: "standard",
+              level: "balanced",
+              depth: "quick",
+              web: false,
+              history: [],
+            };
+            return streamSiteEndpoint("/api/companion", payload).pipe(
+              Stream.provideService(AccountSessionHost, host),
+              Stream.flatMap(
+                (update): Stream.Stream<AskArticleResult, never, never> => {
+                  if (update._tag === "Progress") {
+                    return Stream.succeed(
+                      Message.AskProgress({
+                        answerId,
+                        text: update.text,
                       }),
+                    );
+                  }
+                  return Stream.fromEffect(
+                    Effect.gen(function* () {
+                      const turns: Array<typeof Turn.Type> = [
+                        { role: "assistant", content: update.text },
+                      ];
+                      const saved = yield* api
+                        .mutation(
+                          "companionThreads:keep",
+                          {
+                            articleId,
+                            answerId,
+                            mode: "article",
+                            selection: "",
+                            question,
+                            ...(unitIndex !== null ? { unitIndex } : {}),
+                            turns,
+                            ...(update.model !== null
+                              ? { model: update.model }
+                              : {}),
+                          },
+                          Schema.String,
+                        )
+                        .pipe(
+                          Effect.match({
+                            onSuccess: (id) => ({ id, saveProblem: null }),
+                            onFailure: (error) => ({
+                              id: answerId,
+                              saveProblem: `Answered, but could not save this thread: ${error.message}`,
+                            }),
+                          }),
+                        );
+                      return Message.Asked({
+                        answerId,
+                        thread: {
+                          _id: saved.id,
+                          mode: "article",
+                          selection: "",
+                          question,
+                          ...(unitIndex !== null ? { unitIndex } : {}),
+                          turns,
+                          ...(update.model !== null
+                            ? { model: update.model }
+                            : {}),
+                          answerId,
+                          updatedAt: Date.now(),
+                        },
+                        saveProblem: saved.saveProblem,
+                      });
                     }),
                   );
-                return Message.Asked({
-                  answerId,
-                  thread: {
-                    _id: saved.id,
-                    mode: "article",
-                    selection: "",
-                    question,
-                    ...(unitIndex !== null ? { unitIndex } : {}),
-                    turns,
-                    ...(update.model !== null ? { model: update.model } : {}),
+                },
+              ),
+              Stream.catch((error: AccountApiError) =>
+                Stream.succeed(
+                  Message.AskFailed({
                     answerId,
-                    updatedAt: Date.now(),
-                  },
-                  saveProblem: saved.saveProblem,
-                });
-              }),
+                    question,
+                    message: error.message,
+                  }),
+                ),
+              ),
             );
-            },
-          ),
-          Stream.catch((error: AccountApiError) =>
-            Stream.succeed(
-              Message.AskFailed({
-                answerId,
-                question,
-                message: error.message,
-              }),
-            ),
-          ),
+          }),
         );
-      };
     }),
   );
 }
@@ -464,81 +537,141 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
           ...thread.turns,
           { role: "user", content: question },
         ];
-        const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
-          role: turn.role,
-          content: clipText(turn.content, 12_000),
-        }));
-        const payload = {
-          mode: thread.mode,
-          articleId,
-          ...(thread.unitIndex !== undefined
-            ? { unitIndex: thread.unitIndex }
-            : {}),
-          title: clipText(articleTitle, 500),
-          paragraphs,
-          selection: clipText(thread.selection, 4000),
-          paragraphIndex: thread.paragraphIndex ?? null,
-          ...askedQuestion(thread, question),
-          length: "standard",
-          level: "balanced",
-          depth: "quick",
-          web: false,
-          history: trimmedHistory,
-        };
-        return streamSiteEndpoint("/api/companion", payload).pipe(
-          Stream.provideService(AccountSessionHost, host),
-          Stream.flatMap(
-            (update): Stream.Stream<FollowUpResult, never, never> => {
-            if (update._tag === "Progress") {
-              return Stream.succeed(
-                Message.FollowUpProgress({
-                  threadId: thread._id,
-                  text: update.text,
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            if (deviceOnly) {
+              return Stream.fromEffect(
+                Effect.gen(function* () {
+                  if (!(yield* localModelsAvailable)) {
+                    return Message.FollowUpFailed({
+                      threadId: thread._id,
+                      question,
+                      message: deviceOnlyMessage,
+                    });
+                  }
+                  const prior = nextHistory
+                    .slice(-12)
+                    .map(
+                      (turn) =>
+                        `${turn.role}: ${clipText(turn.content, 1200)}`,
+                    )
+                    .join("\n");
+                  const passage =
+                    thread.selection.trim().length > 0
+                      ? "Selection:\n" +
+                        clipText(thread.selection, 3000) +
+                        "\n\nPassage:\n" +
+                        condenseForLocalModel(paragraphs)
+                      : "Passage:\n" + condenseForLocalModel(paragraphs);
+                  const input =
+                    prior + "\n\n" + passage + "\n\nQuestion: " + question;
+                  return yield* answerLocally({
+                    instructions: localReadingInstructions,
+                    input,
+                  }).pipe(
+                    Effect.map((reply) => ({
+                      _tag: "FollowedUp" as const,
+                      threadId: thread._id,
+                      turns: [
+                        ...nextHistory,
+                        { role: "assistant" as const, content: reply.text },
+                      ],
+                      model: reply.source,
+                      saveProblem: null,
+                    })),
+                    Effect.catch((error: LocalModelFailure) =>
+                      Effect.succeed(
+                        Message.FollowUpFailed({
+                          threadId: thread._id,
+                          question,
+                          message: error.message,
+                        }),
+                      ),
+                    ),
+                  );
                 }),
               );
             }
-            return Stream.fromEffect(
-              Effect.gen(function* () {
-                const updatedTurns: Array<typeof Turn.Type> = [
-                  ...nextHistory,
-                  { role: "assistant", content: update.text },
-                ];
-                const saveProblem = yield* api
-                  .mutation(
-                    "companionThreads:updateTurns",
-                    {
-                      threadId: thread._id,
-                      turns: updatedTurns,
-                      ...(update.model !== null ? { model: update.model } : {}),
-                    },
-                    Schema.Unknown,
-                  )
-                  .pipe(
-                    Effect.match({
-                      onSuccess: () => null,
-                      onFailure: (error) =>
-                        `Answered, but could not save follow-up: ${error.message}`,
+            const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
+              role: turn.role,
+              content: clipText(turn.content, 12_000),
+            }));
+            const payload = {
+              mode: thread.mode,
+              articleId,
+              ...(thread.unitIndex !== undefined
+                ? { unitIndex: thread.unitIndex }
+                : {}),
+              title: clipText(articleTitle, 500),
+              paragraphs,
+              selection: clipText(thread.selection, 4000),
+              paragraphIndex: thread.paragraphIndex ?? null,
+              ...askedQuestion(thread, question),
+              length: "standard",
+              level: "balanced",
+              depth: "quick",
+              web: false,
+              history: trimmedHistory,
+            };
+            return streamSiteEndpoint("/api/companion", payload).pipe(
+              Stream.provideService(AccountSessionHost, host),
+              Stream.flatMap(
+                (update): Stream.Stream<FollowUpResult, never, never> => {
+                  if (update._tag === "Progress") {
+                    return Stream.succeed(
+                      Message.FollowUpProgress({
+                        threadId: thread._id,
+                        text: update.text,
+                      }),
+                    );
+                  }
+                  return Stream.fromEffect(
+                    Effect.gen(function* () {
+                      const updatedTurns: Array<typeof Turn.Type> = [
+                        ...nextHistory,
+                        { role: "assistant", content: update.text },
+                      ];
+                      const saveProblem = yield* api
+                        .mutation(
+                          "companionThreads:updateTurns",
+                          {
+                            threadId: thread._id,
+                            turns: updatedTurns,
+                            ...(update.model !== null
+                              ? { model: update.model }
+                              : {}),
+                          },
+                          Schema.Unknown,
+                        )
+                        .pipe(
+                          Effect.match({
+                            onSuccess: () => null,
+                            onFailure: (error) =>
+                              `Answered, but could not save follow-up: ${error.message}`,
+                          }),
+                        );
+                      return Message.FollowedUp({
+                        threadId: thread._id,
+                        turns: updatedTurns,
+                        model: update.model,
+                        saveProblem,
+                      });
                     }),
                   );
-                return Message.FollowedUp({
-                  threadId: thread._id,
-                  turns: updatedTurns,
-                  model: update.model,
-                  saveProblem,
-                });
-              }),
+                },
+              ),
+              Stream.catch((error: AccountApiError) =>
+                Stream.succeed(
+                  Message.FollowUpFailed({
+                    threadId: thread._id,
+                    question,
+                    message: error.message,
+                  }),
+                ),
+              ),
             );
-            },
-          ),
-          Stream.catch((error: AccountApiError) =>
-            Stream.succeed(
-              Message.FollowUpFailed({
-                threadId: thread._id,
-                question,
-                message: error.message,
-              }),
-            ),
-          ),
+          }),
         );
       };
     }),
@@ -606,7 +739,29 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
         }) =>
           Effect.gen(function* () {
             if (yield* loadDeviceOnly) {
-              return Message.SummariseFailed({ message: deviceOnlyMessage });
+              if (!(yield* localModelsAvailable)) {
+                return Message.SummariseFailed({ message: deviceOnlyMessage });
+              }
+              return yield* answerLocally({
+                instructions: localReadingInstructions,
+                input:
+                  localSummaryQuestion +
+                  "\n\nPassage:\n" +
+                  condenseForLocalModel(paragraphs),
+              }).pipe(
+                Effect.map((reply) =>
+                  Message.Summarised({
+                    summaryId: null,
+                    summaryThesis: null,
+                    summaryGist: reply.text,
+                  }),
+                ),
+                Effect.catch((error: LocalModelFailure) =>
+                  Effect.succeed(
+                    Message.SummariseFailed({ message: error.message }),
+                  ),
+                ),
+              );
             }
             yield* api.action(
               "actions/summarize:generate",
@@ -659,6 +814,7 @@ const ArticleAskView = Native.component({
   model: Schema.Struct({
     loading: Schema.Boolean,
     deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
     loadProblem: Schema.NullOr(Schema.String),
     articleTitle: Schema.NullOr(Schema.String),
     isBook: Schema.Boolean,
@@ -694,6 +850,7 @@ const ArticleAskView = Native.component({
     $.set({
       loading: true,
       deviceOnly: false,
+      localAvailable: false,
       loadProblem: null,
       articleTitle: null,
       isBook: false,
@@ -750,11 +907,13 @@ const ArticleAskView = Native.component({
         summaryThesis,
         summaryGist,
         deviceOnly,
+        localAvailable,
       },
     ) =>
       $.evolve({
         loading: false,
         deviceOnly,
+        localAvailable,
         loadProblem: null,
         articleTitle,
         isBook,
@@ -775,7 +934,7 @@ const ArticleAskView = Native.component({
       if (
         $.model.asking ||
         $.model.articleTitle === null ||
-        $.model.deviceOnly
+        ($.model.deviceOnly && !$.model.localAvailable)
       ) {
         return $;
       }
@@ -851,7 +1010,7 @@ const ArticleAskView = Native.component({
       if (
         $.model.asking ||
         $.model.articleTitle === null ||
-        $.model.deviceOnly
+        ($.model.deviceOnly && !$.model.localAvailable)
       ) {
         return $;
       }
@@ -929,7 +1088,7 @@ const ArticleAskView = Native.component({
       if (
         $.model.followingUpId !== null ||
         $.model.articleTitle === null ||
-        $.model.deviceOnly
+        ($.model.deviceOnly && !$.model.localAvailable)
       ) {
         return $;
       }
@@ -1030,7 +1189,7 @@ const ArticleAskView = Native.component({
         $.model.summarising ||
         $.model.articleTitle === null ||
         $.model.paragraphs.length === 0 ||
-        $.model.deviceOnly
+        ($.model.deviceOnly && !$.model.localAvailable)
       ) {
         return $;
       }
@@ -1056,8 +1215,8 @@ const ArticleAskView = Native.component({
   },
   view: (h, model) => {
     const noun = model.isBook ? "book" : "article";
-    const canAsk =
-      !model.asking && !model.deviceOnly && model.draft.trim().length > 0;
+    const local = !model.deviceOnly || model.localAvailable;
+    const canAsk = !model.asking && local && model.draft.trim().length > 0;
     return screen(h).children(
       topBar(h, {
         title: `Ask the ${noun}`,
@@ -1080,8 +1239,10 @@ const ArticleAskView = Native.component({
           model.articleTitle !== null &&
           h.view.style({ gap: 20 }).children(
             h.view.style(cardStyle()).children(
-              model.deviceOnly && problem(h, deviceOnlyMessage),
-              !model.deviceOnly &&
+              model.deviceOnly &&
+                !model.localAvailable &&
+                problem(h, deviceOnlyMessage),
+              local &&
               h.view
                 .style({
                   flexDirection: "row",
@@ -1206,7 +1367,7 @@ const ArticleAskView = Native.component({
                             lead: false,
                           }),
                         model.paragraphs.length > 0 &&
-                          !model.deviceOnly &&
+                          local &&
                           textButton(h, {
                             label:
                               model.summaryGist === null ? "Summarise" : "Redo",
@@ -1362,7 +1523,7 @@ const ArticleAskView = Native.component({
                             }),
                           ),
                       hairline(h),
-                      !model.deviceOnly &&
+                      local &&
                       h.view
                         .style({
                           flexDirection: "row",

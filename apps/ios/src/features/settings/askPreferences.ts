@@ -6,7 +6,7 @@ const DEVICE_ONLY_KEY = "answersOnDeviceOnly";
 const MARGIN_SUGGESTIONS_KEY = "marginSuggestions";
 
 export const deviceOnlyMessage =
-  "On-device answers aren’t available in this build. Change Answer with in Settings to ask online.";
+  "On-device answers aren’t available yet. Download a model in Settings or change Answer with to ask online.";
 
 const isSettings = Schema.is(
   Schema.Struct({
