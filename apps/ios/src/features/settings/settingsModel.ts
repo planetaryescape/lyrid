@@ -71,12 +71,50 @@ export const SavedCredential = Schema.Struct({
 
 export const ProviderCapabilities = Schema.Struct({
   unavailable: Schema.optionalKey(Schema.Array(ProviderId)),
+  chatgptAvailable: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export const SavedKeyReply = Schema.Struct({
   provider: ProviderId,
   last4: Schema.String,
 });
+
+export const ChatGptStatus = Schema.Literals([
+  "connected",
+  "reconnect",
+  "plan_disabled",
+  "unavailable",
+  "paused",
+]);
+export type ChatGptStatus = typeof ChatGptStatus.Type;
+
+export const ChatGptConnection = Schema.Struct({
+  email: Schema.NullOr(Schema.String),
+  status: ChatGptStatus,
+  message: Schema.NullOr(Schema.String),
+  limit: Schema.NullOr(
+    Schema.Struct({
+      message: Schema.String,
+      until: Schema.Finite,
+    }),
+  ),
+  models: Schema.Finite,
+  connectedAt: Schema.Finite,
+});
+
+export const ChatGptState = Schema.Struct({
+  signIn: Schema.Literals(["browser", "app"]),
+  connection: Schema.NullOr(ChatGptConnection),
+});
+export type ChatGptState = typeof ChatGptState.Type;
+
+export const ChatGptActivity = Schema.Literals([
+  "connect",
+  "disconnect",
+  "resume",
+  "models",
+]);
+export type ChatGptActivity = typeof ChatGptActivity.Type;
 
 export const SettingsSnapshot = Schema.Struct({
   account: Schema.NullOr(Schema.String),
@@ -89,6 +127,8 @@ export const SettingsSnapshot = Schema.Struct({
   voices: VoiceCatalogue,
   credentials: Schema.Array(SavedCredential),
   unavailableProviders: Schema.Array(ProviderId),
+  chatgpt: Schema.NullOr(ChatGptState),
+  countReading: Schema.Boolean,
 });
 
 export const RetryableSetting = UiSchema.TaggedEnum({
@@ -190,10 +230,15 @@ export interface SettingsModel {
     readonly provider: typeof ProviderId.Type;
     readonly message: string;
   } | null;
+  readonly chatgptBusy: ChatGptActivity | null;
+  readonly chatgptProblem: string | null;
+  readonly chatgptNotice: string | null;
   readonly haptics: boolean;
   readonly sound: boolean;
   readonly feedbackTested: boolean;
   readonly reduceMotion: boolean;
+  readonly deviceOnly: boolean;
+  readonly marginSuggestions: boolean;
   readonly countReading: boolean;
   readonly deleteDraft: string;
   readonly deleting: boolean;

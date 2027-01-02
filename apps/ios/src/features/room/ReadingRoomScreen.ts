@@ -174,6 +174,7 @@ const Message = UiSchema.TaggedEnum({
   ToggleDictionary: {},
   DictMenuChosen: { item: Schema.String },
   OpenSources: {},
+  OpenDisplay: {},
   OpenArticle: { articleId: Schema.String },
   OpenAddLink: {},
   OpenSignIn: {},
@@ -1057,6 +1058,8 @@ const ReadingRoomView = Native.component({
     },
     OpenSources: ($) =>
       $.run(Router.push(AppRoute, AppRoute.Sources()).pipe(Command.asNoop)),
+    OpenDisplay: ($) =>
+      $.run(Router.push(AppRoute, AppRoute.Display()).pipe(Command.asNoop)),
     OpenArticle: ($, { articleId }) =>
       $.run(
         Router.push(AppRoute, AppRoute.Article({ params: { articleId } })).pipe(
@@ -2390,6 +2393,11 @@ const ReadingRoomView = Native.component({
                     theme.muted,
                   ),
               ]),
+            !widespreadFailure &&
+              roomyTextButton(h, {
+                label: "Open the quiet display",
+                onPress: Message.OpenDisplay(),
+              }),
           ),
       ),
       model.dictionary && renderDictionarySheets(h, model, dictActions),

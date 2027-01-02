@@ -403,6 +403,128 @@ describe("SignInScreen", () => {
   );
 
   it.effect(
+    "creates an account from the join step with local password validation and sign-up errors",
+    () =>
+      Effect.gen(function* () {
+        const hosted = yield* makeServer();
+        const harness = yield* makeSessionHarness({
+          _tag: "SignedOut",
+          server: hosted,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+        const syntheticName = "Synthetic New Reader";
+        const syntheticEmail = "new.reader@example.test";
+        const seen = yield* Ref.make<
+          ReadonlyArray<typeof SignInSubmission.Type>
+        >([]);
+
+        yield* Effect.gen(function* () {
+          const device = yield* TestDevice.TestDevice;
+          const play = yield* Play.make(SignInScreen, {});
+          yield* play
+            .expect(Locator.testId("sign-in-create-account"))
+            .toExist();
+          yield* play.fire(Locator.testId("sign-in-create-account"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Create your account");
+          yield* play
+            .expect(Locator.text(/sync across your devices/))
+            .toExist();
+          yield* play
+            .expect(Locator.text("Use at least 12 characters."))
+            .toExist();
+
+          const nameInput = play.root.get(Locator.testId("sign-in-name"));
+          expect(nameInput.props?.accessibilityLabel).toBe("Your name");
+          expect(nameInput.props?.textContentType).toBe("name");
+          expect(nameInput.props?.returnKeyType).toBe("next");
+          const passwordInput = play.root.get(
+            Locator.testId("sign-in-password"),
+          );
+          expect(passwordInput.props?.textContentType).toBe("newPassword");
+          expect(passwordInput.props?.secureTextEntry).toBe(true);
+
+          yield* play.fire(Locator.testId("sign-in-name"), "input", {
+            value: syntheticName,
+          });
+          yield* play.fire(Locator.testId("sign-in-email"), "input", {
+            value: syntheticEmail,
+          });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: "short",
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Use at least 12 characters in your password.");
+          expect(yield* Ref.get(seen)).toHaveLength(0);
+
+          const strongPassword = "a strong enough password";
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: strongPassword,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("This email already has an account. Sign in instead.");
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Create your account");
+          expect(secret(play.root.model()?.password)).toBe(strongPassword);
+          expect(secret(play.root.model()?.name)).toBe(syntheticName);
+          const submissions = yield* Ref.get(seen);
+          expect(submissions).toHaveLength(1);
+          const submission = submissions[0];
+          expect(submission?._tag).toBe("EmailSignUp");
+          if (submission?._tag === "EmailSignUp") {
+            expect(Redacted.value(submission.name)).toBe(syntheticName);
+            expect(Redacted.value(submission.email)).toBe(syntheticEmail);
+            expect(Redacted.value(submission.password)).toBe(strongPassword);
+          }
+
+          const serialized = JSON.stringify({
+            log: play.root.log(),
+            device: device
+              .log()
+              .map((entry) =>
+                entry._tag === "Command" || entry._tag === "AccessibilityEvent"
+                  ? { ...entry, node: undefined }
+                  : entry,
+              ),
+          });
+          expect(serialized).not.toContain(syntheticName);
+          expect(serialized).not.toContain(syntheticEmail);
+          expect(serialized).not.toContain(strongPassword);
+          expect(serialized).not.toContain("reader.bhekani.com");
+          expect(serialized).not.toContain("fixture-reader.convex");
+
+          yield* play.fire(Locator.testId("sign-in-back-to-sign-in"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Your reading desk");
+          yield* play
+            .expect(Locator.testId("sign-in-create-account"))
+            .toExist();
+        }).pipe(
+          Effect.provide(
+            screenLayer(harness.layer, ({ submission }) =>
+              Ref.update(seen, (prev) => [...prev, submission]).pipe(
+                Effect.as(
+                  SignInResult.Failed({
+                    reason: "email_taken",
+                    challengeActive: false,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "completes password -> TOTP -> recovery continuation and clears secrets between steps",
     () =>
       Effect.gen(function* () {
@@ -498,6 +620,11 @@ describe("SignInScreen", () => {
                         SignInResult.TwoFactorRequired({
                           serverBinding: expectedServerBinding,
                           epoch: nextSessionEpoch(INITIAL_SESSION_EPOCH),
+                        }),
+                      EmailSignUp: () =>
+                        SignInResult.Failed({
+                          reason: "sign_up_failed",
+                          challengeActive: false,
                         }),
                       TwoFactorTotp: () =>
                         SignInResult.Failed({
@@ -851,6 +978,9 @@ describe("SignInScreen", () => {
             play.root.get(Locator.testId("sign-in-submit")).props
               ?.accessibilityState,
           ).toMatchObject({ disabled: true });
+          yield* play
+            .expect(Locator.testId("sign-in-create-account"))
+            .toBeAbsent();
         }).pipe(
           Effect.provide(
             screenLayer(harness.layer, () =>
@@ -1540,6 +1670,128 @@ describe("SignInScreen", () => {
           expect((yield* auth.currentState)._tag).toBe("Authenticated");
           expect(yield* Ref.get(clears)).toBe(clearsBeforeDone);
           expect(yield* Ref.get(signOuts)).toBe(0);
+        }).pipe(Effect.provide(fullLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "completes sign-up through SignInScreen, SubmitSignIn.layer and real AuthSession with trimmed fields",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://join-seam.example.test");
+        const signUpBodies: Array<unknown> = [];
+        const name = "Sam Reader";
+        const email = "new.reader@example.test";
+        const password = "long enough password";
+        const syntheticTransport = Layer.succeed(PrivateAuthTransport, {
+          send: (_handle, request) => {
+            const path = request.url.slice(server.authBaseUrl.length);
+            if (path === AUTH_PATHS.signUpEmail) {
+              signUpBodies.push(
+                JSON.parse(
+                  new TextDecoder().decode(
+                    request.body._tag === "Uint8Array"
+                      ? request.body.body
+                      : new Uint8Array(),
+                  ),
+                ),
+              );
+              return Effect.succeed(
+                jsonResponse(request, {
+                  token: "synthetic-sign-up-token",
+                  user: {
+                    id: "synthetic_user_1",
+                    email,
+                    name,
+                  },
+                }),
+              );
+            }
+            if (path === AUTH_PATHS.getSession) {
+              return Effect.succeed(
+                jsonResponse(request, {
+                  session: {
+                    id: "synthetic_session_1",
+                    userId: "synthetic_user_1",
+                    expiresAt: 1_700_003_600_000,
+                  },
+                  user: {
+                    id: "synthetic_user_1",
+                    email,
+                    name,
+                  },
+                }),
+              );
+            }
+            if (path === AUTH_PATHS.convexToken) {
+              return Effect.succeed(
+                jsonResponse(request, {
+                  token: makeSyntheticJwt(server, 1_700_000_900),
+                }),
+              );
+            }
+            return Effect.succeed(
+              jsonResponse(request, { error: "unexpected" }, 500),
+            );
+          },
+          clearCredentials: () => Effect.void,
+          resolveReader: () =>
+            Effect.succeedSome(
+              AdmittedReader.make({
+                readerId: ReaderId.make("synthetic_reader_1"),
+                isOwner: false,
+              }),
+            ),
+          readOfflineReader: () => Effect.succeedNone,
+          writeOfflineReader: () => Effect.void,
+          clearOfflineReader: () => Effect.void,
+        });
+
+        const sessionLayer = makeAuthSessionLayer(server).pipe(
+          Layer.provide(syntheticTransport),
+        );
+        const fullLayer = Layer.mergeAll(
+          TestHost.layer(),
+          TestDevice.layer("ios"),
+          NativeRouter.layer({
+            routes: TestRoute,
+            prefixes: ["lyrid-effect://"],
+          }),
+          sessionLayer,
+          SubmitSignIn.layer.pipe(Layer.provide(sessionLayer)),
+          CancelTwoFactor.layer.pipe(Layer.provide(sessionLayer)),
+        );
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+          const play = yield* Play.make(SignInScreen, {});
+          yield* play.fire(Locator.testId("sign-in-create-account"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-heading"))
+            .toHaveText("Create your account");
+          yield* play
+            .expect(Locator.text(/This creates an account on your own server/))
+            .toExist();
+          yield* play.fire(Locator.testId("sign-in-name"), "input", {
+            value: `  ${name}  `,
+          });
+          yield* play.fire(Locator.testId("sign-in-email"), "input", {
+            value: `  ${email}  `,
+          });
+          yield* play.fire(Locator.testId("sign-in-password"), "input", {
+            value: password,
+          });
+          yield* play.fire(Locator.testId("sign-in-submit"), "press");
+          yield* play
+            .expect(Locator.testId("sign-in-status"))
+            .toHaveText("Signed in.");
+          expect((yield* auth.currentState)._tag).toBe("Authenticated");
+          expect(signUpBodies).toEqual([{ name, email, password }]);
+          const serialized = JSON.stringify(play.root.log());
+          expect(serialized).not.toContain(name);
+          expect(serialized).not.toContain(email);
+          expect(serialized).not.toContain(password);
         }).pipe(Effect.provide(fullLayer));
       }).pipe(Effect.scoped),
   );

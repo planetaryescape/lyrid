@@ -202,6 +202,7 @@ export function inputCell<M>(
     readonly value: string;
     readonly secure?: boolean;
     readonly url?: boolean;
+    readonly multiline?: boolean;
     readonly editable: boolean;
     readonly onInput: (value: string) => NoInfer<M>;
   },
@@ -213,11 +214,16 @@ export function inputCell<M>(
       .prop("placeholderTextColor", theme.muted)
       .prop("value", options.value)
       .prop("secureTextEntry", options.secure === true)
+      .prop("multiline", options.multiline === true)
       .prop("keyboardType", options.url === true ? "url" : "default")
       .prop("autoCapitalize", "none")
       .prop("autoCorrect", false)
       .prop("editable", options.editable)
-      .style({ minHeight: 52, color: theme.ink, fontSize: 17 })
+      .style({
+        minHeight: options.multiline === true ? 160 : 52,
+        color: theme.ink,
+        fontSize: options.multiline === true ? 15 : 17,
+      })
       .on("input", ({ value }) => options.onInput(value)),
   );
 }

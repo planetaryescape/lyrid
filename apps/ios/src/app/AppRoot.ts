@@ -1,6 +1,6 @@
 import { Native } from "@effect/ui-native";
 import { Dimensions, Modal, Stack } from "@effect/ui-native/kit";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { Command, Component, Router, RouterStack, UiSchema } from "effect/ui";
 import type { SaveGuestText } from "../intake/AddTextCommand";
 import type { ReadingLibrary } from "../library/ReadingLibrary";
@@ -36,8 +36,10 @@ import { NotesScreen } from "../features/notes/NotesScreen";
 import { NoteScreen } from "../features/notes/NoteScreen";
 import { IdeasScreen } from "../features/notes/IdeasScreen";
 import { BibleScreen } from "../features/bible/BibleScreen";
+import { DeepStudyHelpScreen } from "../features/help/DeepStudyHelpScreen";
 import { ReadingRoomScreen } from "../features/room/ReadingRoomScreen";
 import { DictionaryScreen } from "../features/room/DictionaryScreen";
+import { ReadingDisplayScreen } from "../features/display/ReadingDisplayScreen";
 import { SourcesScreen } from "../features/settings/SourcesScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { AppRoute } from "./Routes";
@@ -56,6 +58,7 @@ import {
 } from "../ui/theme";
 import { Insets, insets, refreshInsets } from "../ui/insets";
 import { watchAccountKey } from "./AccountWatch";
+import { ApplyEntry, Entry, entrySubscription } from "./Entrypoints";
 
 const TabRoute = Schema.Literals(["Runtime", "Shelves", "Notes"]);
 type TabRoute = typeof TabRoute.Type;
@@ -78,6 +81,7 @@ export const Message = UiSchema.TaggedEnum({
   },
   ResetDone: {},
   SheetClosed: {},
+  Entry: { entry: Entry },
 });
 
 const barless: ReadonlyArray<string> = [
@@ -93,6 +97,8 @@ const barless: ReadonlyArray<string> = [
   "ArticleShare",
   "ArticleListen",
   "Ask",
+  "StudyHelp",
+  "Display",
 ];
 
 const readableWidth = 720;
@@ -204,6 +210,8 @@ const RootView = Native.component({
       return $.model.account === account ? $ : reset();
     },
     ResetDone: ($) => $.evolve({ resetting: false }),
+    Entry: ($, { entry }) =>
+      $.run(ApplyEntry.make({ entry }).pipe(Command.asNoop)),
     Themed: ($, { theme: next }) =>
       next === $.model.theme
         ? $
@@ -233,6 +241,7 @@ const RootView = Native.component({
     watchAccountKey("app-account", (change) =>
       Message.AccountChanged({ account: change.account, bound: change.bound }),
     ),
+    entrySubscription((entry) => Message.Entry({ entry })),
   ],
   view: (
     h,
@@ -259,6 +268,9 @@ const RootView = Native.component({
     const shown: typeof entries =
       presented === null ? entries : [first, ...rest.slice(0, -1)];
     const rootTag = rootTabOf(entries);
+    const rootRoute = entries[0]?.route;
+    const rootMinutes =
+      rootRoute?._tag === "Runtime" ? rootRoute.search.minutes : undefined;
     const pageEntry = shown[shown.length - 1] ?? first;
     const stackEntries =
       rootTag === null || first === undefined
@@ -310,7 +322,16 @@ const RootView = Native.component({
       const canGoBack = entries[0].id !== entry.id;
       const active = entries[entries.length - 1]?.id === entry.id;
       const view = AppRoute.match(entry.route, {
-        Runtime: () => DeskScreen(screen, { key: "desk", props: { active } }),
+        Runtime: ({ search }) =>
+          DeskScreen(screen, {
+            key: "desk",
+            props: {
+              active,
+              ...(search.minutes === undefined
+                ? {}
+                : { minutes: search.minutes }),
+            },
+          }),
         Build: () => BuildScreen(screen, { key: "build" }),
         Server: ({ search }) =>
           ServerScreen(screen, {
@@ -386,6 +407,11 @@ const RootView = Native.component({
           IdeasScreen(screen, { key: "ideas", props: { canGoBack } }),
         Bible: () =>
           BibleScreen(screen, { key: "bible", props: { canGoBack } }),
+        StudyHelp: () =>
+          DeepStudyHelpScreen(screen, {
+            key: "study-help",
+            props: { canGoBack },
+          }),
         ReadingRoom: () =>
           ReadingRoomScreen(screen, {
             key: "readingRoom",
@@ -395,6 +421,11 @@ const RootView = Native.component({
           DictionaryScreen(screen, {
             key: "dictionary",
             props: { canGoBack },
+          }),
+        Display: () =>
+          ReadingDisplayScreen(screen, {
+            key: "display",
+            props: { canGoBack, active },
           }),
         Sources: () =>
           SourcesScreen(screen, {
@@ -428,7 +459,13 @@ const RootView = Native.component({
       const active = tabActive && rootTag === tag;
       const tabScreen = () => {
         if (tag === "Runtime") {
-          return DeskScreen(h, { key: "desk", props: { active } });
+          return DeskScreen(h, {
+            key: "desk",
+            props: {
+              active,
+              ...(rootMinutes === undefined ? {} : { minutes: rootMinutes }),
+            },
+          });
         }
         if (tag === "Shelves") {
           return ShelvesScreen(h, {
@@ -524,4 +561,7 @@ const RootView = Native.component({
   },
 });
 
-export const AppRoot = Component.provide(RootView, ResetStack.layer);
+export const AppRoot = Component.provide(
+  RootView,
+  Layer.merge(ResetStack.layer, ApplyEntry.layer),
+);

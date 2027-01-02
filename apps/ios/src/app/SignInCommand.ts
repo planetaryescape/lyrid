@@ -3,6 +3,7 @@ import { Command, UiSchema } from "effect/ui";
 import {
   type AuthProtocolError,
   type AuthState,
+  MIN_SIGN_UP_PASSWORD_LENGTH,
   SessionEpoch,
   type SignInError,
   type SignInInput,
@@ -90,6 +91,11 @@ export const SignInSubmission = UiSchema.TaggedEnum({
     email: Schema.Redacted(Schema.String),
     password: Schema.Redacted(Schema.String),
   },
+  EmailSignUp: {
+    name: Schema.Redacted(Schema.String),
+    email: Schema.Redacted(Schema.String),
+    password: Schema.Redacted(Schema.String),
+  },
   TwoFactorTotp: {
     code: Schema.Redacted(Schema.String),
   },
@@ -119,6 +125,13 @@ export const SignInFailureReason = Schema.Literals([
   "passkey",
   "passkey_unavailable",
   "handoff_disabled",
+  "email_taken",
+  "sign_up_closed",
+  "invalid_email",
+  "password_too_short",
+  "password_too_long",
+  "sign_up_rate_limited",
+  "sign_up_failed",
 ]);
 export type SignInFailureReason = typeof SignInFailureReason.Type;
 
@@ -158,11 +171,27 @@ const protocolFailureReason: Readonly<
   transport_unavailable: "transport",
 };
 
+const signUpProtocolFailureReason: Readonly<
+  Record<AuthProtocolError["reason"], SignInFailureReason>
+> = {
+  malformed: "sign_up_failed",
+  too_large: "sign_up_failed",
+  redirect_refused: "redirect",
+  invalid_token: "sign_up_failed",
+  token_mismatch: "sign_up_failed",
+  http_status: "sign_up_failed",
+  transport_unavailable: "transport",
+};
+
 function classifySignInError(
-  isTwoFactor: boolean,
+  submissionTag: (typeof SignInSubmission.Type)["_tag"],
   error: SignInError,
   challengeActive: boolean,
 ): typeof SignInResult.Type {
+  const isTwoFactor =
+    submissionTag === "TwoFactorTotp" ||
+    submissionTag === "TwoFactorBackupCode";
+  const isSignUp = submissionTag === "EmailSignUp";
   const keepChallenge = isTwoFactor && challengeActive;
   return Match.value(error).pipe(
     Match.tagsExhaustive({
@@ -212,6 +241,48 @@ function classifySignInError(
               challengeActive: false,
             }),
           ),
+          Match.when("email_taken", () =>
+            SignInResult.Failed({
+              reason: "email_taken",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("sign_up_closed", () =>
+            SignInResult.Failed({
+              reason: "sign_up_closed",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("invalid_email", () =>
+            SignInResult.Failed({
+              reason: "invalid_email",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("password_too_short", () =>
+            SignInResult.Failed({
+              reason: "password_too_short",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("password_too_long", () =>
+            SignInResult.Failed({
+              reason: "password_too_long",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("sign_up_rate_limited", () =>
+            SignInResult.Failed({
+              reason: "sign_up_rate_limited",
+              challengeActive: false,
+            }),
+          ),
+          Match.when("sign_up_failed", () =>
+            SignInResult.Failed({
+              reason: "sign_up_failed",
+              challengeActive: false,
+            }),
+          ),
           Match.exhaustive,
         ),
       "Auth.SessionRequired": () =>
@@ -226,7 +297,9 @@ function classifySignInError(
         }),
       "Auth.ProtocolError": ({ reason }) =>
         SignInResult.Failed({
-          reason: protocolFailureReason[reason],
+          reason: isSignUp
+            ? signUpProtocolFailureReason[reason]
+            : protocolFailureReason[reason],
           challengeActive: keepChallenge,
         }),
       "Auth.ScopeChanged": ({ reason }) =>
@@ -284,6 +357,12 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
             email: Redacted.value(email),
             password,
           }),
+          EmailSignUp: ({ name, email, password }): SignInInput => ({
+            _tag: "EmailSignUp",
+            name: Redacted.value(name),
+            email: Redacted.value(email),
+            password,
+          }),
           TwoFactorTotp: ({ code }): SignInInput => ({
             _tag: "TwoFactorTotp",
             code,
@@ -327,7 +406,7 @@ export class SubmitSignIn extends Command.Service<SubmitSignIn>()(
               session.currentState.pipe(
                 Effect.map((state) =>
                   classifySignInError(
-                    submission._tag !== "EmailPassword",
+                    submission._tag,
                     error,
                     state._tag === "Authenticating" &&
                       state.stage === "awaiting_two_factor",
@@ -419,4 +498,11 @@ export const signInFailureText: Readonly<Record<SignInFailureReason, string>> =
       "This build can’t sign in with a passkey. Use your email and password instead.",
     handoff_disabled:
       "Browser passkey sign-in is disabled on this server. Use your email and password instead.",
+    email_taken: "This email already has an account. Sign in instead.",
+    sign_up_closed: "This server isn’t accepting new accounts.",
+    invalid_email: "Enter a valid email address.",
+    password_too_short: `Use at least ${MIN_SIGN_UP_PASSWORD_LENGTH} characters in your password.`,
+    password_too_long: "This password is too long. Choose a shorter one.",
+    sign_up_rate_limited: "Too many sign-ups right now. Try again later.",
+    sign_up_failed: "Couldn’t create your account. Try again.",
   };

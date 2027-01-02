@@ -65,6 +65,7 @@ const settingsAnswers = (
   "apiTokens:list": [],
   "providerCredentials:list": [],
   "providerCredentials:capabilities": {},
+  "chatgpt:connection": null,
 });
 
 it.effect("keeps settings content visible while returning to the tab", () => {
@@ -126,7 +127,7 @@ it.effect("keeps sources visible while returning to the tab", () => {
     start: Effect.succeed("signed_in"),
     account: Effect.succeed("reader"),
     signOut: unused(),
-    origin: unused(),
+    origin: Effect.succeed("https://server.example.test"),
     query: (path, _args, result) =>
       hold ? Effect.never : reply(result, path in answers ? answers[path] : []),
     mutation: unused,

@@ -283,6 +283,143 @@ describe("SubmitSignIn", () => {
   );
 
   it.effect(
+    "forwards sign-up submissions to AuthSession.signIn and keeps personal details out of logs",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer();
+        const expectedServerBinding = serverBindingFor(server);
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "SignedOut",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "initial",
+        });
+        const calls = yield* Ref.make<ReadonlyArray<SignInInput>>([]);
+        const syntheticName = "Synthetic New Reader";
+
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+          play.root.send(
+            RunnerMessage.Run({
+              expectedServerBinding,
+              submission: SignInSubmission.EmailSignUp({
+                name: Redacted.make(syntheticName),
+                email: Redacted.make(SYNTHETIC_EMAIL),
+                password: Redacted.make(SYNTHETIC_PASSWORD),
+              }),
+            }),
+          );
+          yield* TestHost.settle;
+          expect(play.root.model()?._tag).toBe("SignedIn");
+          const log = JSON.stringify(play.root.log());
+          expect(log).not.toContain(syntheticName);
+          expect(log).not.toContain(SYNTHETIC_EMAIL);
+          expect(log).not.toContain(SYNTHETIC_PASSWORD);
+          expect(log).not.toContain("fixture-reader.convex");
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(stateRef, (input) =>
+              Ref.update(calls, (prev) => [...prev, input]).pipe(
+                Effect.as({
+                  _tag: "Authenticated",
+                  scope: makeScope(server),
+                } satisfies SignInOutcome),
+              ),
+            ),
+          ),
+        );
+        const seen = yield* Ref.get(calls);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({
+          _tag: "EmailSignUp",
+          name: syntheticName,
+          email: SYNTHETIC_EMAIL,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "maps sign-up rejections and protocol failures to account-creation messages",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* makeServer();
+        const expectedServerBinding = serverBindingFor(server);
+        const stateRef = yield* Ref.make<AuthState>({
+          _tag: "SignedOut",
+          server,
+          epoch: INITIAL_SESSION_EPOCH,
+          reason: "signed_out",
+        });
+        const errors: ReadonlyArray<
+          readonly [SignInError, SignInFailureReason]
+        > = [
+          [
+            new AuthCredentialsRejected({ reason: "email_taken" }),
+            "email_taken",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "sign_up_closed" }),
+            "sign_up_closed",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "invalid_email" }),
+            "invalid_email",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "password_too_short" }),
+            "password_too_short",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "password_too_long" }),
+            "password_too_long",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "sign_up_rate_limited" }),
+            "sign_up_rate_limited",
+          ],
+          [
+            new AuthCredentialsRejected({ reason: "sign_up_failed" }),
+            "sign_up_failed",
+          ],
+          [
+            new AuthProtocolError({ reason: "http_status", status: 500 }),
+            "sign_up_failed",
+          ],
+        ];
+        let current: SignInError = new AuthCredentialsRejected({
+          reason: "email_taken",
+        });
+        yield* Effect.gen(function* () {
+          const play = yield* Play.make(CommandRunner, {});
+          for (const [error, expected] of errors) {
+            current = error;
+            play.root.send(
+              RunnerMessage.Run({
+                expectedServerBinding,
+                submission: SignInSubmission.EmailSignUp({
+                  name: Redacted.make("Sam"),
+                  email: Redacted.make(SYNTHETIC_EMAIL),
+                  password: Redacted.make(SYNTHETIC_PASSWORD),
+                }),
+              }),
+            );
+            yield* TestHost.settle;
+            expect(play.root.model()).toEqual({
+              _tag: "Failed",
+              reason: expected,
+              challengeActive: false,
+            });
+            expect(signInFailureText[expected]).not.toBe("");
+          }
+        }).pipe(
+          Effect.provide(
+            commandTestLayer(stateRef, () => Effect.fail(current)),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "refuses submission before calling AuthSession.signIn when same-origin backend binding changed",
     () =>
       Effect.gen(function* () {

@@ -984,3 +984,33 @@ it.effect("drops kept tabs when the account changes", () => {
     Effect.scoped,
   );
 });
+
+it.effect(
+  "opens How Deep study works from its link and returns to the desk",
+  () =>
+    Effect.gen(function* () {
+      const platform = makeAppTestPlatform({
+        discover: () => Effect.die("Unexpected discovery"),
+      });
+      yield* Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const play = yield* Play.make(
+          AppRoot,
+          yield* RouterStack.props(AppRoute),
+        );
+        yield* TestHost.settle;
+        yield* router.navigate("/help/deep-study");
+        yield* TestHost.settle;
+        yield* play.expect(Locator.text("What the study reads")).toExist();
+        expect(router.location().url).toBe("/help/deep-study");
+        const studyHelpBack = Locator.make("study help back", (root) =>
+          Locator.elements(root)
+            .filter((node) => node.props?.testID === "bar-leading")
+            .slice(0, 1),
+        );
+        yield* play.fire(studyHelpBack, "activate", { id: "back" });
+        yield* TestHost.settle;
+        yield* play.expect(desk).toExist();
+      }).pipe(Effect.provide(platform.layer));
+    }).pipe(Effect.scoped),
+);

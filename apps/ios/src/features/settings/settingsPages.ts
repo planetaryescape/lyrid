@@ -4,6 +4,8 @@ import { DEFAULT_SERVER_ORIGIN } from "../../discovery/ServerOrigin";
 import { textSettings } from "../../reader/appearance/ReadingAppearancePanel";
 import { aboutLyrid, licences } from "./aboutViews";
 import { deletionWord } from "./accountDeletion";
+import { chatGptPlanSection } from "./chatGptPlan";
+import { LocalAnswersPanel } from "./LocalAnswersPanel";
 import { OfflinePanel } from "./OfflinePanel";
 import { OwnerSetupPanel } from "./OwnerSetupPanel";
 import { ReadersPanel } from "./ReadersPanel";
@@ -30,6 +32,12 @@ import {
   scopeOptions,
   type SettingsModel,
 } from "./settingsModel";
+import {
+  reportAnswerEmail,
+  reportPrivacy,
+  supportAddress,
+  supportEmail,
+} from "./readingSupport";
 
 type H = Native.H<typeof Message.Type>;
 
@@ -50,8 +58,6 @@ export const pageTitles: Readonly<Record<Page, string>> = {
   lyrid: "About Lyrid",
   licences: "Open source licenses",
 };
-
-const supportAddress = "lyrid@bhekani.com";
 
 function readerLine(model: SettingsModel): string | undefined {
   const reader = model.snapshot?.reader ?? null;
@@ -331,7 +337,6 @@ function reading(h: H, model: SettingsModel) {
           switchCell(h, {
             label: "Count reading time and pages",
             checked: model.countReading,
-            disabled: true,
             onToggle: (enabled) => Message.ToggleCountReading({ enabled }),
           }),
         ],
@@ -398,7 +403,7 @@ function services(h: H, model: SettingsModel) {
         {
           id: "services",
           footer:
-            "Connect OpenRouter, OpenAI or Anthropic with your own key for answers, margin notes, summaries and search.",
+            "Connect OpenRouter, OpenAI or Anthropic with your own key, or use your ChatGPT plan, for answers, margin notes, summaries and search.",
         },
         [
           pressCell(h, {
@@ -410,6 +415,7 @@ function services(h: H, model: SettingsModel) {
           }),
         ],
       ),
+    chatGptPlanSection(h, model),
     models !== null &&
       models.available.length > 0 &&
       section(h, { id: "models", header: "Account models" }, [
@@ -435,6 +441,50 @@ function services(h: H, model: SettingsModel) {
           }),
         ],
       ),
+    section(
+      h,
+      {
+        id: "ask-and-define",
+        header: "Ask and Define",
+        footer:
+          "Online answers use your selected ChatGPT plan or the reading services you connect. Reading services may charge for questions and margin suggestions. Suggestions use nearby passages, up to three related notes and excerpts from a finished piece. Choose This device only to keep these requests here.",
+      },
+      [
+        menuCell(h, {
+          id: "answer-with",
+          title: "Answer with",
+          value: model.deviceOnly
+            ? "This device only"
+            : "Online, then on device",
+          menu: [
+            {
+              items: [
+                {
+                  id: "online",
+                  title: "Online, then on device",
+                  checked: !model.deviceOnly,
+                },
+                {
+                  id: "device",
+                  title: "This device only",
+                  checked: model.deviceOnly,
+                },
+              ],
+            },
+          ],
+          onSelect: (id) => {
+            if (id !== "online" && id !== "device") return undefined;
+            return Message.SelectDeviceOnly({ enabled: id === "device" });
+          },
+        }),
+        switchCell(h, {
+          label: "Suggest thoughts in the margin",
+          checked: model.marginSuggestions,
+          onToggle: (enabled) => Message.ToggleMarginSuggestions({ enabled }),
+        }),
+      ],
+    ),
+    LocalAnswersPanel(h, { key: "local-answers", props: {} }),
   ];
 }
 
@@ -675,8 +725,15 @@ function about(h: H, model: SettingsModel) {
       onPress: Message.OpenAddress({ url }),
     });
   return [
-    section(h, { id: "support" }, [
-      open("support", supportAddress, `mailto:${supportAddress}`),
+    section(h, { id: "support", footer: reportPrivacy }, [
+      open("support", supportAddress, supportEmail),
+      pressCell(h, {
+        id: "copy-support",
+        title: "Copy email address",
+        symbol: "doc.on.doc",
+        onPress: Message.CopySupportAddress(),
+      }),
+      open("report-answer", "Report an answer", reportAnswerEmail),
       pressCell(h, {
         id: "lyrid",
         title: "About Lyrid",

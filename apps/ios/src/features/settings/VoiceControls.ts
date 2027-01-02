@@ -6,7 +6,8 @@ import { ReadingSlider } from "../../reader/appearance/ReadingSlider";
 import { problem, text } from "../../ui/pieces";
 import { colorPair } from "../../ui/theme";
 import { type } from "../../ui/type";
-import { pressCell, section } from "./rows";
+import { cell, inputCell, pressCell, section } from "./rows";
+import { curateVoices } from "./voiceCuration";
 
 const sampleId = "voice-sample";
 const sample =
@@ -28,6 +29,7 @@ const Message = Schema.Union([
   Schema.TaggedStruct("Unavailable", {}),
   Schema.TaggedStruct("SelectRate", { rate: Schema.Finite }),
   Schema.TaggedStruct("SelectVoice", { voice: Schema.String }),
+  Schema.TaggedStruct("SearchChanged", { value: Schema.String }),
   Schema.TaggedStruct("Preview", {}),
   Schema.TaggedStruct("StopPreview", {}),
 ]);
@@ -182,11 +184,13 @@ const VoiceView = Native.component({
   model: Schema.Struct({
     playback: Schema.NullOr(Playback),
     voices: Schema.Array(Voice),
+    search: Schema.String,
   }),
   message: Message,
   restore: false,
 }).make({
-  init: ($) => $.set({ playback: null, voices: [] }).run(OpenVoices.make({})),
+  init: ($) =>
+    $.set({ playback: null, voices: [], search: "" }).run(OpenVoices.make({})),
   update: {
     Open: ($, { page }) => $.emit(page),
     Opened: ($, { playback, voices }) => $.evolve({ playback, voices }),
@@ -205,30 +209,61 @@ const VoiceView = Native.component({
       $.run(SetVoice.make({ action: "rate", rate, voice: "" })),
     SelectVoice: ($, { voice }) =>
       $.run(SetVoice.make({ action: "voice", rate: 1, voice })),
+    SearchChanged: ($, { value }) => $.evolve({ search: value }),
     Preview: ($) => $.run(PlaySample.make({})),
     StopPreview: ($) =>
       $.run(SetVoice.make({ action: "clear", rate: 1, voice: "" })),
   },
-  view: (h, { playback, voices }) => {
+  view: (h, { playback, voices, search }) => {
     const { choosing, account } = h.props;
     const sampling = playback?.articleId === sampleId;
     const chosen = voices.find((item) => item.id === playback?.voice);
+    const unavailable =
+      playback !== null && playback.voice !== "" && chosen === undefined;
     if (choosing) {
-      return section(
-        h,
-        { id: "device-voices" },
-        [{ id: "", name: "Automatic", detail: undefined }, ...voices].map(
-          (item) => {
-            const selected = item.id === (chosen?.id ?? "");
-            return pressCell(h, {
-              id: `device-voice-${item.id}`,
-              title: item.name,
-              ...(item.detail === undefined ? {} : { detail: item.detail }),
-              symbol: selected ? "checkmark.circle.fill" : "circle",
-              selected,
-              onPress: { _tag: "SelectVoice", voice: item.id },
-            });
-          },
+      const automatic = {
+        id: "",
+        name: "Automatic",
+        detail: "Best installed voice for the text",
+      };
+      const needle = search.trim().toLowerCase();
+      const showAutomatic =
+        needle.length === 0 ||
+        `${automatic.name} ${automatic.detail}`.toLowerCase().includes(needle);
+      const rows = [
+        ...(showAutomatic ? [automatic] : []),
+        ...curateVoices(voices, search),
+      ];
+      return h.view.style({ gap: 22 }).children(
+        section(h, { id: "find-voice" }, [
+          inputCell(h, {
+            label: "Find a voice",
+            placeholder: "Find a voice",
+            value: search,
+            editable: true,
+            onInput: (value) => ({ _tag: "SearchChanged", value }),
+          }),
+        ]),
+        section(
+          h,
+          { id: "device-voices" },
+          rows.length === 0
+            ? [
+                cell(h).children(
+                  text(h, "No matching voices.", type.subheadline),
+                ),
+              ]
+            : rows.map((item) => {
+                const selected = item.id === (chosen?.id ?? "");
+                return pressCell(h, {
+                  id: `device-voice-${item.id}`,
+                  title: item.name,
+                  detail: item.detail,
+                  symbol: selected ? "checkmark.circle.fill" : "circle",
+                  selected,
+                  onPress: { _tag: "SelectVoice", voice: item.id },
+                });
+              }),
         ),
       );
     }
@@ -272,7 +307,9 @@ const VoiceView = Native.component({
             pressCell(h, {
               id: "device-voice",
               title: "Device voice",
-              value: chosen?.name ?? "Automatic",
+              value: unavailable
+                ? "Voice unavailable"
+                : (chosen?.name ?? "Automatic"),
               chevron: true,
               onPress: { _tag: "Open", page: { _tag: "DeviceVoices" } },
             }),

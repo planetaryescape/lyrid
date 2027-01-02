@@ -1,3 +1,4 @@
+import { Native } from "@effect/ui-native";
 import {
   convexToJson,
   type JSONValue,
@@ -17,8 +18,14 @@ import { AccountSessionHost } from "../app/AccountSessionHost";
 import { type AuthState, sessionHandleFor } from "../auth/AuthModels";
 import type { AuthSessionInterface } from "../auth/AuthSession";
 import { OfflineReaderStore } from "../auth/NativeOfflineReaderStore";
+import {
+  parseMobileServerConfig,
+  type DiscoveredServer,
+} from "../discovery/MobileServerConfig";
 import { SelectedServerStore } from "../discovery/NativeSelectedServerStore";
 import { ServerDiscovery } from "../discovery/ServerDiscovery";
+import { parseServerOrigin } from "../discovery/ServerOrigin";
+import { readShareAccount } from "../intake/ShareInbox";
 import { postJson } from "./postJson";
 
 /** A failed account request. `message` is plain text that a screen can show. */
@@ -102,6 +109,42 @@ export const AccountApiLive = Layer.effect(
     const store = yield* SelectedServerStore;
     const discovery = yield* ServerDiscovery;
     const readers = yield* OfflineReaderStore;
+    const device = yield* Native.Device;
+
+    const cachedServer = (snapshot: {
+      readonly serverOrigin: string;
+      readonly authBaseUrl: string;
+      readonly convexUrl: string;
+      readonly convexSiteUrl: string;
+      readonly sessionHandle: string;
+      readonly capabilities?: {
+        readonly password: boolean;
+        readonly passkey: boolean;
+        readonly twoFactor: boolean;
+        readonly browserPasskeySignIn: boolean;
+        readonly convexJwt: boolean;
+        readonly mobileProtocolVersions: ReadonlyArray<number>;
+      };
+    }): Effect.Effect<DiscoveredServer | null> => {
+      const capabilities = snapshot.capabilities;
+      if (capabilities === undefined) return Effect.succeed(null);
+      return Effect.gen(function* () {
+        const origin = yield* parseServerOrigin(snapshot.serverOrigin);
+        const server = yield* parseMobileServerConfig(origin, {
+          version: 1,
+          authBaseUrl: snapshot.authBaseUrl,
+          convexUrl: snapshot.convexUrl,
+          convexSiteUrl: snapshot.convexSiteUrl,
+          capabilities: {
+            ...capabilities,
+            mobileProtocolVersions: [...capabilities.mobileProtocolVersions],
+          },
+        });
+        return server.sessionContainerKey === snapshot.sessionHandle
+          ? server
+          : null;
+      }).pipe(Effect.orElseSucceed(() => null));
+    };
 
     const active = Effect.gen(function* () {
       const binding = yield* host.currentBinding;
@@ -221,6 +264,15 @@ export const AccountApiLive = Layer.effect(
         Effect.orElseSucceed(() => Option.none()),
       );
       if (Option.isNone(saved)) return "no_server" as const;
+      const local = yield* readShareAccount(device);
+      const server =
+        local !== null && local.serverOrigin === saved.value
+          ? yield* cachedServer(local)
+          : null;
+      if (server !== null) {
+        const ready = yield* host.selectServer(server).pipe(Effect.option);
+        if (Option.isSome(ready)) return yield* restore;
+      }
       const ready = yield* discovery
         .discover(saved.value)
         .pipe(Effect.flatMap(host.selectServer), Effect.option);

@@ -38,6 +38,16 @@ import {
   stamp,
 } from "./paper";
 import { firstText } from "../../firstText";
+import {
+  cancelQueuedLocal,
+  enqueueOperations,
+  flushAccountWrites,
+  isQueuedNoteId,
+  queuedNoteId,
+  resolveQueuedNote,
+  type QueuedOperation,
+} from "../../sync/AccountWriteQueue";
+import { uuid } from "../article/ArticleSource";
 
 const NotePreview = Schema.Struct({
   _id: Schema.String,
@@ -170,7 +180,11 @@ const Message = UiSchema.TaggedEnum({
   ChangeQuote: { value: Schema.String },
   ChangeDraft: { value: Schema.String },
   SaveNewNote: {},
-  NewNoteSaved: { noteId: Schema.String },
+  NewNoteSaved: {
+    noteId: Schema.String,
+    queued: Schema.optionalKey(Schema.Boolean),
+    localNote: Schema.optionalKey(NotePreview),
+  },
   NewNoteFailed: { message: Schema.String },
   OpenNote: { noteId: Schema.String },
   OpenArticle: { articleId: Schema.String },
@@ -209,6 +223,7 @@ class LoadNotes extends Command.Service<LoadNotes>()("Notes.load", {
           append,
         }) =>
           Effect.gen(function* () {
+            yield* flushAccountWrites(api);
             const notesEffect = notesDone
               ? Effect.succeed({
                   page: [],
@@ -349,22 +364,61 @@ class DeleteItem extends Command.Service<DeleteItem>()("Notes.delete", {
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => ({ target }) => {
-      const call =
-        target.kind === "note"
-          ? api.mutation("userNotes:remove", { noteId: target.id }, Schema.Null)
-          : api.mutation(
-              "companionThreads:remove",
-              { threadId: target.id },
-              Schema.Null,
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ target }) =>
+          Effect.gen(function* () {
+            let noteId = target.id;
+            if (target.kind === "note" && isQueuedNoteId(target.id)) {
+              const remote = yield* resolveQueuedNote(api, target.id);
+              if (remote === null) {
+                yield* cancelQueuedLocal(api, "note", target.id);
+                return Message.Deleted({ target });
+              }
+              noteId = remote;
+            }
+            const call =
+              target.kind === "note"
+                ? api.mutation("userNotes:remove", { noteId }, Schema.Null)
+                : api.mutation(
+                    "companionThreads:remove",
+                    { threadId: target.id },
+                    Schema.Null,
+                  );
+            const outcome = yield* call.pipe(
+              Effect.match({
+                onSuccess: () => ({ _tag: "Done" as const }),
+                onFailure: (error) => ({ _tag: "Failed" as const, error }),
+              }),
             );
-      return call.pipe(
-        Effect.match({
-          onSuccess: () => Message.Deleted({ target }),
-          onFailure: ({ message }) => Message.DeleteFailed({ target, message }),
-        }),
-      );
-    }),
+            if (outcome._tag === "Done") return Message.Deleted({ target });
+            if (outcome.error.reason === "offline") {
+              const operations: ReadonlyArray<QueuedOperation> =
+                target.kind === "note"
+                  ? [
+                      {
+                        _tag: "NoteRemove",
+                        id: `remove-note:${noteId}`,
+                        noteId,
+                      },
+                    ]
+                  : [
+                      {
+                        _tag: "ThreadRemove",
+                        id: `remove-thread:${target.id}`,
+                        threadId: target.id,
+                      },
+                    ];
+              const queued = yield* enqueueOperations(api, operations);
+              if (queued) return Message.Deleted({ target });
+            }
+            return Message.DeleteFailed({
+              target,
+              message: outcome.error.message,
+            });
+          }),
+    ),
   );
 }
 
@@ -404,6 +458,7 @@ class CreateNote extends Command.Service<CreateNote>()("Notes.create", {
     articleId: Schema.String,
     selectedText: Schema.String,
     contentPlain: Schema.String,
+    clientKey: Schema.String,
   },
   success: Schema.Union([
     Message.cases.NewNoteSaved,
@@ -415,24 +470,76 @@ class CreateNote extends Command.Service<CreateNote>()("Notes.create", {
     Effect.map(
       AccountApi,
       (api) =>
-        ({ articleId, selectedText, contentPlain }) =>
-          api
-            .mutation(
-              "userNotes:create",
-              {
+        ({ articleId, selectedText, contentPlain, clientKey }) =>
+          Effect.gen(function* () {
+            const localId = queuedNoteId(clientKey);
+            const content = noteHtml(contentPlain);
+            const outcome = yield* api
+              .mutation(
+                "userNotes:create",
+                {
+                  articleId,
+                  selectedText,
+                  content,
+                  contentPlain,
+                  clientKey,
+                },
+                Schema.String,
+              )
+              .pipe(
+                Effect.match({
+                  onSuccess: (noteId) => ({
+                    _tag: "Done" as const,
+                    noteId,
+                  }),
+                  onFailure: (error) => ({
+                    _tag: "Failed" as const,
+                    error,
+                  }),
+                }),
+              );
+            if (outcome._tag === "Done") {
+              yield* cancelQueuedLocal(api, "note", localId);
+              yield* flushAccountWrites(api);
+              return Message.NewNoteSaved({ noteId: outcome.noteId });
+            }
+            if (outcome.error.reason === "offline") {
+              const now = Date.now();
+              const localNote: typeof NotePreview.Type = {
+                _id: localId,
                 articleId,
                 selectedText,
-                content: noteHtml(contentPlain),
                 contentPlain,
-              },
-              Schema.String,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: (noteId) => Message.NewNoteSaved({ noteId }),
-                onFailure: ({ message }) => Message.NewNoteFailed({ message }),
-              }),
-            ),
+                createdAt: now,
+                updatedAt: now,
+              };
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "NoteCreate",
+                  id: `note:${clientKey}`,
+                  scope: { articleId, unitIndex: null },
+                  localId,
+                  input: {
+                    articleId,
+                    selectedText,
+                    content,
+                    contentPlain,
+                    clientKey,
+                  },
+                },
+              ]);
+              if (queued) {
+                return Message.NewNoteSaved({
+                  noteId: localId,
+                  queued: true,
+                  localNote,
+                });
+              }
+            }
+            return Message.NewNoteFailed({
+              message: outcome.error.message,
+            });
+          }),
     ),
   );
 }
@@ -634,6 +741,7 @@ const NotesListView = Native.component({
     selectedArticleId: Schema.NullOr(Schema.String),
     composeQuote: Schema.String,
     composeDraft: Schema.String,
+    composeKey: Schema.String,
     savingNew: Schema.Boolean,
     composeProblem: Schema.NullOr(Schema.String),
   }),
@@ -678,6 +786,7 @@ const NotesListView = Native.component({
       selectedArticleId: null,
       composeQuote: "",
       composeDraft: "",
+      composeKey: "",
       savingNew: false,
       composeProblem: null,
     }).run(
@@ -986,31 +1095,45 @@ const NotesListView = Native.component({
     PickArticle: ($, { articleId }) =>
       $.evolve({ selectedArticleId: articleId, composeProblem: null }),
     ChangeQuote: ($, { value }) =>
-      $.evolve({ composeQuote: value, composeProblem: null }),
+      $.evolve({ composeQuote: value, composeKey: "", composeProblem: null }),
     ChangeDraft: ($, { value }) =>
-      $.evolve({ composeDraft: value, composeProblem: null }),
+      $.evolve({ composeDraft: value, composeKey: "", composeProblem: null }),
     SaveNewNote: ($) => {
       if ($.model.savingNew) return $;
       const articleId = $.model.selectedArticleId;
       const trimmed = $.model.composeDraft.trim();
       if (articleId === null || trimmed.length === 0) return $;
+      const clientKey = $.model.composeKey === "" ? uuid() : $.model.composeKey;
       return $.evolve({
         savingNew: true,
+        composeKey: clientKey,
         composeProblem: null,
       }).run(
         CreateNote.make({
           articleId,
           selectedText: $.model.composeQuote.trim(),
           contentPlain: trimmed,
+          clientKey,
         }),
       );
     },
-    NewNoteSaved: ($) =>
-      $.evolve({
+    NewNoteSaved: ($, { queued, localNote }) => {
+      if (queued === true) {
+        return $.evolve({
+          savingNew: false,
+          composeProblem: null,
+          notes:
+            localNote === undefined
+              ? $.model.notes
+              : mergeById($.model.notes, [localNote]),
+        });
+      }
+      return $.evolve({
         savingNew: false,
         composing: false,
         composeQuote: "",
         composeDraft: "",
+        composeKey: "",
         composeProblem: null,
         reloading: true,
       }).run(
@@ -1024,7 +1147,8 @@ const NotesListView = Native.component({
           knownArticleIds: $.model.headers.map((header) => header.articleId),
           append: false,
         }),
-      ),
+      );
+    },
     NewNoteFailed: ($, { message }) =>
       $.evolve({
         savingNew: false,

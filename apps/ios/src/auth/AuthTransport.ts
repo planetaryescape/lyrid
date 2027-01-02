@@ -38,6 +38,7 @@ import {
 /** Existing Better Auth endpoint paths beneath `DiscoveredServer.authBaseUrl`. */
 export const AUTH_PATHS = {
   signInEmail: "/sign-in/email",
+  signUpEmail: "/sign-up/email",
   verifyTotp: "/two-factor/verify-totp",
   verifyBackupCode: "/two-factor/verify-backup-code",
   redeemIosHandoff: "/ios-handoff/redeem",
@@ -187,6 +188,9 @@ const decodeSignInEmail = Schema.decodeUnknownEffect(
     Schema.Struct({ twoFactorRedirect: Schema.Literal(true) }),
     Schema.Struct({ token: Schema.NonEmptyString, user: BetterAuthUserWire }),
   ]),
+);
+const decodeSignUp = Schema.decodeUnknownEffect(
+  Schema.Record(Schema.String, Schema.Unknown),
 );
 const decodeVerifyTotp = Schema.decodeUnknownEffect(
   Schema.Struct({ token: Schema.NonEmptyString, user: BetterAuthUserWire }),
@@ -454,6 +458,75 @@ export const postEmailPasswordSignIn = Effect.fn("AuthTransport.signInEmail")(
               new AuthCredentialsRejected({ reason: "rate_limited" }),
             ),
           orElse: httpStatusError,
+        }),
+    );
+  },
+);
+
+/** `POST <authBaseUrl>/sign-up/email`. Never retried to protect sign-up budgets. */
+export const postEmailSignUp = Effect.fn("AuthTransport.signUpEmail")(
+  function* (
+    transport: PrivateAuthTransportInterface,
+    server: DiscoveredServer,
+    sessionHandle: SessionHandle,
+    name: string,
+    email: string,
+    password: Redacted.Redacted<string>,
+    options: AuthProtocolOptions,
+  ) {
+    const rejected = (
+      reason:
+        | "sign_up_closed"
+        | "email_taken"
+        | "invalid_email"
+        | "password_too_short"
+        | "password_too_long"
+        | "sign_up_rate_limited"
+        | "sign_up_failed",
+    ) => Effect.fail(new AuthCredentialsRejected({ reason }));
+    return yield* sendAuthRequest(
+      transport,
+      server,
+      sessionHandle,
+      AUTH_PATHS.signUpEmail,
+      { name, email, password: Redacted.value(password) },
+      options,
+      (response, body) =>
+        HttpClientResponse.matchStatus(response, {
+          200: () => readDecodedJson(body, decodeSignUp).pipe(Effect.asVoid),
+          orElse: (res) =>
+            readErrorCode(body).pipe(
+              Effect.flatMap(
+                (
+                  code,
+                ): Effect.Effect<
+                  never,
+                  AuthCredentialsRejected | AuthProtocolError
+                > => {
+                  if (res.status === 429 || code === "TOO_MANY_REQUESTS") {
+                    return rejected("sign_up_rate_limited");
+                  }
+                  if (res.status >= 500) return httpStatusError(res);
+                  if (res.status === 403) return rejected("sign_up_closed");
+                  if (code?.startsWith("USER_ALREADY_EXISTS") === true) {
+                    return rejected("email_taken");
+                  }
+                  if (code === "INVALID_EMAIL") {
+                    return rejected("invalid_email");
+                  }
+                  if (code === "PASSWORD_TOO_SHORT") {
+                    return rejected("password_too_short");
+                  }
+                  if (code === "PASSWORD_TOO_LONG") {
+                    return rejected("password_too_long");
+                  }
+                  if (code === "SIGN_UP_CLOSED" || code === "FORBIDDEN") {
+                    return rejected("sign_up_closed");
+                  }
+                  return rejected("sign_up_failed");
+                },
+              ),
+            ),
         }),
     );
   },

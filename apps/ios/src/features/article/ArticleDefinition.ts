@@ -60,9 +60,15 @@ export function definitionContext(
   const usage = text.slice(start, Math.max(to?.end ?? text.length, end));
   const excerpt = around(text, at, 20_000);
   const line = around(usage, at - start, 2_000);
+  const leading = line.part.length - line.part.trimStart().length;
+  const offset = Math.max(
+    0,
+    at - start - line.start + (line.start > 0 ? 1 : 0) - leading,
+  );
   return {
     word,
     sentence: line.part.trim(),
+    offset,
     occurrence: occurrences(word, text, at),
     excerpt: excerpt.part,
     contextOccurrence: occurrences(

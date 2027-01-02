@@ -52,6 +52,7 @@ export const AccountScope = Schema.Struct({
   sessionId: SessionId,
   isOwner: Schema.Boolean,
   epoch: SessionEpoch,
+  locallyRestored: Schema.optionalKey(Schema.Boolean),
 });
 export interface AccountScope extends Schema.Schema.Type<typeof AccountScope> {}
 
@@ -131,8 +132,17 @@ export class AuthCredentialsRejected extends Schema.TaggedError<
     "invalid_handoff",
     "handoff_disabled",
     "rate_limited",
+    "sign_up_closed",
+    "email_taken",
+    "invalid_email",
+    "password_too_short",
+    "password_too_long",
+    "sign_up_rate_limited",
+    "sign_up_failed",
   ]),
 }) {}
+
+export const MIN_SIGN_UP_PASSWORD_LENGTH = 12;
 
 export class AuthProtocolError extends Schema.TaggedError<
   AuthProtocolError,
@@ -217,6 +227,12 @@ export type SignOutError = AuthStorageError | AuthScopeChanged;
 export type SignInInput =
   | {
       readonly _tag: "EmailPassword";
+      readonly email: string;
+      readonly password: Redacted.Redacted<string>;
+    }
+  | {
+      readonly _tag: "EmailSignUp";
+      readonly name: string;
       readonly email: string;
       readonly password: Redacted.Redacted<string>;
     }

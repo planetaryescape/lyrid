@@ -76,6 +76,7 @@ it.effect(
       "apiTokens:list": [],
       "providerCredentials:list": [],
       "providerCredentials:capabilities": {},
+      "chatgpt:connection": null,
     });
     const api: typeof AccountApi.Service = {
       start: Effect.succeed("signed_in"),
@@ -213,6 +214,7 @@ it.effect(
       "userSettings:getSpeechVoice": { selected: "", voices: [] },
       "providerCredentials:list": [],
       "providerCredentials:capabilities": {},
+      "chatgpt:connection": null,
     };
     const api: typeof AccountApi.Service = {
       start: Effect.succeed("signed_in"),

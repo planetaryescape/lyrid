@@ -3,6 +3,8 @@ import { Route } from "effect/ui";
 
 const articleId = { articleId: Schema.String };
 
+export const DeskMinutes = Schema.Literals([5, 10, 20, 30]);
+
 export const passageSearch = {
   quote: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.Finite),
@@ -12,7 +14,9 @@ export const passageSearch = {
 };
 
 export const AppRoute = Route.union({
-  Runtime: Route.make("/"),
+  Runtime: Route.make("/", {
+    search: { minutes: Schema.optionalKey(DeskMinutes) },
+  }),
   Build: Route.make("/build"),
   Server: Route.make("/server", {
     search: { signIn: Schema.optionalKey(Schema.Boolean) },
@@ -49,8 +53,10 @@ export const AppRoute = Route.union({
   Note: Route.make("/notes/:noteId", { params: { noteId: Schema.String } }),
   Ideas: Route.make("/ideas"),
   Bible: Route.make("/bible"),
+  StudyHelp: Route.make("/help/deep-study"),
   ReadingRoom: Route.make("/reading-room"),
   Dictionary: Route.make("/dictionary"),
+  Display: Route.make("/display"),
   Sources: Route.make("/sources"),
   Settings: Route.make("/settings"),
 });

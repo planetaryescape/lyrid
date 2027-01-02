@@ -18,6 +18,11 @@ import {
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
+import {
+  enqueueOperations,
+  flushAccountWrites,
+  type QueuedOperation,
+} from "../../sync/AccountWriteQueue";
 
 const RATINGS: ReadonlyArray<string> = [
   "Not for me",
@@ -126,6 +131,7 @@ class LoadReflection extends Command.Service<LoadReflection>()(
       (api) =>
         ({ articleId }: { readonly articleId: string }) =>
           Effect.gen(function* () {
+            yield* flushAccountWrites(api);
             const [article, reflection, impression] = yield* Effect.all([
               api.query(
                 "articles:getById",
@@ -182,26 +188,45 @@ class SaveReflectionResponse extends Command.Service<SaveReflectionResponse>()(
       (api) =>
         ({ articleId, reflectionId, userResponse, base }) =>
           Effect.gen(function* () {
-            const remote = yield* api.query(
-              "reflections:getByArticle",
-              { articleId },
-              Schema.NullOr(ReflectionDoc),
-            );
-            const theirs = remote?.userResponse ?? "";
-            const merged = mergedWords(userResponse, base, theirs);
-            if (merged !== theirs) {
-              yield* api.mutation(
-                "reflections:saveResponse",
-                { reflectionId, userResponse: merged },
-                Schema.Unknown,
+            yield* flushAccountWrites(api);
+            const outcome = yield* Effect.gen(function* () {
+              const remote = yield* api.query(
+                "reflections:getByArticle",
+                { articleId },
+                Schema.NullOr(ReflectionDoc),
               );
+              const theirs = remote?.userResponse ?? "";
+              const merged = mergedWords(userResponse, base, theirs);
+              if (merged !== theirs) {
+                yield* api.mutation(
+                  "reflections:saveResponse",
+                  { reflectionId, userResponse: merged },
+                  Schema.Unknown,
+                );
+              }
+              return Message.ResponseSaved({ userResponse: merged });
+            }).pipe(
+              Effect.match({
+                onSuccess: (message) => ({ _tag: "Done" as const, message }),
+                onFailure: (error) => ({ _tag: "Failed" as const, error }),
+              }),
+            );
+            if (outcome._tag === "Done") return outcome.message;
+            if (outcome.error.reason === "offline") {
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "Reflection",
+                  id: `reflection:${reflectionId}`,
+                  articleId,
+                  reflectionId,
+                  userResponse,
+                  base,
+                },
+              ]);
+              if (queued) return Message.ResponseSaved({ userResponse });
             }
-            return Message.ResponseSaved({ userResponse: merged });
-          }).pipe(
-            Effect.catch(({ message }) =>
-              Effect.succeed(Message.ResponseFailed({ message })),
-            ),
-          ),
+            return Message.ResponseFailed({ message: outcome.error.message });
+          }),
     ),
   );
 }
@@ -227,49 +252,69 @@ class SaveImpression extends Command.Service<SaveImpression>()(
       (api) =>
         ({ articleId, mine, base }) =>
           Effect.gen(function* () {
-            const remote = yield* api.query(
-              "impressions:getByArticle",
-              { articleId },
-              Schema.NullOr(ImpressionDoc),
-            );
-            const theirs = {
-              rating: remote?.rating ?? null,
-              tags: remote?.tags ?? [],
-              note: remote?.note ?? "",
-            };
-            const added = mine.tags.filter((tag) => !base.tags.includes(tag));
-            const removed = base.tags.filter((tag) => !mine.tags.includes(tag));
-            const rated = mine.rating !== base.rating;
-            const tagged = added.length > 0 || removed.length > 0;
-            const impression = {
-              rating: rated ? mine.rating : theirs.rating,
-              tags: [
-                ...theirs.tags.filter(
-                  (tag) => !removed.includes(tag) && !added.includes(tag),
-                ),
-                ...added,
-              ],
-              note: mergedWords(mine.note, base.note, theirs.note),
-            };
-            const noted = impression.note.trim() !== theirs.note.trim();
-            if (rated || tagged || noted) {
-              yield* api.mutation(
-                "impressions:save",
-                {
-                  articleId,
-                  ...(rated ? { rating: impression.rating } : {}),
-                  ...(tagged ? { tags: impression.tags } : {}),
-                  ...(noted ? { note: impression.note } : {}),
-                },
-                Schema.Unknown,
+            yield* flushAccountWrites(api);
+            const outcome = yield* Effect.gen(function* () {
+              const remote = yield* api.query(
+                "impressions:getByArticle",
+                { articleId },
+                Schema.NullOr(ImpressionDoc),
               );
+              const theirs = {
+                rating: remote?.rating ?? null,
+                tags: remote?.tags ?? [],
+                note: remote?.note ?? "",
+              };
+              const added = mine.tags.filter((tag) => !base.tags.includes(tag));
+              const removed = base.tags.filter(
+                (tag) => !mine.tags.includes(tag),
+              );
+              const rated = mine.rating !== base.rating;
+              const tagged = added.length > 0 || removed.length > 0;
+              const impression = {
+                rating: rated ? mine.rating : theirs.rating,
+                tags: [
+                  ...theirs.tags.filter(
+                    (tag) => !removed.includes(tag) && !added.includes(tag),
+                  ),
+                  ...added,
+                ],
+                note: mergedWords(mine.note, base.note, theirs.note),
+              };
+              const noted = impression.note.trim() !== theirs.note.trim();
+              if (rated || tagged || noted) {
+                yield* api.mutation(
+                  "impressions:save",
+                  {
+                    articleId,
+                    ...(rated ? { rating: impression.rating } : {}),
+                    ...(tagged ? { tags: impression.tags } : {}),
+                    ...(noted ? { note: impression.note } : {}),
+                  },
+                  Schema.Unknown,
+                );
+              }
+              return Message.ImpressionSaved({ impression });
+            }).pipe(
+              Effect.match({
+                onSuccess: (message) => ({ _tag: "Done" as const, message }),
+                onFailure: (error) => ({ _tag: "Failed" as const, error }),
+              }),
+            );
+            if (outcome._tag === "Done") return outcome.message;
+            if (outcome.error.reason === "offline") {
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "Impression",
+                  id: `impression:${articleId}`,
+                  articleId,
+                  mine,
+                  base,
+                },
+              ]);
+              if (queued) return Message.ImpressionSaved({ impression: mine });
             }
-            return Message.ImpressionSaved({ impression });
-          }).pipe(
-            Effect.catch(({ message }) =>
-              Effect.succeed(Message.ImpressionFailed({ message })),
-            ),
-          ),
+            return Message.ImpressionFailed({ message: outcome.error.message });
+          }),
     ),
   );
 }
@@ -293,31 +338,52 @@ class ToggleArticleFinished extends Command.Service<ToggleArticleFinished>()(
       AccountApi,
       (api) =>
         ({ articleId, finishedAt }) =>
-          finishedAt === null
-            ? api
-                .mutation("articles:archive", { articleId }, ArchiveResult)
-                .pipe(
-                  Effect.match({
-                    onSuccess: (result) =>
-                      Message.FinishUpdated({ finishedAt: result.finishedAt }),
-                    onFailure: ({ message }) =>
-                      Message.FinishFailed({ message }),
-                  }),
-                )
-            : api
-                .mutation(
-                  "articles:restore",
-                  { articleId, expectedFinishedAt: finishedAt },
-                  Schema.Unknown,
-                )
-                .pipe(
-                  Effect.match({
-                    onSuccess: () =>
-                      Message.FinishUpdated({ finishedAt: null }),
-                    onFailure: ({ message }) =>
-                      Message.FinishFailed({ message }),
-                  }),
-                ),
+          Effect.gen(function* () {
+            yield* flushAccountWrites(api);
+            const outcome = yield* (
+              finishedAt === null
+                ? api
+                    .mutation("articles:archive", { articleId }, ArchiveResult)
+                    .pipe(Effect.map((result) => result.finishedAt))
+                : api
+                    .mutation(
+                      "articles:restore",
+                      { articleId, expectedFinishedAt: finishedAt },
+                      Schema.Unknown,
+                    )
+                    .pipe(Effect.as<number | null>(null))
+            ).pipe(
+              Effect.match({
+                onSuccess: (value) => ({ _tag: "Done" as const, value }),
+                onFailure: (error) => ({ _tag: "Failed" as const, error }),
+              }),
+            );
+            if (outcome._tag === "Done") {
+              return Message.FinishUpdated({ finishedAt: outcome.value });
+            }
+            if (outcome.error.reason === "offline") {
+              const operation: QueuedOperation = {
+                _tag: "Lifecycle",
+                id: `finish:${articleId}:article`,
+                articleId,
+                unitIndex: null,
+                path:
+                  finishedAt === null ? "articles:archive" : "articles:restore",
+                args:
+                  finishedAt === null
+                    ? { articleId }
+                    : { articleId, expectedFinishedAt: finishedAt },
+                finished: finishedAt === null,
+              };
+              const queued = yield* enqueueOperations(api, [operation]);
+              if (queued) {
+                return Message.FinishUpdated({
+                  finishedAt: finishedAt === null ? Date.now() : null,
+                });
+              }
+            }
+            return Message.FinishFailed({ message: outcome.error.message });
+          }),
     ),
   );
 }

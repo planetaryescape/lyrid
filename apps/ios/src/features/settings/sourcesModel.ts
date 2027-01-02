@@ -51,6 +51,7 @@ export const ReadwiseStatus = Schema.Struct({
 
 export const SourcesSnapshot = Schema.Struct({
   account: Schema.NullOr(Schema.String),
+  origin: Schema.String,
   feeds: Schema.Array(FeedSubscription),
   check: Schema.NullOr(FeedCheck),
   suggestions: Schema.Array(FeedSuggestion),
@@ -63,6 +64,13 @@ export const AddOutcome = Schema.Struct({
   url: Schema.String,
   message: Schema.optionalKey(Schema.String),
 });
+export type AddOutcome = typeof AddOutcome.Type;
+
+export const FeedEntry = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+});
+export type FeedEntry = typeof FeedEntry.Type;
 
 export const RemovalChoice = Schema.Literals(["keep", "unread", "all"]);
 
@@ -147,6 +155,17 @@ export const Message = UiSchema.TaggedEnum({
   AskDisconnectReadwise: {},
   DisconnectAnswered: answer,
   OpenApps: {},
+  OpenOpmlImport: {},
+  OpmlTextChanged: { value: Schema.String },
+  ImportOpml: {},
+  OpmlResult: {
+    account: Schema.NullOr(Schema.String),
+    outcomes: Schema.Array(AddOutcome),
+    message: Schema.NullOr(Schema.String),
+    snapshot: Schema.NullOr(SourcesSnapshot),
+  },
+  OpenOpmlDetails: {},
+  OpenReadingList: { url: Schema.String },
   RetryTokens: {},
   TokensLoaded: {
     account: Schema.NullOr(Schema.String),
@@ -194,6 +213,12 @@ export const SourcesModel = Schema.Struct({
   removeProblem: Schema.NullOr(Schema.String),
   readwiseToken: Schema.Redacted(Schema.String),
   apps: Schema.Boolean,
+  opmlOpen: Schema.Boolean,
+  opmlDetails: Schema.Boolean,
+  opmlText: Schema.String,
+  opmlProblem: Schema.NullOr(Schema.String),
+  opmlEntries: Schema.Array(FeedEntry),
+  opmlOutcomes: Schema.Array(AddOutcome),
   tokens: Schema.NullOr(Schema.Array(AppToken)),
   tokensFailure: Schema.NullOr(Schema.String),
   tokenName: Schema.String,
@@ -229,6 +254,12 @@ export const emptyAccount: Omit<
   removeProblem: null,
   readwiseToken: Redacted.make(""),
   apps: false,
+  opmlOpen: false,
+  opmlDetails: false,
+  opmlText: "",
+  opmlProblem: null,
+  opmlEntries: [],
+  opmlOutcomes: [],
   tokens: null,
   tokensFailure: null,
   tokenName: "",

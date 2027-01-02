@@ -2,7 +2,14 @@ import { Native } from "@effect/ui-native";
 import { Effect, Layer, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { AccountApi } from "../account/AccountApi";
+import {
+  ACCOUNT_VOICE_ID,
+  accountNarrationRequest,
+  prepareAccountNarration,
+} from "./AccountNarration";
 import { articleParagraphs } from "./ArticleParagraphs";
+
+export { ACCOUNT_VOICE_ID };
 
 export const Playback = Schema.Struct({
   revision: Schema.Finite,
@@ -12,6 +19,11 @@ export const Playback = Schema.Struct({
   rate: Schema.Finite,
   voice: Schema.String,
   problem: Schema.String,
+  preparing: Schema.optionalKey(Schema.Boolean),
+  fromAccount: Schema.optionalKey(Schema.Boolean),
+  spokenLocation: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  spokenLength: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  progress: Schema.optionalKey(Schema.Finite),
 });
 
 export const Voice = Schema.Struct({
@@ -137,15 +149,29 @@ export class OpenListening extends Command.Service<OpenListening>()(
             article?.contentHtml ?? "",
           );
           const title = article?.title ?? "";
+          const account = yield* prepareAccountNarration(api);
           const playback = yield* speech.send({
             action: "load",
             articleId,
             title,
             source: article?.author ?? "",
             paragraphs,
+            ...(account === null
+              ? {}
+              : { account: accountNarrationRequest(account) }),
           });
           const voices = yield* speech.voices;
-          return ListenResult.Opened({ title, paragraphs, voices, playback });
+          const listed =
+            account === null ||
+            voices.some((voice) => voice.id === ACCOUNT_VOICE_ID)
+              ? voices
+              : [...voices, account.entry];
+          return ListenResult.Opened({
+            title,
+            paragraphs,
+            voices: listed,
+            playback,
+          });
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(

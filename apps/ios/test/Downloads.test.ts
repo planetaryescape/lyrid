@@ -19,7 +19,11 @@ import { OfflineReaderStore } from "../src/auth/NativeOfflineReaderStore";
 import { SelectedServerStore } from "../src/discovery/NativeSelectedServerStore";
 import { PersistedServerOrigin } from "../src/discovery/PersistedServerOrigin";
 import { ServerOrigin } from "../src/discovery/ServerOrigin";
-import { Downloads, DownloadsLive } from "../src/downloads/Downloads";
+import {
+  Downloads,
+  DownloadsLive,
+  type DownloadStatus,
+} from "../src/downloads/Downloads";
 import {
   type LibraryStoreSnapshot,
   LibraryPersistence,
@@ -36,10 +40,31 @@ import { StoryId } from "../src/story/SwiftPrimitives";
 const FIRST_SERVER = "https://one.example.test";
 const SECOND_SERVER = "https://two.example.test";
 
-function makeDevice() {
+interface Piece {
+  lines?: ReadonlyArray<string>;
+  units?: Readonly<Record<string, ReadonlyArray<string>>>;
+  licensed?: boolean;
+}
+
+type QueryArgs = Readonly<Record<string, unknown>>;
+
+const argNumber = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const argText = (value: unknown) => {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+};
+
+function makeDevice(options: { readonly automatic?: boolean } = {}) {
   const rows = new Map<string, PersistedStoryRow>();
   let revision = 0;
   let migrated = false;
+  const stored: Record<string, unknown> =
+    options.automatic === true ? {} : { offlineDownloads: false };
   const device = {
     origin: FIRST_SERVER,
     reader: "reader-a" as string | null,
@@ -47,6 +72,14 @@ function makeDevice() {
     failFetch: false,
     failCommit: false,
     afterFetch: () => {},
+    pieces: new Map<string, Piece>(),
+    manifest: [] as Array<Record<string, unknown>>,
+    calls: [] as Array<{ readonly path: string; readonly args: QueryArgs }>,
+    failQuery: null as
+      | ((path: string, args: QueryArgs) => AccountApiError | null)
+      | null,
+    pageSize: 25,
+    stored,
   };
 
   const persistence = Layer.succeed(LibraryPersistence, {
@@ -69,24 +102,119 @@ function makeDevice() {
       }),
   });
 
+  const bootstrap = (args: QueryArgs): unknown => {
+    const articleId =
+      typeof args.articleId === "string" ? args.articleId : null;
+    if (articleId === null) return null;
+    if (device.pieces.size === 0)
+      return {
+        article: { title: "Ferry", contentHtml: "<p>Across the water.</p>" },
+        isBook: false,
+        unitIndex: null,
+        unitTitle: null,
+      };
+    const piece = device.pieces.get(articleId);
+    if (piece === undefined) return null;
+    const bible = piece.licensed ? { displayVersionId: 111 } : undefined;
+    if (piece.units !== undefined) {
+      const unit = argNumber(args.unitIndex);
+      if (unit === null)
+        return {
+          article: { _id: articleId, title: `Title ${articleId}`, content: "" },
+          isBook: true,
+          unitIndex: null,
+          unitTitle: null,
+        };
+      const lines = piece.units[String(unit)];
+      if (lines === undefined) return null;
+      return {
+        article: {
+          _id: articleId,
+          title: `Title ${articleId}`,
+          content: lines.join("\n\n"),
+          ...(bible === undefined ? {} : { bible }),
+        },
+        isBook: true,
+        unitIndex: unit,
+        unitTitle: `Part ${unit}`,
+      };
+    }
+    return {
+      article: {
+        _id: articleId,
+        title: `Title ${articleId}`,
+        content: (piece.lines ?? ["One", "Two", "Three"]).join("\n\n"),
+        ...(bible === undefined ? {} : { bible }),
+      },
+      isBook: false,
+      unitIndex: null,
+      unitTitle: null,
+    };
+  };
+
+  const answer = (path: string, args: QueryArgs): unknown => {
+    if (path === "offlineSync:manifest") {
+      const raw = args.paginationOpts;
+      const cursor =
+        typeof raw === "object" &&
+        raw !== null &&
+        "cursor" in raw &&
+        typeof raw.cursor === "string"
+          ? raw.cursor
+          : null;
+      const requested =
+        typeof raw === "object" &&
+        raw !== null &&
+        "numItems" in raw &&
+        argNumber(raw.numItems) !== null
+          ? Math.min(
+              device.pageSize,
+              argNumber(raw.numItems) ?? device.pageSize,
+            )
+          : device.pageSize;
+      const start = cursor === null ? 0 : Number(cursor);
+      const end = Math.min(device.manifest.length, start + requested);
+      return {
+        page: device.manifest.slice(start, end),
+        isDone: end === device.manifest.length,
+        continueCursor: String(end),
+      };
+    }
+    if (path === "offlineSync:articleBundle") {
+      const articleId =
+        typeof args.articleId === "string" ? args.articleId : null;
+      const piece =
+        articleId === null ? undefined : device.pieces.get(articleId);
+      if (piece?.units === undefined) return null;
+      const entries = Object.entries(piece.units);
+      return {
+        article: { bookUnitCount: entries.length },
+        unitRevisions: entries.map(([unitIndex, lines]) => ({
+          unitIndex: Number(unitIndex),
+          revision: lines.length,
+        })),
+      };
+    }
+    if (path === "readerBootstrap:get") return bootstrap(args);
+    return null;
+  };
+
   const api = Layer.succeed(AccountApi, {
     start: Effect.succeed("offline" as const),
     account: Effect.succeed(null),
     signOut: Effect.die("Unexpected sign out"),
     origin: Effect.die("Unexpected origin request"),
-    query: (_path, _args, result) =>
+    query: (path, args, result) =>
       Effect.suspend(() => {
+        device.calls.push({ path, args: { ...args } });
         if (device.failFetch)
           return Effect.fail(
             new AccountApiError({ reason: "offline", message: "No network." }),
           );
+        const failure = device.failQuery?.(path, args) ?? null;
+        if (failure !== null) return Effect.fail(failure);
         device.afterFetch();
-        const reply: unknown = {
-          article: { title: "Ferry", contentHtml: "<p>Across the water.</p>" },
-          isBook: false,
-          unitIndex: null,
-          unitTitle: null,
-        };
+        const reply = answer(path, args);
         return Schema.decodeUnknownEffect(result)(reply).pipe(Effect.orDie);
       }),
     mutation: () => Effect.die("Unexpected mutation"),
@@ -149,7 +277,6 @@ function makeDevice() {
     ),
   );
 
-  const stored: Record<string, unknown> = {};
   const native = Layer.effect(
     Native.Device,
     Effect.map(Native.Device, (base): Native.Device =>
@@ -223,6 +350,53 @@ const titles = Effect.gen(function* () {
     ? shelf.items.map((item) => item.title)
     : shelf._tag;
 });
+
+const articleEntry = (
+  id: string,
+  version: string,
+  extra: Readonly<Record<string, unknown>> = {},
+) => ({
+  _id: id,
+  isBook: false,
+  contentVersion: version,
+  ...extra,
+});
+
+const bookEntry = (
+  id: string,
+  version: string,
+  unitCount: number,
+  extra: Readonly<Record<string, unknown>> = {},
+) => ({
+  _id: id,
+  isBook: true,
+  bookUnitCount: unitCount,
+  contentVersion: version,
+  ...extra,
+});
+
+const waitForStatus = (
+  downloads: typeof Downloads.Service,
+  ready: (status: DownloadStatus) => boolean,
+) =>
+  Effect.gen(function* () {
+    for (let index = 0; index < 400; index += 1) {
+      yield* Effect.yieldNow;
+      const status = yield* downloads.status;
+      if (ready(status)) return status;
+    }
+    return yield* downloads.status;
+  });
+
+const downloadedIds = (downloads: typeof Downloads.Service) =>
+  Effect.map(downloads.listing, (listing) =>
+    listing._tag === "Ready"
+      ? listing.items
+          .filter((item) => item.parts.length > 0)
+          .map((item) => item.articleId)
+          .sort()
+      : [],
+  );
 
 describe("Downloads", () => {
   it.effect("forgets one account and keeps the others and the guest", () => {
@@ -424,6 +598,236 @@ describe("Downloads", () => {
 
       device.reader = "reader-b";
       expect(yield* downloads.drafts("ferry")).toEqual({});
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "keeps unread items automatically in order and refreshes changed copies",
+    () => {
+      const { device, layer } = makeDevice({ automatic: true });
+      device.pageSize = 2;
+      device.pieces.set("a1", { lines: ["One", "Two"] });
+      device.pieces.set("a2", { lines: ["Alpha"] });
+      device.pieces.set("b", { units: { "0": ["B0"], "1": ["B1"] } });
+      device.manifest = [
+        articleEntry("a1", "av1", {
+          resume: { percent: 50, paragraphIndex: 1 },
+        }),
+        articleEntry("a2", "av1"),
+        bookEntry("b", "bv1", 2, { bookProgress: { unit: 0, scroll: 10 } }),
+      ];
+      return Effect.gen(function* () {
+        const downloads = yield* Downloads;
+        const status = yield* waitForStatus(
+          downloads,
+          (value) => !value.syncing && value.kept === 3 && value.total === 3,
+        );
+        expect(status.enabled).toBe(true);
+        expect(status.books).toBe(1);
+        expect(status.summary).toBe(
+          "3 unread items are on this device, including 1 book.",
+        );
+        expect(status.problem).toBeNull();
+        expect(
+          device.calls.filter((call) => call.path === "offlineSync:manifest")
+            .length,
+        ).toBe(2);
+        const listing = yield* downloads.listing;
+        if (listing._tag !== "Ready") return;
+        expect(new Set(listing.items.map((item) => item.title))).toEqual(
+          new Set(["Title a1", "Title a2", "Title b"]),
+        );
+        const book = listing.items.find((item) => item.articleId === "b");
+        expect(book?.parts.map((part) => part.unitIndex)).toEqual([0, 1]);
+
+        device.calls.length = 0;
+        device.pieces.set("a1", { lines: ["New", "start", "here"] });
+        device.pieces.set("b", {
+          units: { "0": ["B0"], "1": ["B1", "extra"] },
+        });
+        device.manifest = [
+          articleEntry("a1", "av2", {
+            resume: { percent: 50, paragraphIndex: 1 },
+          }),
+          articleEntry("a2", "av1"),
+          bookEntry("b", "bv2", 2, { bookProgress: { unit: 0, scroll: 10 } }),
+        ];
+        yield* downloads.sync(true);
+        const fetched = device.calls
+          .filter((call) => call.path === "readerBootstrap:get")
+          .map(
+            (call) =>
+              `${argText(call.args.articleId)}:${argText(call.args.unitIndex)}`,
+          );
+        expect(fetched.sort()).toEqual(["a1:", "b:1"]);
+        const a1 = yield* downloads.read("a1", null);
+        expect(a1._tag === "Copy" && a1.copy.paragraphs).toEqual([
+          "New",
+          "start",
+          "here",
+        ]);
+        const b1 = yield* downloads.read("b", 1);
+        expect(b1._tag === "Copy" && b1.copy.paragraphs).toEqual([
+          "B1",
+          "extra",
+        ]);
+
+        device.calls.length = 0;
+        yield* downloads.sync(false);
+        expect(device.calls).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "keeps manual copies and unsent words when automatic retention is turned off",
+    () => {
+      const { device, layer } = makeDevice({ automatic: false });
+      device.pieces.set("own", { lines: ["Mine"] });
+      device.pieces.set("a1", { lines: ["Auto one"] });
+      device.pieces.set("a2", { lines: ["Auto two"] });
+      device.manifest = [articleEntry("a1", "av1"), articleEntry("a2", "av1")];
+      return Effect.gen(function* () {
+        const downloads = yield* Downloads;
+        yield* downloads.keep("own");
+        yield* downloads.turn(true);
+        expect(yield* downloadedIds(downloads)).toEqual(["a1", "a2", "own"]);
+        yield* downloads.keepDraft(
+          { articleId: "a1", unitIndex: null, paragraphIndex: 0 },
+          "Mine",
+        );
+        yield* downloads.turn(false);
+        expect(device.stored.offlineDownloads).toBe(false);
+        expect(yield* downloadedIds(downloads)).toEqual(["a1", "own"]);
+        expect(yield* downloads.drafts("a1")).toEqual({
+          "0:0": { words: "Mine", clientKey: "" },
+        });
+        const off = yield* downloads.status;
+        expect(off.enabled).toBe(false);
+        expect(off.summary).toBe(
+          "Downloads are off. New articles and books aren’t kept here.",
+        );
+
+        yield* downloads.turn(true);
+        expect(yield* downloadedIds(downloads)).toEqual(["a1", "a2", "own"]);
+        expect(yield* downloads.drafts("a1")).toEqual({
+          "0:0": { words: "Mine", clientKey: "" },
+        });
+        const on = yield* downloads.status;
+        expect(on.enabled).toBe(true);
+        expect(on.kept).toBe(2);
+        expect(on.total).toBe(2);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("reports status and retries after a connection failure", () => {
+    const { device, layer } = makeDevice({ automatic: true });
+    device.pieces.set("a1", { lines: ["One"] });
+    device.manifest = [articleEntry("a1", "av1")];
+    let failures = 1;
+    device.failQuery = (path) =>
+      path === "offlineSync:manifest" && failures-- > 0
+        ? new AccountApiError({ reason: "offline", message: "No network." })
+        : null;
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      const failing = yield* waitForStatus(
+        downloads,
+        (value) => !value.syncing && value.problem !== null,
+      );
+      expect(failing.problem).toBe(
+        "Your library didn’t finish downloading. Lyrid tries again soon.",
+      );
+      expect(failing.online).toBe(false);
+      expect(failing.activity).toBe("Waiting for a connection.");
+      expect(failing.kept).toBe(0);
+      const before = device.calls.filter(
+        (call) => call.path === "offlineSync:manifest",
+      ).length;
+      yield* TestClock.adjust("30 seconds");
+      const settled = yield* waitForStatus(
+        downloads,
+        (value) =>
+          !value.syncing &&
+          device.calls.filter((call) => call.path === "offlineSync:manifest")
+            .length > before,
+      );
+      expect(settled.problem).toBeNull();
+      expect(settled.kept).toBe(1);
+      expect(settled.summary).toBe("1 unread item is on this device.");
+      expect(settled.syncedAt).not.toBeNull();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps automatic records and copies isolated per account", () => {
+    const { device, layer } = makeDevice({ automatic: true });
+    device.pieces.set("a1", { lines: ["Reader A"] });
+    device.manifest = [articleEntry("a1", "av1")];
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      yield* waitForStatus(
+        downloads,
+        (value) => !value.syncing && value.kept === 1,
+      );
+      const aKey = Option.getOrThrow(yield* downloads.owner);
+      device.reader = "reader-b";
+      device.pieces.set("a1", { lines: ["Reader B"] });
+      expect(yield* downloadedIds(downloads)).toEqual([]);
+      expect((yield* downloads.status).kept).toBe(0);
+
+      yield* downloads.sync(true);
+      const bKey = Option.getOrThrow(yield* downloads.owner);
+      expect(bKey).not.toBe(aKey);
+      const bCopy = yield* downloads.read("a1", null);
+      expect(bCopy._tag === "Copy" && bCopy.copy.paragraphs).toEqual([
+        "Reader B",
+      ]);
+      expect(device.stored[`offlineLibrary-${aKey}`]).toEqual(
+        expect.any(String),
+      );
+      expect(device.stored[`offlineLibrary-${bKey}`]).toEqual(
+        expect.any(String),
+      );
+
+      device.reader = "reader-a";
+      const aCopy = yield* downloads.read("a1", null);
+      expect(aCopy._tag === "Copy" && aCopy.copy.paragraphs).toEqual([
+        "Reader A",
+      ]);
+      expect((yield* downloads.status).summary).toBe(
+        "1 unread item is on this device.",
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("clear removes downloaded text but keeps unsent words", () => {
+    const { device, layer } = makeDevice({ automatic: true });
+    device.pieces.set("a1", { lines: ["One"] });
+    device.pieces.set("a2", { lines: ["Two"] });
+    device.manifest = [articleEntry("a1", "av1"), articleEntry("a2", "av1")];
+    return Effect.gen(function* () {
+      const downloads = yield* Downloads;
+      yield* waitForStatus(
+        downloads,
+        (value) => !value.syncing && value.kept === 2,
+      );
+      yield* downloads.keepDraft(
+        { articleId: "a1", unitIndex: null, paragraphIndex: 0 },
+        "Mine",
+      );
+      yield* downloads.clear;
+      expect(yield* downloadedIds(downloads)).toEqual(["a1"]);
+      expect(yield* downloads.drafts("a1")).toEqual({
+        "0:0": { words: "Mine", clientKey: "" },
+      });
+      expect((yield* downloads.status).kept).toBe(0);
+
+      yield* downloads.sync(true);
+      expect(yield* downloadedIds(downloads)).toEqual(["a1", "a2"]);
+      expect(yield* downloads.drafts("a1")).toEqual({
+        "0:0": { words: "Mine", clientKey: "" },
+      });
     }).pipe(Effect.provide(layer));
   });
 });

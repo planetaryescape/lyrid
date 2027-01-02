@@ -17,6 +17,7 @@ import { NativeLibraryStoreLive } from "./library/NativeLibraryStore";
 import { ReadingLibraryLive } from "./library/ReadingLibrary";
 import { SaveGuestText } from "./intake/AddTextCommand";
 import { NativeGuestTextPreparationLive } from "./intake/NativeGuestTextPreparation";
+import { ShareInboxLive } from "./intake/ShareInbox";
 import { GuestLibraryCommandsLive } from "./reader/GuestLibraryCommand";
 import { GuestReaderCommandsLive } from "./reader/GuestReaderCommand";
 import { CheckServer, SelectServer } from "./app/ServerSelection";
@@ -74,6 +75,7 @@ NativeApp.register(
       Layer.mergeAll(
         AppState.layerVisibility,
         telemetryLayer,
+        ShareInboxLive,
         CheckServer.layer.pipe(Layer.provide(discoveryLayer)),
         accountSessionLayer,
         downloadsLayer,

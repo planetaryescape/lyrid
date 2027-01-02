@@ -3,14 +3,16 @@ import { Alert, Button, VirtualList } from "@effect/ui-native/kit";
 import {
   Effect,
   Layer,
+  Option,
   Result,
   Schema,
   Stream,
   Struct,
   SubscriptionRef,
 } from "effect";
-import { Command, Component, Router, Subscription } from "effect/ui";
+import { Command, Component, Renderer, Router, Subscription } from "effect/ui";
 import { AccountStatus } from "../../account/AccountApi";
+import { glanceFromArticle, PublishGlance } from "../../app/Glance";
 import { AppRoute, passageSearch } from "../../app/Routes";
 import {
   DEFAULT_READING_APPEARANCE,
@@ -74,6 +76,13 @@ import {
 } from "./ArticlePlace";
 import { blockRow } from "./ArticleRows";
 import { passageSheet } from "./ArticleSheet";
+import { ReadingMeter } from "./reading/ReadingMeter";
+import {
+  readerKeyCapture,
+  readerKeysRef,
+  readerShortcut,
+  readerShortcutsPanel,
+} from "./ReaderShortcuts";
 import { uuid } from "./ArticleSource";
 import {
   highlightColorLabel,
@@ -86,6 +95,17 @@ const IDLE_LIMIT_MS = 60_000;
 
 const FadeArrival = Command.make("ArticleScreen.fadeArrival", {}, () =>
   Effect.sleep("2 seconds").pipe(Effect.as(Message.ArrivalFaded())),
+);
+
+const FocusKeys = Command.make("ArticleScreen.focusKeys", {}, () =>
+  Effect.flatMap(
+    Renderer.Refs.use((refs) => refs.lookup(readerKeysRef)),
+    (node) =>
+      Native.Host.useSync((host) => {
+        if (Option.isSome(node)) host.focus(node.value);
+        return Component.noop;
+      }),
+  ),
 );
 
 const ActiveSelection = Schema.Struct({
@@ -112,8 +132,14 @@ const Model = Schema.Struct({
   moved: Schema.Boolean,
   activeMs: Schema.Finite,
   movedAt: Schema.Finite,
+  activityAt: Schema.Finite,
+  scrolling: Schema.Boolean,
+  visibleFirst: Schema.Finite,
+  visibleLast: Schema.Finite,
+  departures: Schema.Finite,
   unsaved: Schema.Boolean,
   selection: Schema.NullOr(ActiveSelection),
+  anchor: Schema.NullOr(ActiveSelection),
   selectionClear: Schema.Finite,
   passageText: Schema.NullOr(Schema.String),
   open: Schema.NullOr(Schema.Finite),
@@ -163,8 +189,14 @@ const fresh = {
   moved: false,
   activeMs: 0,
   movedAt: 0,
+  activityAt: 0,
+  scrolling: false,
+  visibleFirst: 0,
+  visibleLast: 0,
+  departures: 0,
   unsaved: false,
   selection: null,
+  anchor: null,
   selectionClear: 0,
   passageText: null,
   open: null,
@@ -228,12 +260,154 @@ const selectionExcerpt = (
   return block.text.slice(selection.start, selection.start + selection.length);
 };
 
+type PassageSlice = {
+  readonly block: TextBlock;
+  readonly start: number;
+  readonly length: number;
+  readonly text: string;
+  readonly occurrence: number;
+};
+
+type PassageSpanSelection = {
+  readonly anchor: ActiveSelection | null;
+  readonly blocks: ReadonlyArray<TextBlock>;
+  readonly passages: ReadonlyArray<PassageSlice>;
+  readonly excerpt: string;
+};
+
+const selectionSpan = (
+  article: LoadedArticle,
+  anchor: ActiveSelection | null,
+  selection: ActiveSelection,
+): PassageSpanSelection | undefined => {
+  const blocks = textBlocks(article);
+  const single = selectionExcerpt(article, selection);
+  if (single === undefined) return undefined;
+  if (anchor === null) {
+    const block = blocks.find(
+      (item) => item.index === selection.paragraphIndex,
+    );
+    if (block === undefined) return undefined;
+    return {
+      anchor: null,
+      blocks: [block],
+      passages: [
+        {
+          block,
+          start: selection.start,
+          length: selection.length,
+          text: single,
+          occurrence: occurrenceAt(block.text, single, selection.start),
+        },
+      ],
+      excerpt: single,
+    };
+  }
+  const anchorExcerpt = selectionExcerpt(article, anchor);
+  if (anchorExcerpt === undefined) return undefined;
+  const anchorAt = blocks.findIndex(
+    (item) => item.index === anchor.paragraphIndex,
+  );
+  const selectionAt = blocks.findIndex(
+    (item) => item.index === selection.paragraphIndex,
+  );
+  if (anchorAt < 0 || selectionAt < 0) return undefined;
+  if (anchorAt === selectionAt) {
+    const block = blocks[anchorAt];
+    if (block === undefined) return undefined;
+    const start = Math.min(anchor.start, selection.start);
+    const end = Math.max(
+      anchor.start + anchor.length,
+      selection.start + selection.length,
+    );
+    const length = end - start;
+    if (!isValidUtf16Range(block.text, start, length)) return undefined;
+    const excerpt = block.text.slice(start, end);
+    return {
+      anchor,
+      blocks: [block],
+      passages: [
+        {
+          block,
+          start,
+          length,
+          text: excerpt,
+          occurrence: occurrenceAt(block.text, excerpt, start),
+        },
+      ],
+      excerpt,
+    };
+  }
+  const first = anchorAt < selectionAt ? anchor : selection;
+  const last = anchorAt < selectionAt ? selection : anchor;
+  const firstAt = Math.min(anchorAt, selectionAt);
+  const lastAt = Math.max(anchorAt, selectionAt);
+  const passages: Array<PassageSlice> = [];
+  const excerpts: Array<string> = [];
+  for (let at = firstAt; at <= lastAt; at += 1) {
+    const block = blocks[at];
+    if (block === undefined) return undefined;
+    const start = at === firstAt ? first.start : 0;
+    const end = at === lastAt ? last.start + last.length : block.text.length;
+    const length = end - start;
+    if (!isValidUtf16Range(block.text, start, length)) return undefined;
+    const excerpt = block.text.slice(start, end);
+    excerpts.push(excerpt);
+    if (length > 0) {
+      passages.push({
+        block,
+        start,
+        length,
+        text: excerpt,
+        occurrence: occurrenceAt(block.text, excerpt, start),
+      });
+    }
+  }
+  if (passages.length === 0) return undefined;
+  return {
+    anchor,
+    blocks: blocks.slice(firstAt, lastAt + 1),
+    passages,
+    excerpt: excerpts.join("\n"),
+  };
+};
+
+const blockAtLine = (article: LoadedArticle, line: number) => {
+  const blocks = textBlocks(article);
+  return (
+    blocks.find((block) => block.index === line) ??
+    blocks.find((block) => block.index >= line) ??
+    blocks[0]
+  );
+};
+
+const visibleParagraphPositions = (
+  article: LoadedArticle,
+  first: number,
+  last: number,
+): ReadonlyArray<number> => {
+  const blocks = textBlocks(article);
+  if (blocks.length === 0) return [];
+  const positions: Array<number> = [];
+  for (
+    let row = Math.max(1, first);
+    row <= Math.min(article.blocks.length, last);
+    row += 1
+  ) {
+    const block = article.blocks[row - 1];
+    if (block?.kind === "text") {
+      const position = blocks.findIndex((item) => item.index === block.index);
+      if (position >= 0 && !positions.includes(position)) {
+        positions.push(position);
+      }
+    }
+  }
+  return positions.length === 0 ? [0] : positions;
+};
+
 const draftKey = (model: Model) =>
   `${model.article?.unitIndex ?? 0}:${model.open}`;
 
-const OFFLINE_HIGHLIGHT = "You are offline. Highlights need a connection.";
-const OFFLINE_NOTE =
-  "You are offline. Notes need a connection. Your words stay here.";
 const DRAFT_NOT_KEPT =
   "Your words could not be saved on this device. Copy them before you leave.";
 
@@ -284,6 +458,33 @@ function changeCommand(articleId: string, model: Model, next: Change) {
   });
 }
 
+const askPassageCommand = (
+  articleId: string,
+  model: Model,
+  block: TextBlock,
+  selection: string,
+  mode: "explain" | "simplify" | "define" | "ask",
+  question: string | null,
+) => {
+  const article = model.article;
+  if (article === null) return undefined;
+  return AskPassage.make({
+    key: `${article.unitIndex ?? 0}:${block.index}`,
+    articleId,
+    title: article.title,
+    unitIndex: article.unitIndex,
+    paragraphs: textBlocks(article).map((part) => part.text),
+    paragraphIndex: block.index,
+    selection,
+    mode,
+    question,
+    length: model.appearance.length,
+    level: model.appearance.level,
+    depth: model.appearance.depth,
+    web: model.appearance.web,
+  });
+};
+
 const saving = { busy: true, problem: null };
 
 const confirmBookArchive = () =>
@@ -309,24 +510,72 @@ function finishedAfter(action: string, finished: boolean): boolean {
 function articleSelectionBar(
   h: Native.H<Message>,
   article: LoadedArticle,
+  anchor: ActiveSelection | null,
   selection: ActiveSelection | null,
   busy: boolean,
 ) {
-  if (selection === null) return false;
-  const block = textBlocks(article).find(
-    (item) => item.index === selection.paragraphIndex,
-  );
-  const excerpt = selectionExcerpt(article, selection);
-  if (block === undefined || excerpt === undefined) return false;
+  if (selection === null) {
+    if (anchor === null) return false;
+    const excerpt = selectionExcerpt(article, anchor);
+    if (excerpt === undefined) return false;
+    return h.view
+      .prop("testID", "article-selection-bar")
+      .style({
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        borderTopWidth: 1,
+        borderTopColor: theme.rule,
+        backgroundColor: theme.surface,
+        gap: 10,
+      })
+      .children(
+        h.text
+          .prop("testID", "article-selection-excerpt")
+          .prop("numberOfLines", 2)
+          .style({
+            color: theme.soft,
+            fontSize: 14,
+            lineHeight: 20,
+            minHeight: 40,
+          })
+          .children(excerpt),
+        h.view
+          .style({
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          })
+          .children(
+            h.text
+              .prop("testID", "article-selection-hint")
+              .style({ color: theme.muted, fontSize: 13 })
+              .children("Select text in another paragraph"),
+            Button(h, {
+              props: {
+                label: "Cancel",
+                bezel: "plain",
+                tint: theme.ink,
+                accessibilityLabel: "Cancel extending selection",
+              },
+              onActivate: Message.SelectionCleared(),
+            }).prop("testID", "article-selection-clear"),
+          ),
+      );
+  }
+  const span = selectionSpan(article, anchor, selection);
+  if (span === undefined) return false;
   const kindRow = (kind: HighlightKind, title: string) => {
-    const marked =
-      marksOverlapping(
-        block,
-        article.marks,
-        selection.start,
-        selection.length,
-        kind,
-      ).length > 0;
+    const marked = span.passages.some(
+      (passage) =>
+        marksOverlapping(
+          passage.block,
+          article.marks,
+          passage.start,
+          passage.length,
+          kind,
+        ).length > 0,
+    );
     return h.view
       .style({
         flexDirection: "row",
@@ -363,6 +612,8 @@ function articleSelectionBar(
           }).prop("testID", `article-selection-remove-${kind}`),
       );
   };
+  const firstBlock = span.blocks[0];
+  const lastBlock = span.blocks.at(-1);
   return h.view
     .prop("testID", "article-selection-bar")
     .style({
@@ -383,9 +634,9 @@ function articleSelectionBar(
           lineHeight: 20,
           minHeight: 40,
         })
-        .children(excerpt),
-      !article.offline && kindRow("highlight", "Highlight"),
-      !article.offline && kindRow("underline", "Underline"),
+        .children(span.excerpt),
+      kindRow("highlight", "Highlight"),
+      kindRow("underline", "Underline"),
       h.view
         .style({
           flexDirection: "row",
@@ -395,6 +646,7 @@ function articleSelectionBar(
         })
         .children(
           !article.offline &&
+            anchor === null &&
             Button(h, {
               props: {
                 label: "Define",
@@ -421,8 +673,10 @@ function articleSelectionBar(
               accessibilityLabel: "Open margin note for selected passage",
             },
             onActivate: Message.Opened({
-              index: selection.paragraphIndex,
-              text: excerpt,
+              index: firstBlock?.index ?? selection.paragraphIndex,
+              text: span.excerpt,
+              through:
+                span.blocks.length > 1 ? (lastBlock?.index ?? null) : null,
             }),
           }).prop("testID", "article-selection-open-margin"),
           Button(h, {
@@ -432,8 +686,18 @@ function articleSelectionBar(
               tint: theme.ink,
               accessibilityLabel: "Copy selected passage",
             },
-            onActivate: Message.Copy({ text: excerpt }),
+            onActivate: Message.Copy({ text: span.excerpt }),
           }).prop("testID", "article-selection-copy"),
+          anchor === null &&
+            Button(h, {
+              props: {
+                label: "Extend to another paragraph",
+                bezel: "plain",
+                tint: theme.ink,
+                accessibilityLabel: "Extend to another paragraph",
+              },
+              onActivate: Message.ExtendSelection(),
+            }).prop("testID", "article-selection-extend"),
           Button(h, {
             props: {
               label: "Clear",
@@ -521,10 +785,17 @@ const View = Native.component({
           const opened = outcome.article.offline
             ? loaded
             : loaded.run(LoadClosing.make({ articleId: $.props.articleId }));
-          if ($.model.arrived) return opened;
+          const glance = (line: number) =>
+            PublishGlance.make(
+              glanceFromArticle($.props.articleId, outcome.article, line),
+            ).pipe(Command.asNoop);
+          if ($.model.arrived)
+            return opened.run(glance(outcome.article.resumeAt));
           const found = findArrival(outcome.article, $.props);
           return found === null
-            ? opened.evolve({ arrived: true })
+            ? opened
+                .evolve({ arrived: true })
+                .run(glance(outcome.article.resumeAt))
             : opened
                 .evolve({
                   arrived: true,
@@ -534,7 +805,8 @@ const View = Native.component({
                   line: found.index,
                   open: found.note ? found.index : null,
                 })
-                .run(FadeArrival.make({}));
+                .run(FadeArrival.make({}))
+                .run(glance(found.index));
         }
         case "Locked":
           return $.evolve({
@@ -570,6 +842,11 @@ const View = Native.component({
     Scrolled: ($, { first, last, atEnd, scrolling }) => {
       const { article, movedAt, moved } = $.model;
       if (article === null) return $;
+      const visible = {
+        visibleFirst: first,
+        visibleLast: last,
+        scrolling,
+      };
       const { closing } = $.model;
       const ask =
         !article.offline &&
@@ -585,14 +862,26 @@ const View = Native.component({
       });
       const asking = { ...closing, asked: true, thinking: true };
       if (!scrolling && !moved)
-        return ask ? $.evolve({ closing: asking }).run(suggest) : $;
+        return ask
+          ? $.evolve({ ...visible, closing: asking }).run(suggest)
+          : $.evolve(visible);
       const top = article.blocks
         .slice(Math.max(0, first - 1))
         .find((block) => block.kind === "text");
       const line = top?.kind === "text" ? top.index : $.model.line;
-      if (article.offline) return $.evolve({ line, top: first });
-      const thought = ask ? { closing: asking } : {};
       const now = Date.now();
+      if (article.offline)
+        return $.evolve({
+          ...visible,
+          line,
+          top: first,
+          activityAt: now,
+        }).run(
+          PublishGlance.make(
+            glanceFromArticle($.props.articleId, article, line),
+          ).pipe(Command.asNoop),
+        );
+      const thought = ask ? { closing: asking } : {};
       const spent = movedAt === 0 ? 0 : Math.min(now - movedAt, IDLE_LIMIT_MS);
       const count = article.blocks.length;
       const percent = atEnd
@@ -607,10 +896,12 @@ const View = Native.component({
       const activeMs = newDay ? 0 : $.model.activeMs + spent;
       const further = percent >= $.model.percent;
       const next = $.evolve({
+        ...visible,
         line,
         top: first,
         moved: true,
         movedAt: now,
+        activityAt: now,
         article: visited,
         activeMs,
         percent: further ? percent : $.model.percent,
@@ -621,13 +912,17 @@ const View = Native.component({
       });
       const thinking = ask ? next.run(suggest) : next;
       if (scrolling) return thinking;
-      return thinking.run(
-        SavePlace.make(place($.props.articleId, visited, next.model)),
-      );
+      return thinking
+        .run(SavePlace.make(place($.props.articleId, visited, next.model)))
+        .run(
+          PublishGlance.make(
+            glanceFromArticle($.props.articleId, visited, next.model.line),
+          ).pipe(Command.asNoop),
+        );
     },
     Saved: ($, { ok }) => (ok ? $.evolve({ unsaved: false }) : $),
     Returned: ($) =>
-      $.model.article === null || $.model.article.offline
+      $.model.article === null
         ? $
         : $.run(
             ReloadMarks.make({
@@ -650,10 +945,13 @@ const View = Native.component({
     Back: ($) => {
       const { article, unsaved, closing } = $.model;
       const leave = Router.Back.make().pipe(Command.asNoop);
+      const leaving = $.evolve({ departures: $.model.departures + 1 });
       const held =
         article !== null && unsaved
-          ? $.run(SavePlace.make(place($.props.articleId, article, $.model)))
-          : $;
+          ? leaving.run(
+              SavePlace.make(place($.props.articleId, article, $.model)),
+            )
+          : leaving;
       const reflectionId = closing.prompts?.reflectionId;
       const answered =
         closing.answerUnsaved && reflectionId
@@ -697,16 +995,18 @@ const View = Native.component({
             article: $.model.article,
             turning: unitIndex,
           }).run(LoadArticle.make({ articleId: $.props.articleId, unitIndex })),
-    Opened: ($, { index, text }) =>
+    Opened: ($, { index, text, through }) =>
       $.evolve({
         open: index,
-        through: null,
+        through: through ?? null,
         defining: false,
         question: "",
         problem: null,
         passageText: text ?? null,
         selection: null,
-        ...($.model.selection === null
+        anchor: null,
+        activityAt: Date.now(),
+        ...($.model.selection === null && $.model.anchor === null
           ? {}
           : { selectionClear: $.model.selectionClear + 1 }),
       }),
@@ -715,12 +1015,23 @@ const View = Native.component({
         through,
         passageText: null,
         selection: null,
-        ...($.model.selection === null
+        anchor: null,
+        activityAt: Date.now(),
+        ...($.model.selection === null && $.model.anchor === null
           ? {}
           : { selectionClear: $.model.selectionClear + 1 }),
       }),
+    ExtendSelection: ($) => {
+      const { selection } = $.model;
+      if (selection === null || $.model.anchor !== null) return $;
+      return $.evolve({
+        anchor: selection,
+        selection: null,
+        selectionClear: $.model.selectionClear + 1,
+      });
+    },
     SelectionChanged: ($, { paragraphIndex, start, length }) => {
-      const { article } = $.model;
+      const { article, anchor } = $.model;
       if (
         article === null ||
         selectionExcerpt(article, { paragraphIndex, start, length }) ===
@@ -731,58 +1042,77 @@ const View = Native.component({
       if (length === 0) {
         return $.model.selection === null ? $ : $.evolve({ selection: null });
       }
-      return $.evolve({
-        selection: { paragraphIndex, start, length },
-      });
+      const next = { paragraphIndex, start, length };
+      if (anchor !== null && paragraphIndex === anchor.paragraphIndex) {
+        return $.evolve({ anchor: null, selection: next });
+      }
+      if (
+        anchor !== null &&
+        selectionSpan(article, anchor, next) === undefined
+      ) {
+        return $;
+      }
+      return $.evolve({ selection: next });
     },
     SelectionCleared: ($) =>
-      $.model.selection === null
+      $.model.selection === null && $.model.anchor === null
         ? $
         : $.evolve({
             selection: null,
+            anchor: null,
             selectionClear: $.model.selectionClear + 1,
           }),
     SelectionMarked: ($, { kind, color }) => {
-      const { article, selection } = $.model;
+      const { article, anchor, selection } = $.model;
       if (article === null || selection === null) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
-      const block = textBlocks(article).find(
-        (item) => item.index === selection.paragraphIndex,
-      );
-      const excerpt = selectionExcerpt(article, selection);
-      if (block === undefined || excerpt === undefined) return $;
-      const exact = marksOverlapping(
-        block,
-        article.marks,
-        selection.start,
-        selection.length,
-        kind,
-      ).find((mark) => {
-        if (mark.text !== excerpt) return false;
-        const at = markOffset(block.text, mark.text, mark.occurrence ?? 0);
-        return at === selection.start;
-      });
+      const span = selectionSpan(article, anchor, selection);
+      if (span === undefined) return $;
+      const exacts = span.passages.map((passage) => ({
+        passage,
+        mark: marksOverlapping(
+          passage.block,
+          article.marks,
+          passage.start,
+          passage.length,
+          kind,
+        ).find((mark) => {
+          if (mark.text !== passage.text) return false;
+          const at = markOffset(
+            passage.block.text,
+            mark.text,
+            mark.occurrence ?? 0,
+          );
+          return at === passage.start;
+        }),
+      }));
+      const allExact = exacts.every((item) => item.mark !== undefined);
       let change: Change | undefined;
-      if (exact !== undefined) {
-        if (exact.color !== color) {
-          change = { _tag: "Recolor", color, highlightIds: [exact._id] };
+      if (allExact) {
+        if (!exacts.every((item) => item.mark?.color === color)) {
+          change = {
+            _tag: "Recolor",
+            color,
+            highlightIds: exacts.flatMap((item) =>
+              item.mark === undefined ? [] : [item.mark._id],
+            ),
+          };
         }
       } else {
-        change = {
-          _tag: "Mark",
-          kind,
-          color,
-          passages: [
-            {
-              text: excerpt,
-              paragraphIndex: selection.paragraphIndex,
-              occurrence: occurrenceAt(block.text, excerpt, selection.start),
-            },
-          ],
-        };
+        const passages = exacts
+          .filter((item) => item.mark === undefined)
+          .map(({ passage }) => ({
+            text: passage.text,
+            paragraphIndex: passage.block.index,
+            occurrence: passage.occurrence,
+          }));
+        change =
+          passages.length > 0
+            ? { _tag: "Mark", kind, color, passages }
+            : undefined;
       }
       const cleared = {
         selection: null,
+        anchor: null,
         selectionClear: $.model.selectionClear + 1,
       };
       if (change === undefined) {
@@ -792,22 +1122,26 @@ const View = Native.component({
       return command ? $.evolve({ ...saving, ...cleared }).run(command) : $;
     },
     SelectionRemoved: ($, { kind }) => {
-      const { article, selection } = $.model;
+      const { article, anchor, selection } = $.model;
       if (article === null || selection === null) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
-      const block = textBlocks(article).find(
-        (item) => item.index === selection.paragraphIndex,
-      );
-      if (block === undefined) return $;
-      const ids = marksOverlapping(
-        block,
-        article.marks,
-        selection.start,
-        selection.length,
-        kind,
-      ).map((mark) => mark._id);
+      const span = selectionSpan(article, anchor, selection);
+      if (span === undefined) return $;
+      const ids = [
+        ...new Set(
+          span.passages.flatMap((passage) =>
+            marksOverlapping(
+              passage.block,
+              article.marks,
+              passage.start,
+              passage.length,
+              kind,
+            ).map((mark) => mark._id),
+          ),
+        ),
+      ];
       const cleared = {
         selection: null,
+        anchor: null,
         selectionClear: $.model.selectionClear + 1,
       };
       if (ids.length === 0) return $.evolve(cleared);
@@ -818,34 +1152,41 @@ const View = Native.component({
       return command ? $.evolve({ ...saving, ...cleared }).run(command) : $;
     },
     SelectionDefine: ($) => {
-      const { article, selection } = $.model;
-      if (article === null || selection === null) return $;
-      const excerpt = selectionExcerpt(article, selection);
-      if (excerpt === undefined) return $;
+      const { article, anchor, selection } = $.model;
+      if (article === null || selection === null || anchor !== null) return $;
+      const span = selectionSpan(article, null, selection);
+      if (span === undefined) return $;
+      const block = span.blocks[0];
+      if (block === undefined) return $;
       return $.evolve({
-        open: selection.paragraphIndex,
+        open: block.index,
         through: null,
         defining: true,
         question: "",
         problem: null,
-        passageText: excerpt,
+        passageText: span.excerpt,
         selection: null,
+        anchor: null,
         selectionClear: $.model.selectionClear + 1,
       });
     },
     SelectionAsk: ($) => {
-      const { article, selection } = $.model;
+      const { article, anchor, selection } = $.model;
       if (article === null || selection === null) return $;
-      const excerpt = selectionExcerpt(article, selection);
-      if (excerpt === undefined) return $;
+      const span = selectionSpan(article, anchor, selection);
+      if (span === undefined) return $;
+      const block = span.blocks[0];
+      if (block === undefined) return $;
+      const last = span.blocks.at(-1);
       return $.evolve({
-        open: selection.paragraphIndex,
-        through: null,
+        open: block.index,
+        through: span.blocks.length > 1 ? (last?.index ?? null) : null,
         defining: false,
         question: "",
         problem: null,
-        passageText: excerpt,
+        passageText: span.excerpt,
         selection: null,
+        anchor: null,
         selectionClear: $.model.selectionClear + 1,
       });
     },
@@ -858,6 +1199,8 @@ const View = Native.component({
         problem: null,
         passageText: null,
         selection: null,
+        anchor: null,
+        activityAt: Date.now(),
       });
       const words = $.model.drafts[draftKey($.model)];
       if (article === null || open === null) return next;
@@ -905,7 +1248,6 @@ const View = Native.component({
       const blocks = openBlocks($.model);
       const { article } = $.model;
       if (!article || blocks.length === 0) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       const command = changeCommand(
         $.props.articleId,
         $.model,
@@ -935,7 +1277,6 @@ const View = Native.component({
       const blocks = openBlocks($.model);
       const { article } = $.model;
       if (!article || blocks.length === 0) return $;
-      if (article.offline) return $.evolve({ problem: OFFLINE_HIGHLIGHT });
       if (
         blocks.some((block) => underlinesOn(block, article.marks).length > 0)
       ) {
@@ -991,9 +1332,8 @@ const View = Native.component({
         article,
         block.index,
         words,
-        article.offline ? held : clientKey,
+        clientKey,
       );
-      if (article.offline) return $.evolve({ problem: OFFLINE_NOTE }).run(keep);
       const command = changeCommand($.props.articleId, $.model, {
         _tag: "Note",
         selectedText:
@@ -1055,28 +1395,59 @@ const View = Native.component({
       if (result.problem !== null)
         return $.evolve({ busy: false, problem: result.problem });
       const done = result.change;
+      const queued = result.queued === true;
       const key =
         done._tag === "Note"
           ? `${article.unitIndex ?? 0}:${done.paragraphIndex}`
           : null;
       const sent =
+        !queued &&
         done._tag === "Note" &&
         key !== null &&
         drafts[key]?.trim() === done.words;
+      let marks = result.marks ?? article.marks;
+      if (queued) {
+        if (done._tag === "Mark" && result.localMarks !== undefined) {
+          const held = new Set(marks.map((mark) => mark._id));
+          marks = [
+            ...marks,
+            ...result.localMarks.filter((mark) => !held.has(mark._id)),
+          ];
+        } else if (done._tag === "Clear") {
+          marks = marks.filter((mark) => !done.highlightIds.includes(mark._id));
+        } else if (done._tag === "Recolor") {
+          marks = marks.map((mark) =>
+            done.highlightIds.includes(mark._id)
+              ? { ...mark, color: done.color }
+              : mark,
+          );
+        }
+      }
+      let notes = result.notes ?? article.notes;
+      if (queued && done._tag === "Note" && result.localNotes !== undefined) {
+        const local = new Set(result.localNotes.map((note) => note._id));
+        notes = [
+          ...notes.filter((note) => !local.has(note._id)),
+          ...result.localNotes,
+        ];
+      }
       const next = $.evolve({
         busy: false,
         noteKeys:
-          key !== null ? { ...$.model.noteKeys, [key]: "" } : $.model.noteKeys,
+          key !== null && !queued
+            ? { ...$.model.noteKeys, [key]: "" }
+            : $.model.noteKeys,
         drafts: sent ? { ...drafts, [key]: "" } : drafts,
         article: {
           ...article,
-          marks: result.marks ?? article.marks,
-          notes: result.notes ?? article.notes,
+          marks,
+          notes,
           loved: done._tag === "Love" ? done.loved : article.loved,
           saved: done._tag === "Save" ? done.saved : article.saved,
           finished: finishedAfter(done._tag, article.finished),
         },
       });
+      if (queued) return next;
       return done._tag === "Note" && key !== null
         ? next.run(
             keepDraft(
@@ -1096,24 +1467,17 @@ const View = Native.component({
       const question = mode === "ask" ? $.model.question.trim() : null;
       if (!article || !block || asking !== null || question === "") return $;
       const key = draftKey($.model);
-      return $.evolve({ asking: key, problem: null }).run(
-        AskPassage.make({
-          key,
-          articleId: $.props.articleId,
-          title: article.title,
-          unitIndex: article.unitIndex,
-          paragraphs: textBlocks(article).map((part) => part.text),
-          paragraphIndex: block.index,
-          selection:
-            $.model.passageText ?? blocks.map((part) => part.text).join("\n\n"),
-          mode,
-          question,
-          length: $.model.appearance.length,
-          level: $.model.appearance.level,
-          depth: $.model.appearance.depth,
-          web: $.model.appearance.web,
-        }),
+      const command = askPassageCommand(
+        $.props.articleId,
+        $.model,
+        block,
+        $.model.passageText ?? blocks.map((part) => part.text).join("\n\n"),
+        mode,
+        question,
       );
+      return command === undefined
+        ? $
+        : $.evolve({ asking: key, problem: null }).run(command);
     },
     Asked: ($, { key, answer, problem }) =>
       $.evolve({
@@ -1128,7 +1492,8 @@ const View = Native.component({
                 [key]: [...($.model.answers[key] ?? []), answer],
               },
       }),
-    Show: ($, { panel }) => $.evolve({ panel, query: "", marked: false }),
+    Show: ($, { panel }) =>
+      $.evolve({ panel, query: "", marked: false, activityAt: Date.now() }),
     Jumped: ($, { row }) => {
       const block = $.model.article?.blocks[Math.max(0, row - 1)];
       const line = block?.kind === "text" ? block.index : $.model.line;
@@ -1153,6 +1518,175 @@ const View = Native.component({
         line: trail,
         trail: null,
       });
+    },
+    KeyFocusLost: ($) => {
+      const { article, open, panel, selection, anchor, writing } = $.model;
+      if (
+        !$.props.active ||
+        article === null ||
+        open !== null ||
+        panel !== "none" ||
+        selection !== null ||
+        anchor !== null ||
+        writing
+      ) {
+        return $;
+      }
+      return $.run(FocusKeys.make());
+    },
+    KeyPressed: ($, { key }) => {
+      const shortcut = readerShortcut(key);
+      if (shortcut === undefined) return $;
+      const { article } = $.model;
+      if (shortcut === "escape") {
+        if ($.model.selection !== null || $.model.anchor !== null) {
+          return $.evolve({
+            selection: null,
+            anchor: null,
+            selectionClear: $.model.selectionClear + 1,
+          });
+        }
+        if ($.model.panel !== "none") {
+          return $.evolve({ panel: "none", query: "", marked: false });
+        }
+        return $;
+      }
+      if (article === null) return $;
+      if (shortcut === "shortcuts") {
+        return $.evolve({ panel: "shortcuts", query: "", marked: false });
+      }
+      if (shortcut === "nextParagraph" || shortcut === "previousParagraph") {
+        const blocks = textBlocks(article);
+        if (blocks.length === 0) return $;
+        const at = blocks.findIndex((block) => block.index === $.model.line);
+        const current = at < 0 ? 0 : at;
+        const next = current + (shortcut === "nextParagraph" ? 1 : -1);
+        if (next < 0 || next >= blocks.length) return $;
+        const block = blocks[next];
+        if (block === undefined) return $;
+        const row = article.blocks.indexOf(block) + 1;
+        return $.evolve({
+          jump: { row, id: uuid() },
+          top: row,
+          line: block.index,
+          paragraph: block.index,
+          trail: block.index === $.model.line ? $.model.trail : $.model.line,
+        });
+      }
+      const block = blockAtLine(article, $.model.line);
+      if (block === undefined) return $;
+      const openBlock = () =>
+        $.evolve({
+          open: block.index,
+          through: null,
+          defining: false,
+          question: "",
+          problem: null,
+          passageText: null,
+          selection: null,
+          anchor: null,
+          ...($.model.selection === null && $.model.anchor === null
+            ? {}
+            : { selectionClear: $.model.selectionClear + 1 }),
+        });
+      if (shortcut === "openParagraph" || shortcut === "ask")
+        return openBlock();
+      if (shortcut === "define") {
+        return $.evolve({
+          open: block.index,
+          through: null,
+          defining: true,
+          question: "",
+          problem: null,
+          passageText: null,
+          selection: null,
+          anchor: null,
+        });
+      }
+      if (shortcut === "explain" || shortcut === "simplify") {
+        if (article.offline || $.model.asking !== null) return $;
+        const key = `${article.unitIndex ?? 0}:${block.index}`;
+        const command = askPassageCommand(
+          $.props.articleId,
+          $.model,
+          block,
+          block.text,
+          shortcut,
+          null,
+        );
+        return command === undefined
+          ? $
+          : openBlock().evolve({ asking: key, problem: null }).run(command);
+      }
+      if (shortcut === "highlight" || shortcut === "underline") {
+        if (article.offline) return $;
+        const marked =
+          shortcut === "highlight"
+            ? highlightsOn(block, article.marks)
+            : underlinesOn(block, article.marks);
+        const command = changeCommand(
+          $.props.articleId,
+          $.model,
+          marked.length > 0
+            ? {
+                _tag: "Clear",
+                highlightIds: marked.map((mark) => mark._id),
+              }
+            : {
+                _tag: "Mark",
+                kind: shortcut,
+                passages: [{ text: block.text, paragraphIndex: block.index }],
+              },
+        );
+        return command ? $.evolve(saving).run(command) : $;
+      }
+      if (shortcut === "love") {
+        const command = changeCommand($.props.articleId, $.model, {
+          _tag: "Love",
+          loved: !article.loved,
+        });
+        return command ? $.evolve(saving).run(command) : $;
+      }
+      if (shortcut === "rate") {
+        const row = article.blocks.length + 1;
+        return $.evolve({
+          panel: "none",
+          jump: { row, id: uuid() },
+          top: row,
+        });
+      }
+      if (shortcut === "style" || shortcut === "map") {
+        return $.evolve({ panel: shortcut, query: "", marked: false });
+      }
+      if (shortcut === "back") {
+        const { trail } = $.model;
+        if (trail === null) return $;
+        const at = article.blocks.findIndex(
+          (block) => block.kind === "text" && block.index === trail,
+        );
+        const row = trail === 0 ? 0 : at + 1;
+        return $.evolve({
+          jump: { row, id: uuid() },
+          top: row,
+          line: trail,
+          trail: null,
+        });
+      }
+      if (shortcut === "notes" || shortcut === "listen") {
+        const params = { articleId: $.props.articleId };
+        const route =
+          shortcut === "notes"
+            ? AppRoute.ArticleMargin({
+                params,
+                search:
+                  article.unitIndex === null ? {} : { unit: article.unitIndex },
+              })
+            : AppRoute.ArticleListen({ params });
+        return $.evolve({ open: null, panel: "none" }).run(
+          Router.push(AppRoute, route).pipe(Command.asNoop),
+        );
+      }
+      return $;
     },
     Define: ($) => $.evolve({ defining: true }),
     FollowUp: ($) => $.evolve({ defining: false }),
@@ -1368,6 +1902,12 @@ const View = Native.component({
     const opening = textBlocks(article).find(
       (block) => block.look.block._tag === "body",
     );
+    const readingParagraphs = textBlocks(article).map((block) => block.text);
+    const visiblePositions = visibleParagraphPositions(
+      article,
+      model.visibleFirst,
+      model.visibleLast,
+    );
 
     const row = (at: number) => {
       if (at === 0) return articleHead(h, article, model.downloadProblem);
@@ -1382,6 +1922,7 @@ const View = Native.component({
           remarks: article.remarks,
           appearance,
           selectionClear: model.selectionClear,
+          held: model.anchor,
           line: model.line,
           opening: block === opening,
           arrived: block.kind === "text" && block.index === model.arrival,
@@ -1396,8 +1937,20 @@ const View = Native.component({
     };
 
     const covered = opened.length > 0 || model.panel !== "none";
+    const keysActive =
+      h.props.active &&
+      model.open === null &&
+      model.panel === "none" &&
+      model.selection === null &&
+      model.anchor === null &&
+      !model.writing;
 
     return edgeScreen(h).children(
+      keysActive &&
+        readerKeyCapture(h, {
+          onKey: (key) => Message.KeyPressed({ key }),
+          onBlur: () => Message.KeyFocusLost(),
+        }),
       h.view
         .style({ flex: 1 })
         .prop("accessibilityElementsHidden", covered)
@@ -1472,7 +2025,37 @@ const View = Native.component({
                   ),
                 ),
           }),
-          articleSelectionBar(h, article, model.selection, model.busy),
+          articleSelectionBar(
+            h,
+            article,
+            model.anchor,
+            model.selection,
+            model.busy,
+          ),
+          article.unitIndex === null &&
+            ReadingMeter(h, {
+              key: "article-reading-meter",
+              props: {
+                articleId: h.props.articleId,
+                active: h.props.active,
+                eligible: true,
+                reading:
+                  h.props.active &&
+                  model.open === null &&
+                  model.panel === "none" &&
+                  !model.scrolling &&
+                  !model.writing,
+                scrolling: model.scrolling,
+                paragraphs: readingParagraphs,
+                visibleParagraphs: [...visiblePositions],
+                percent: model.percent,
+                paragraphIndex: model.paragraph,
+                visitId: article.visitId,
+                startedAt: article.startedAt,
+                activityAt: model.activityAt,
+                departures: model.departures,
+              },
+            }),
         ),
       opened.length > 0 &&
         passageSheet(h, {
@@ -1502,6 +2085,7 @@ const View = Native.component({
           marked: model.marked,
         }),
       model.panel === "chapters" && chaptersPanel(h, article),
+      model.panel === "shortcuts" && readerShortcutsPanel(h),
       model.panel === "style" &&
         panel(h, {
           title: "Reading style",

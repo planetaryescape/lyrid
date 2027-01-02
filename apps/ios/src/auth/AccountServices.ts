@@ -1,3 +1,4 @@
+import { Native } from "@effect/ui-native";
 import {
   Context,
   Deferred,
@@ -6,10 +7,20 @@ import {
   Fiber,
   FiberSet,
   Layer,
+  Option,
+  Ref,
+  Schema,
   Scope,
   Semaphore,
+  Stream,
 } from "effect";
+import { publishGlance } from "../app/Glance";
 import type { DiscoveredServer } from "../discovery/MobileServerConfig";
+import {
+  clearShareAccount,
+  readShareAccount,
+  setShareAccount,
+} from "../intake/ShareInbox";
 import { NativeIdentityTransportLive } from "../identity/NativeIdentityTransport";
 import {
   IdentityProtocolError,
@@ -17,9 +28,11 @@ import {
   ReaderIdentityLayer,
 } from "../identity/ReaderIdentity";
 import {
+  AccountScope,
   AuthScopeChanged,
   type AuthState,
   AuthStorageError,
+  INITIAL_SESSION_EPOCH,
   type SessionHandle,
   SessionRequired,
   sessionHandleFor,
@@ -74,6 +87,23 @@ export function makeAccountServicesLayer(
   return Layer.fresh(
     Layer.unwrap(
       Effect.gen(function* () {
+        const device = yield* Native.Device;
+        const shareAccount = yield* readShareAccount(device);
+        const localScope =
+          shareAccount !== null &&
+          shareAccount.serverOrigin === server.serverOrigin &&
+          shareAccount.sessionHandle === expectedHandle
+            ? Schema.decodeOption(AccountScope)({
+                serverOrigin: server.serverOrigin,
+                sessionHandle: expectedHandle,
+                authUserId: shareAccount.authUserId,
+                readerId: shareAccount.readerId,
+                sessionId: shareAccount.sessionId,
+                isOwner: shareAccount.isOwner ?? false,
+                epoch: INITIAL_SESSION_EPOCH,
+                locallyRestored: true,
+              })
+            : Option.none();
         const layerScope = yield* Effect.scope;
         const capabilityScope = yield* Scope.fork(layerScope);
         const inFlight = yield* Scope.provide(FiberSet.make(), capabilityScope);
@@ -217,7 +247,12 @@ export function makeAccountServicesLayer(
           }),
         );
 
-        const sessionLayer = makeAuthSessionLayer(server, options).pipe(
+        const sessionLayer = makeAuthSessionLayer(server, {
+          ...options,
+          ...(Option.isSome(localScope)
+            ? { localScope: localScope.value }
+            : {}),
+        }).pipe(
           Layer.provide(
             Layer.merge(privateTransportLayer, scopedDeviceOwnerAuthLayer),
           ),
@@ -270,6 +305,52 @@ export function makeAccountServicesLayer(
                 closed = true;
                 yield* disposeCapabilities(exit);
               }),
+            );
+
+            const mirroredAccount = yield* Ref.make<{
+              readonly serverOrigin: string;
+              readonly authUserId: string;
+              readonly readerId: string;
+            } | null>(null);
+            const applyShareAccount = (state: AuthState) =>
+              Effect.gen(function* () {
+                if (
+                  state._tag === "Authenticated" ||
+                  state._tag === "RenewalNeeded"
+                ) {
+                  yield* setShareAccount(device, server, state.scope);
+                  yield* Ref.set(mirroredAccount, {
+                    serverOrigin: server.serverOrigin,
+                    authUserId: state.scope.authUserId,
+                    readerId: state.scope.readerId,
+                  });
+                  return;
+                }
+                const previous = yield* Ref.get(mirroredAccount);
+                if (previous !== null) {
+                  yield* clearShareAccount(device, previous);
+                  yield* Ref.set(mirroredAccount, null);
+                  yield* publishGlance({ current: null });
+                }
+              }).pipe(Effect.ignore);
+            yield* applyShareAccount(yield* session.currentState);
+            yield* session.changes.pipe(
+              Stream.runForEach((event) =>
+                event._tag === "StateChanged"
+                  ? applyShareAccount(event.state)
+                  : Effect.void,
+              ),
+              Effect.forkScoped,
+            );
+            yield* Effect.addFinalizer(() =>
+              Ref.get(mirroredAccount).pipe(
+                Effect.flatMap((previous) =>
+                  previous === null
+                    ? Effect.void
+                    : clearShareAccount(device, previous),
+                ),
+                Effect.ignore,
+              ),
             );
 
             const fencedState = Effect.map(

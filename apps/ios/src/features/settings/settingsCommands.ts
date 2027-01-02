@@ -3,8 +3,15 @@ import { Command } from "effect/ui";
 import { AccountApi, AccountApiError } from "../../account/AccountApi";
 import { Message } from "./settingsMessage";
 import {
+  loadAskPreferences,
+  saveDeviceOnly,
+  saveMarginSuggestions,
+} from "./askPreferences";
+import { loadMeasuring, saveMeasuring } from "./readingTimePreference";
+import {
   BiblePreferences,
   BibleTranslation,
+  ChatGptState,
   ModelCatalogue,
   ProviderCapabilities,
   ProviderId,
@@ -20,11 +27,11 @@ const accountChanged = new AccountApiError({
   message: "Your account changed. Try again.",
 });
 
-const fetchSnapshot = (api: typeof AccountApi.Service) =>
+export const fetchSnapshot = (api: typeof AccountApi.Service) =>
   Effect.gen(function* () {
     const account = yield* api.account;
     const origin = yield* api.origin.pipe(Effect.orElseSucceed(() => null));
-    const [reader, bible, models, voices, credentials, capabilities] =
+    const [reader, bible, models, voices, credentials, capabilities, chatgpt] =
       yield* Effect.all(
         [
           api.query("auth:currentReader", {}, Schema.NullOr(ReaderIdentity)),
@@ -41,6 +48,9 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
             {},
             ProviderCapabilities,
           ),
+          api
+            .query("chatgpt:connection", {}, Schema.NullOr(ChatGptState))
+            .pipe(Effect.orElseSucceed(() => null)),
         ],
         { concurrency: "unbounded" },
       );
@@ -64,6 +74,7 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
         )
       : [];
     if ((yield* api.account) !== account) return yield* accountChanged;
+    const countReading = yield* loadMeasuring(account);
     return {
       account,
       origin,
@@ -75,6 +86,8 @@ const fetchSnapshot = (api: typeof AccountApi.Service) =>
       voices,
       credentials,
       unavailableProviders: capabilities.unavailable ?? [],
+      chatgpt,
+      countReading,
     };
   });
 
@@ -83,9 +96,9 @@ export class Start extends Command.Service<Start>()("Settings.start", {
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      AccountApi,
-      (api) => () =>
+    Effect.gen(function* () {
+      const api = yield* AccountApi;
+      return () =>
         Effect.gen(function* () {
           const status = yield* api.start;
           const account = yield* api.account;
@@ -93,9 +106,16 @@ export class Start extends Command.Service<Start>()("Settings.start", {
             status === "no_server"
               ? null
               : yield* api.origin.pipe(Effect.orElseSucceed(() => null));
-          return Message.Started({ status, account, origin });
-        }),
-    ),
+          const preferences = yield* loadAskPreferences;
+          return Message.Started({
+            status,
+            account,
+            origin,
+            deviceOnly: preferences.deviceOnly,
+            marginSuggestions: preferences.marginSuggestions,
+          });
+        });
+    }),
   );
 }
 
@@ -187,6 +207,44 @@ export class SaveSetting extends Command.Service<SaveSetting>()(
   );
 }
 
+export class SaveCountReading extends Command.Service<SaveCountReading>()(
+  "Settings.saveCountReading",
+  {
+    args: { account: Schema.String, enabled: Schema.Boolean },
+    success: Message.cases.CountReadingSaved,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ account, enabled }) =>
+      saveMeasuring(account, enabled).pipe(
+        Effect.as(Message.CountReadingSaved({ enabled })),
+      ),
+    ),
+  );
+}
+
+export class SaveAskPreference extends Command.Service<SaveAskPreference>()(
+  "Settings.saveAskPreference",
+  {
+    args: {
+      key: Schema.Literals(["deviceOnly", "marginSuggestions"]),
+      enabled: Schema.Boolean,
+    },
+    success: Message.cases.AskPreferenceSaved,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ key, enabled }) =>
+      (key === "deviceOnly"
+        ? saveDeviceOnly(enabled)
+        : saveMarginSuggestions(enabled)
+      ).pipe(Effect.as(Message.AskPreferenceSaved())),
+    ),
+  );
+}
+
 export class ConnectProvider extends Command.Service<ConnectProvider>()(
   "Settings.connectProvider",
   {
@@ -194,6 +252,7 @@ export class ConnectProvider extends Command.Service<ConnectProvider>()(
       provider: ProviderId,
       apiKey: Schema.NullOr(Schema.Redacted(Schema.String)),
       updatedAt: Schema.NullOr(Schema.Finite),
+      allowProcessing: Schema.Boolean,
     },
     success: Schema.Union([
       Message.cases.ProviderSaved,
@@ -203,33 +262,46 @@ export class ConnectProvider extends Command.Service<ConnectProvider>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(AccountApi, (api) => ({ provider, apiKey, updatedAt }) => {
-      const saveEffect =
-        updatedAt !== null
-          ? api.mutation(
-              "providerCredentials:allowSaved",
-              { provider, updatedAt, allowProcessing: true },
-              Schema.Null,
-            )
-          : api.action(
-              "providerCredentials:save",
-              {
+    Effect.map(
+      AccountApi,
+      (api) =>
+        ({ provider, apiKey, updatedAt, allowProcessing }) => {
+          if (!allowProcessing) {
+            return Effect.succeed(
+              Message.ProviderFailed({
                 provider,
-                apiKey: apiKey === null ? "" : Redacted.value(apiKey),
-                allowProcessing: true,
-              },
-              SavedKeyReply,
+                message:
+                  "Allow processing to connect this service before saving the key.",
+              }),
             );
-      return saveEffect.pipe(
-        Effect.andThen(fetchSnapshot(api)),
-        Effect.match({
-          onSuccess: (snapshot) =>
-            Message.ProviderSaved({ provider, snapshot }),
-          onFailure: ({ message }) =>
-            Message.ProviderFailed({ provider, message }),
-        }),
-      );
-    }),
+          }
+          const saveEffect =
+            updatedAt !== null
+              ? api.mutation(
+                  "providerCredentials:allowSaved",
+                  { provider, updatedAt, allowProcessing: true },
+                  Schema.Null,
+                )
+              : api.action(
+                  "providerCredentials:save",
+                  {
+                    provider,
+                    apiKey: apiKey === null ? "" : Redacted.value(apiKey),
+                    allowProcessing: true,
+                  },
+                  SavedKeyReply,
+                );
+          return saveEffect.pipe(
+            Effect.andThen(fetchSnapshot(api)),
+            Effect.match({
+              onSuccess: (snapshot) =>
+                Message.ProviderSaved({ provider, snapshot }),
+              onFailure: ({ message }) =>
+                Message.ProviderFailed({ provider, message }),
+            }),
+          );
+        },
+    ),
   );
 }
 

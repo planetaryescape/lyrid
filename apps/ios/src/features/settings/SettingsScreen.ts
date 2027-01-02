@@ -14,17 +14,26 @@ import { loading, problem, topBar, edgeScreen } from "../../ui/pieces";
 import { ThemeName, themeChanges } from "../../ui/theme";
 import { DeleteAccount, deletionWord } from "./accountDeletion";
 import { showerSentence } from "./aboutViews";
+import {
+  ConnectChatGpt,
+  DisconnectChatGpt,
+  RefreshChatGptModels,
+  ResumeChatGpt,
+} from "./chatGptPlanCommands";
 import { formScroll } from "./rows";
 import {
   ConnectProvider,
   LoadSettings,
   RemoveProvider,
+  SaveAskPreference,
+  SaveCountReading,
   SaveSetting,
   SignOut,
   Start,
 } from "./settingsCommands";
 import { Message } from "./settingsMessage";
 import {
+  ChatGptActivity,
   type LinkTarget,
   Page,
   ProviderId,
@@ -33,6 +42,7 @@ import {
   SettingsSnapshot,
 } from "./settingsModel";
 import { pages, pageTitles } from "./settingsPages";
+import { CopySupportAddress } from "./readingSupport";
 
 function routeFor(target: typeof LinkTarget.Type) {
   switch (target) {
@@ -117,6 +127,9 @@ const emptyAccount = {
   providerDrafts: emptyDrafts,
   providerBusy: null,
   providerProblem: null,
+  chatgptBusy: null,
+  chatgptProblem: null,
+  chatgptNotice: null,
   countReading: false,
   deleteDraft: "",
   deleting: false,
@@ -155,10 +168,15 @@ const SettingsView = Native.component({
     providerProblem: Schema.NullOr(
       Schema.Struct({ provider: ProviderId, message: Schema.String }),
     ),
+    chatgptBusy: Schema.NullOr(ChatGptActivity),
+    chatgptProblem: Schema.NullOr(Schema.String),
+    chatgptNotice: Schema.NullOr(Schema.String),
     haptics: Schema.Boolean,
     sound: Schema.Boolean,
     feedbackTested: Schema.Boolean,
     reduceMotion: Schema.Boolean,
+    deviceOnly: Schema.Boolean,
+    marginSuggestions: Schema.Boolean,
     countReading: Schema.Boolean,
     deleteDraft: Schema.String,
     deleting: Schema.Boolean,
@@ -183,6 +201,8 @@ const SettingsView = Native.component({
       sound: false,
       feedbackTested: false,
       reduceMotion: false,
+      deviceOnly: false,
+      marginSuggestions: true,
       today: showerSentence(new Date()),
     }).run(Start.make({})),
   onPropsChange: (props, previous) =>
@@ -205,6 +225,8 @@ const SettingsView = Native.component({
         page: parents[$.model.page],
         providerDrafts: emptyDrafts,
         providerProblem: null,
+        chatgptProblem: null,
+        chatgptNotice: null,
         deleteDraft: "",
         deleteProblem: null,
       });
@@ -218,7 +240,10 @@ const SettingsView = Native.component({
     OpenAddress: ($, { url }) =>
       $.run(Linking.Open.make({ url }).pipe(Command.asNoop)),
     Themed: ($, { name }) => $.evolve({ theme: name }),
-    Started: ($, { status, account, origin }) => {
+    Started: (
+      $,
+      { status, account, origin, deviceOnly, marginSuggestions },
+    ) => {
       const kept =
         account === $.model.account || status === "offline"
           ? $.model
@@ -233,6 +258,8 @@ const SettingsView = Native.component({
             ...kept,
             status,
             origin,
+            deviceOnly,
+            marginSuggestions,
             loading: true,
             signedOutNotice: null,
           }).run(LoadSettings.make({}))
@@ -240,6 +267,8 @@ const SettingsView = Native.component({
             ...kept,
             status,
             origin: origin ?? kept.origin,
+            deviceOnly,
+            marginSuggestions,
             loading: false,
             snapshot: null,
           });
@@ -254,7 +283,12 @@ const SettingsView = Native.component({
     Recheck: ($) => $.evolve({ signingOut: false }).run(Start.make({})),
     Loaded: ($, { snapshot }) =>
       snapshot.account === $.model.account
-        ? $.evolve({ loading: false, problem: null, snapshot })
+        ? $.evolve({
+            loading: false,
+            problem: null,
+            snapshot,
+            countReading: snapshot.countReading,
+          })
         : $.evolve({ status: null, snapshot: null }).run(Start.make({})),
     LoadFailed: ($, { message }) =>
       $.evolve({
@@ -484,6 +518,7 @@ const SettingsView = Native.component({
             provider,
             apiKey: null,
             updatedAt: saved.updatedAt,
+            allowProcessing: true,
           }),
         );
       }
@@ -493,6 +528,7 @@ const SettingsView = Native.component({
           provider,
           apiKey: Redacted.make(draft),
           updatedAt: null,
+          allowProcessing: true,
         }),
       );
     },
@@ -547,7 +583,133 @@ const SettingsView = Native.component({
       snapshot.account === $.model.account
         ? $.evolve({ providerBusy: null, providerProblem: null, snapshot })
         : $,
-    ToggleCountReading: ($, { enabled }) => $.evolve({ countReading: enabled }),
+    AskConnectChatGpt: ($, { consent }) => {
+      if ($.model.chatgptBusy !== null) return $;
+      const account = $.model.account;
+      return $.evolve({ chatgptProblem: null, chatgptNotice: null }).run(
+        ask({
+          title: consent ? "Allow plan usage?" : "Use your ChatGPT plan?",
+          message:
+            "Allow OpenAI to process your reading text, questions and relevant notes for answers and automatic annotations using your ChatGPT plan. Eligible requests count toward your ChatGPT plan usage. You can disconnect at any time.",
+          confirm: consent ? "Allow plan usage" : "Continue with ChatGPT",
+        }).pipe(
+          Command.map((pressed) =>
+            Message.ConnectChatGptAnswered({
+              account,
+              consent,
+              confirmed: confirmed(pressed),
+            }),
+          ),
+        ),
+      );
+    },
+    ConnectChatGptAnswered: ($, answer) => {
+      if (
+        !answer.confirmed ||
+        answer.account !== $.model.account ||
+        $.model.chatgptBusy !== null
+      ) {
+        return $;
+      }
+      return $.evolve({
+        chatgptBusy: "connect",
+        chatgptProblem: null,
+        chatgptNotice: null,
+      }).run(ConnectChatGpt.make({ consent: answer.consent }));
+    },
+    ChatGptStarted: ($, { url }) =>
+      $.evolve({
+        chatgptBusy: null,
+        chatgptProblem: null,
+      }).run(Linking.Open.make({ url }).pipe(Command.asNoop)),
+    AskDisconnectChatGpt: ($) => {
+      if ($.model.chatgptBusy !== null) return $;
+      const account = $.model.account;
+      return $.evolve({ chatgptProblem: null }).run(
+        ask({
+          title: "Disconnect ChatGPT?",
+          message:
+            "Features that use your plan stop until you connect again. Your other connected services can answer new questions.",
+          confirm: "Disconnect",
+          destructive: true,
+        }).pipe(
+          Command.map((pressed) =>
+            Message.DisconnectChatGptAnswered({
+              account,
+              confirmed: confirmed(pressed),
+            }),
+          ),
+        ),
+      );
+    },
+    DisconnectChatGptAnswered: ($, answer) =>
+      !answer.confirmed ||
+      answer.account !== $.model.account ||
+      $.model.chatgptBusy !== null
+        ? $
+        : $.evolve({
+            chatgptBusy: "disconnect",
+            chatgptProblem: null,
+            chatgptNotice: null,
+          }).run(DisconnectChatGpt.make({})),
+    ChatGptDisconnected: ($, { snapshot, revoked }) =>
+      snapshot.account !== $.model.account
+        ? $
+        : $.evolve({
+            chatgptBusy: null,
+            snapshot,
+            chatgptNotice: revoked ? "ChatGPT disconnected." : null,
+            chatgptProblem: revoked
+              ? null
+              : "Disconnected here, but ChatGPT didn’t confirm. Also disconnect this reader in ChatGPT Settings.",
+          }),
+    ResumeChatGpt: ($) =>
+      $.model.chatgptBusy !== null
+        ? $
+        : $.evolve({
+            chatgptBusy: "resume",
+            chatgptProblem: null,
+            chatgptNotice: null,
+          }).run(ResumeChatGpt.make({})),
+    RefreshChatGptModels: ($) =>
+      $.model.chatgptBusy !== null
+        ? $
+        : $.evolve({
+            chatgptBusy: "models",
+            chatgptProblem: null,
+            chatgptNotice: null,
+          }).run(RefreshChatGptModels.make({})),
+    ChatGptUpdated: ($, { snapshot, notice }) =>
+      snapshot.account === $.model.account
+        ? $.evolve({
+            chatgptBusy: null,
+            chatgptProblem: null,
+            chatgptNotice: notice,
+            snapshot,
+          })
+        : $,
+    ChatGptFailed: ($, { message }) =>
+      $.evolve({
+        chatgptBusy: null,
+        chatgptProblem: message,
+      }),
+    ToggleCountReading: ($, { enabled }) => {
+      const account = $.model.account;
+      const next = $.evolve({ countReading: enabled });
+      return account === null
+        ? next
+        : next.run(SaveCountReading.make({ account, enabled }));
+    },
+    CountReadingSaved: ($) => $,
+    SelectDeviceOnly: ($, { enabled }) =>
+      $.evolve({ deviceOnly: enabled }).run(
+        SaveAskPreference.make({ key: "deviceOnly", enabled }),
+      ),
+    ToggleMarginSuggestions: ($, { enabled }) =>
+      $.evolve({ marginSuggestions: enabled }).run(
+        SaveAskPreference.make({ key: "marginSuggestions", enabled }),
+      ),
+    AskPreferenceSaved: ($) => $,
     DeleteDraftChanged: ($, { value }) => $.evolve({ deleteDraft: value }),
     Delete: ($) =>
       $.model.deleting || $.model.deleteDraft !== deletionWord
@@ -586,6 +748,8 @@ const SettingsView = Native.component({
     },
     ReduceMotionChanged: ($, { enabled }) =>
       $.evolve({ reduceMotion: enabled }),
+    CopySupportAddress: ($) =>
+      $.run(CopySupportAddress.make().pipe(Command.asNoop)),
   },
   view: (h, model) =>
     edgeScreen(h).children(
@@ -622,8 +786,14 @@ export const SettingsScreen = Component.provide(
     LoadSettings.layer,
     SignOut.layer,
     SaveSetting.layer,
+    SaveCountReading.layer,
+    SaveAskPreference.layer,
     ConnectProvider.layer,
     RemoveProvider.layer,
+    ConnectChatGpt.layer,
+    DisconnectChatGpt.layer,
+    ResumeChatGpt.layer,
+    RefreshChatGptModels.layer,
     DeleteAccount.layer,
   ),
 );

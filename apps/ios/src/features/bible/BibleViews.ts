@@ -1187,6 +1187,10 @@ function renderStudyDetail(
         danger: true,
         disabled: model.studyBusy,
       }),
+      textButton(h, {
+        label: "How Deep study works",
+        onPress: BibleMessage.OpenStudyHelp(),
+      }),
     ),
   );
 }
@@ -1372,6 +1376,10 @@ function renderStudy(h: Native.H<BibleMessage>, model: BibleModel) {
             onPress: BibleMessage.OpenStudy({ studyId: item.studyId }),
           })),
         }),
+      textButton(h, {
+        label: "How Deep study works",
+        onPress: BibleMessage.OpenStudyHelp(),
+      }),
     ),
   );
 }

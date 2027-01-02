@@ -11,6 +11,10 @@ import { beginLine, formatTools, wrapSelection } from "./noteFormat";
 import { htmlPlain, mergedNote, noteHtml, noteText } from "./noteMarkup";
 import { ArticleHeader, fetchArticleHeaders } from "./noteText";
 import { iconButton, quoteText } from "./paper";
+import {
+  enqueueOperations,
+  flushAccountWrites,
+} from "../../sync/AccountWriteQueue";
 
 const draftRef = Native.ref("note-draft");
 
@@ -62,6 +66,7 @@ class LoadNote extends Command.Service<LoadNote>()("Note.load", {
       (api) =>
         ({ noteId }) =>
           Effect.gen(function* () {
+            yield* flushAccountWrites(api);
             const note = yield* api.query(
               "userNotes:getById",
               { noteId },
@@ -102,41 +107,76 @@ class SaveNote extends Command.Service<SaveNote>()("Note.save", {
       (api) =>
         ({ noteId, text, base }) =>
           Effect.gen(function* () {
-            const found = yield* api.query(
-              "userNotes:getBody",
-              { noteId },
-              Schema.NullOr(Schema.Struct({ content: Schema.String })),
+            yield* flushAccountWrites(api);
+            const outcome = yield* Effect.gen(function* () {
+              const found = yield* api.query(
+                "userNotes:getBody",
+                { noteId },
+                Schema.NullOr(Schema.Struct({ content: Schema.String })),
+              );
+              if (found === null) {
+                return { _tag: "Missing" as const };
+              }
+              const words = noteHtml(text, base);
+              const content =
+                found.content === base
+                  ? words
+                  : mergedNote(words, base, found.content);
+              const contentPlain = htmlPlain(content);
+              if (content !== found.content) {
+                yield* api.mutation(
+                  "userNotes:update",
+                  { noteId, content, contentPlain },
+                  Schema.Null,
+                );
+              }
+              return {
+                _tag: "Saved" as const,
+                message: Message.Saved({
+                  content,
+                  contentPlain,
+                  updatedAt: Date.now(),
+                }),
+              };
+            }).pipe(
+              Effect.match({
+                onSuccess: (value) => value,
+                onFailure: (error) => ({
+                  _tag: "Failed" as const,
+                  error,
+                }),
+              }),
             );
-            if (found === null) {
+            if (outcome._tag === "Saved") return outcome.message;
+            if (outcome._tag === "Missing") {
               return Message.SaveFailed({
                 message: "This note is no longer available.",
               });
             }
-            const words = noteHtml(text, base);
-            const content =
-              found.content === base
-                ? words
-                : mergedNote(words, base, found.content);
-            const contentPlain = htmlPlain(content);
-            if (content !== found.content) {
-              yield* api.mutation(
-                "userNotes:update",
-                { noteId, content, contentPlain },
-                Schema.Null,
-              );
+            if (outcome.error.reason === "offline") {
+              const content = noteHtml(text, base);
+              const contentPlain = htmlPlain(content);
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "NoteUpdate",
+                  id: `note-update:${noteId}`,
+                  noteId,
+                  base,
+                  text,
+                },
+              ]);
+              if (queued) {
+                return Message.Saved({
+                  content,
+                  contentPlain,
+                  updatedAt: Date.now(),
+                });
+              }
             }
-            return Message.Saved({
-              content,
-              contentPlain,
-              updatedAt: Date.now(),
+            return Message.SaveFailed({
+              message: "Couldn’t save the note. Your words are still here.",
             });
-          }).pipe(
-            Effect.orElseSucceed(() =>
-              Message.SaveFailed({
-                message: "Couldn’t save the note. Your words are still here.",
-              }),
-            ),
-          ),
+          }),
     ),
   );
 }
@@ -167,12 +207,29 @@ class DeleteNote extends Command.Service<DeleteNote>()("Note.delete", {
       AccountApi,
       (api) =>
         ({ noteId }) =>
-          api.mutation("userNotes:remove", { noteId }, Schema.Null).pipe(
-            Effect.match({
-              onSuccess: () => Message.Deleted(),
-              onFailure: ({ message }) => Message.DeleteFailed({ message }),
-            }),
-          ),
+          Effect.gen(function* () {
+            yield* flushAccountWrites(api);
+            const outcome = yield* api
+              .mutation("userNotes:remove", { noteId }, Schema.Null)
+              .pipe(
+                Effect.match({
+                  onSuccess: () => ({ _tag: "Done" as const }),
+                  onFailure: (error) => ({ _tag: "Failed" as const, error }),
+                }),
+              );
+            if (outcome._tag === "Done") return Message.Deleted();
+            if (outcome.error.reason === "offline") {
+              const queued = yield* enqueueOperations(api, [
+                {
+                  _tag: "NoteRemove",
+                  id: `note-remove:${noteId}`,
+                  noteId,
+                },
+              ]);
+              if (queued) return Message.Deleted();
+            }
+            return Message.DeleteFailed({ message: outcome.error.message });
+          }),
     ),
   );
 }

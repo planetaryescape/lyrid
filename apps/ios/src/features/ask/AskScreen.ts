@@ -5,12 +5,23 @@ import {
   Modal,
   Pressable,
 } from "@effect/ui-native/kit";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi, AccountStatus } from "../../account/AccountApi";
+import {
+  AccountApi,
+  AccountApiError,
+  AccountStatus,
+} from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { AppRoute } from "../../app/Routes";
 import { firstText } from "../../firstText";
+import { Downloads } from "../../downloads/Downloads";
+import { ReadingLibrary } from "../../library/ReadingLibrary";
+import {
+  answerLocally,
+  LocalModelFailure,
+  localModelsAvailable,
+} from "../../localModels/LocalModels";
 import { nativeButtons } from "../../ui/native";
 import {
   emptyState,
@@ -30,8 +41,10 @@ import { answerView } from "./AnswerView";
 import {
   clipText,
   extractCitedArticleIds,
-  postSiteEndpoint,
+  streamSiteEndpoint,
 } from "./AskTransport";
+import { bestLocalSources, localReadingInstructions } from "./LocalAnswers";
+import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const CitedArticle = Schema.Struct({
   articleId: Schema.String,
@@ -120,7 +133,11 @@ function citedNote(article: typeof CitedArticle.Type): string | undefined {
 
 const Message = UiSchema.TaggedEnum({
   Back: {},
-  Started: { status: AccountStatus },
+  Started: {
+    status: AccountStatus,
+    deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
+  },
   LoadPast: {},
   LoadMorePast: {},
   PastLoaded: {
@@ -133,6 +150,7 @@ const Message = UiSchema.TaggedEnum({
   Submit: {},
   SubmitStarter: { question: Schema.String },
   StopAsking: {},
+  AnswerProgress: { exchangeId: Schema.String, text: Schema.String },
   Answered: { exchange: LibraryExchange },
   AskFailed: {
     exchangeId: Schema.String,
@@ -149,16 +167,30 @@ const Message = UiSchema.TaggedEnum({
   RetryStart: {},
 });
 
+const AskLibraryResult = Schema.Union([
+  Message.cases.AnswerProgress,
+  Message.cases.Answered,
+  Message.cases.AskFailed,
+]);
+type AskLibraryResult = typeof AskLibraryResult.Type;
+
 class StartAsk extends Command.Service<StartAsk>()("Ask.start", {
   success: Message.cases.Started,
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      AccountApi,
-      (api) => () =>
-        Effect.map(api.start, (status) => Message.Started({ status })),
-    ),
+    Effect.gen(function* () {
+      const api = yield* AccountApi;
+      return () =>
+        Effect.gen(function* () {
+          const status = yield* api.start;
+          const deviceOnly = yield* loadDeviceOnly;
+          const localAvailable = deviceOnly
+            ? yield* localModelsAvailable
+            : false;
+          return Message.Started({ status, deviceOnly, localAvailable });
+        });
+    }),
   );
 }
 
@@ -235,13 +267,16 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
     history: Schema.Array(HistoryTurn),
     exchangeId: Schema.String,
   },
-  success: Schema.Union([Message.cases.Answered, Message.cases.AskFailed]),
+  success: AskLibraryResult,
   mode: "switch",
+  stream: true,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* AccountApi;
       const host = yield* AccountSessionHost;
+      const library = yield* Effect.serviceOption(ReadingLibrary);
+      const downloads = yield* Effect.serviceOption(Downloads);
       return ({
         question,
         history,
@@ -251,42 +286,139 @@ class AskLibrary extends Command.Service<AskLibrary>()("Ask.library", {
         readonly history: ReadonlyArray<typeof HistoryTurn.Type>;
         readonly exchangeId: string;
       }) =>
-        Effect.gen(function* () {
-          const reply = yield* postSiteEndpoint("/api/library", {
-            question,
-            history,
-          });
-          const ids = extractCitedArticleIds(reply.text);
-          const articles =
-            ids.length > 0
-              ? yield* api
-                  .query(
-                    "citedArticles:byIds",
-                    { ids: [...ids] },
-                    Schema.Array(CitedArticle),
-                  )
-                  .pipe(Effect.orElseSucceed(() => []))
-              : [];
-          return Message.Answered({
-            exchange: {
-              id: exchangeId,
-              question,
-              answer: reply.text,
-              rawAnswer: reply.text,
-              articles,
-            },
-          });
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.AskFailed({
-                exchangeId,
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            if (!deviceOnly) {
+              return streamSiteEndpoint("/api/library", {
                 question,
-                message: error.message,
+                history,
+              }).pipe(
+                Stream.provideService(AccountSessionHost, host),
+                Stream.flatMap(
+                  (update): Stream.Stream<AskLibraryResult, never, never> => {
+                    if (update._tag === "Progress") {
+                      return Stream.succeed(
+                        Message.AnswerProgress({
+                          exchangeId,
+                          text: update.text,
+                        }),
+                      );
+                    }
+                    return Stream.fromEffect(
+                      Effect.gen(function* () {
+                        const ids = extractCitedArticleIds(update.text);
+                        const articles =
+                          ids.length > 0
+                            ? yield* api
+                                .query(
+                                  "citedArticles:byIds",
+                                  { ids: [...ids] },
+                                  Schema.Array(CitedArticle),
+                                )
+                                .pipe(Effect.orElseSucceed(() => []))
+                            : [];
+                        return Message.Answered({
+                          exchange: {
+                            id: exchangeId,
+                            question,
+                            answer: update.text,
+                            rawAnswer: update.text,
+                            articles,
+                          },
+                        });
+                      }),
+                    );
+                  },
+                ),
+                Stream.catch((error: AccountApiError) =>
+                  Stream.succeed(
+                    Message.AskFailed({
+                      exchangeId,
+                      question,
+                      message: error.message,
+                    }),
+                  ),
+                ),
+              );
+            }
+            return Stream.fromEffect(
+              Effect.gen(function* () {
+                if (!(yield* localModelsAvailable)) {
+                  return Message.AskFailed({
+                    exchangeId,
+                    question,
+                    message: deviceOnlyMessage,
+                  });
+                }
+                const owner = Option.isSome(downloads)
+                  ? yield* downloads.value.owner.pipe(
+                      Effect.orElseSucceed(() => Option.none()),
+                    )
+                  : Option.none();
+                const copies =
+                  Option.isSome(owner) && Option.isSome(library)
+                    ? yield* library.value
+                        .accountCopies(owner.value)
+                        .pipe(Effect.orElseSucceed(() => []))
+                    : [];
+                const sources = bestLocalSources(copies, question);
+                if (sources.length === 0) {
+                  return Message.AskFailed({
+                    exchangeId,
+                    question,
+                    message:
+                      "I couldn’t find that in your downloads. Try a word from the piece.",
+                  });
+                }
+                const evidence = sources
+                  .map((source) => source.evidence)
+                  .join("\n\n");
+                const prior = history
+                  .slice(-2)
+                  .map((turn) => `${turn.role}: ${clipText(turn.content, 500)}`)
+                  .join("\n");
+                const instructions =
+                  localReadingInstructions +
+                  " These are the reader’s downloaded texts. Give the title of each work you use. No links.";
+                const input =
+                  (prior ? prior + "\n" : "") +
+                  "Excerpts:\n" +
+                  evidence +
+                  "\nQuestion: " +
+                  question;
+                return yield* answerLocally({ instructions, input }).pipe(
+                  Effect.map((reply) =>
+                    Message.Answered({
+                      exchange: {
+                        id: exchangeId,
+                        question,
+                        answer: reply.text,
+                        rawAnswer: reply.text,
+                        articles: sources.map((source) => ({
+                          articleId: source.articleId,
+                          title: source.title,
+                          ...(source.author !== undefined
+                            ? { source: source.author }
+                            : {}),
+                          minutes: null,
+                        })),
+                      },
+                    }),
+                  ),
+                  Effect.catch((error: LocalModelFailure) =>
+                    Effect.succeed(
+                      Message.AskFailed({
+                        exchangeId,
+                        question,
+                        message: error.message,
+                      }),
+                    ),
+                  ),
+                );
               }),
-            ),
-          ),
+            );
+          }),
         );
     }),
   );
@@ -311,6 +443,8 @@ const AskView = Native.component({
   props: Schema.Struct({ canGoBack: Schema.Boolean }),
   model: Schema.Struct({
     status: Schema.NullOr(AccountStatus),
+    deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
     loadingPast: Schema.Boolean,
     past: Schema.Array(PastConversation),
     pastProblem: Schema.NullOr(Schema.String),
@@ -323,6 +457,7 @@ const AskView = Native.component({
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
     exchanges: Schema.Array(LibraryExchange),
+    streamingAnswer: Schema.NullOr(Schema.String),
     nextExchange: Schema.Finite,
   }),
   message: Message,
@@ -331,6 +466,8 @@ const AskView = Native.component({
   init: ($) =>
     $.set({
       status: null,
+      deviceOnly: false,
+      localAvailable: false,
       loadingPast: false,
       past: [],
       pastProblem: null,
@@ -343,16 +480,21 @@ const AskView = Native.component({
       askProblem: null,
       lastFailedQuestion: null,
       exchanges: [],
+      streamingAnswer: null,
       nextExchange: 1,
     }).run(StartAsk.make({})),
   update: {
     Back: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    Started: ($, { status }) =>
+    Started: ($, { status, deviceOnly, localAvailable }) =>
       status === "signed_in"
-        ? $.evolve({ status, loadingPast: true, pastProblem: null }).run(
-            LoadPastConversations.make({ cursor: null }),
-          )
-        : $.evolve({ status, loadingPast: false }),
+        ? $.evolve({
+            status,
+            deviceOnly,
+            localAvailable,
+            loadingPast: true,
+            pastProblem: null,
+          }).run(LoadPastConversations.make({ cursor: null }))
+        : $.evolve({ status, deviceOnly, localAvailable, loadingPast: false }),
     LoadPast: ($) =>
       $.model.loadingPast
         ? $
@@ -378,13 +520,14 @@ const AskView = Native.component({
     Submit: ($) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const trimmed = clipText($.model.draft.trim(), 2000);
-      if (!trimmed) return $;
+      if (!trimmed || ($.model.deviceOnly && !$.model.localAvailable)) return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -400,13 +543,14 @@ const AskView = Native.component({
     SubmitStarter: ($, { question }) => {
       if ($.model.asking || $.model.status !== "signed_in") return $;
       const trimmed = clipText(question.trim(), 2000);
-      if (!trimmed) return $;
+      if (!trimmed || ($.model.deviceOnly && !$.model.localAvailable)) return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: trimmed,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -426,11 +570,16 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             draft:
               $.model.draft.trim().length > 0
                 ? $.model.draft
                 : ($.model.waitingQuestion ?? ""),
           }).run(Command.interrupt(AskLibrary)),
+    AnswerProgress: ($, { exchangeId, text }) =>
+      exchangeId !== $.model.activeExchangeId || !$.model.asking
+        ? $
+        : $.evolve({ streamingAnswer: text }),
     Answered: ($, { exchange }) =>
       exchange.id !== $.model.activeExchangeId
         ? $
@@ -438,6 +587,7 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: null,
             lastFailedQuestion: null,
             exchanges: [...$.model.exchanges, exchange],
@@ -449,6 +599,7 @@ const AskView = Native.component({
             asking: false,
             activeExchangeId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: message,
             lastFailedQuestion: question,
             draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
@@ -459,13 +610,15 @@ const AskView = Native.component({
         firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
       );
-      if (!question) return $;
+      if (!question || ($.model.deviceOnly && !$.model.localAvailable))
+        return $;
       const exchangeId = `ex-${$.model.nextExchange}`;
       return $.evolve({
         draft: "",
         asking: true,
         activeExchangeId: exchangeId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextExchange: $.model.nextExchange + 1,
@@ -523,7 +676,8 @@ const AskView = Native.component({
   },
   view: (h, model) => {
     const signedIn = model.status === "signed_in";
-    const canSend = !model.asking && model.draft.trim().length > 0;
+    const local = !model.deviceOnly || model.localAvailable;
+    const canSend = !model.asking && local && model.draft.trim().length > 0;
 
     return sheetScreen(h).children(
       h.view.style({ paddingTop: 14 }).children(
@@ -608,6 +762,10 @@ const AskView = Native.component({
                     { onPress: Message.RetryStart() },
                   ),
                 signedIn &&
+                  model.deviceOnly &&
+                  !model.localAvailable &&
+                  problem(h, deviceOnlyMessage),
+                signedIn &&
                   model.exchanges.length === 0 &&
                   model.waitingQuestion === null &&
                   h.view.style({ gap: 18, alignItems: "flex-start" }).children(
@@ -618,12 +776,13 @@ const AskView = Native.component({
                       type.subheadline,
                       theme.pencil,
                     ),
-                    ...STARTERS.map((starter) =>
-                      quietButton(h, {
-                        label: starter,
-                        onPress: Message.SubmitStarter({ question: starter }),
-                      }).key(starter),
-                    ),
+                    local &&
+                      STARTERS.map((starter) =>
+                        quietButton(h, {
+                          label: starter,
+                          onPress: Message.SubmitStarter({ question: starter }),
+                        }).key(starter),
+                      ),
                   ),
                 ...model.exchanges.map((exchange) =>
                   h.view
@@ -693,12 +852,28 @@ const AskView = Native.component({
                       fontSize: 20,
                       lineHeight: 26,
                     }),
-                    loading(h, "Looking through your library"),
+                    model.streamingAnswer !== null &&
+                      model.streamingAnswer.trim().length > 0
+                      ? h.view
+                          .style({
+                            paddingLeft: 14,
+                            borderLeftWidth: 2,
+                            borderColor: theme.rule,
+                          })
+                          .children(
+                            answerView(h, {
+                              id: "ask-streaming-answer",
+                              text: model.streamingAnswer,
+                              lead: false,
+                            }),
+                          )
+                      : loading(h, "Looking through your library"),
                   ),
                 model.askProblem !== null &&
                   problem(h, model.askProblem, { onPress: Message.RetryAsk() }),
               ),
             signedIn &&
+              local &&
               h.view
                 .style({
                   paddingHorizontal: 24,

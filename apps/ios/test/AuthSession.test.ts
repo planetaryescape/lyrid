@@ -81,6 +81,17 @@ const emailSignIn = (email = "reader@example.org", password = PW) => ({
   password: Redacted.make(password),
 });
 
+const emailSignUp = (
+  name = "New Reader",
+  email = "new.reader@example.org",
+  password = PW,
+) => ({
+  _tag: "EmailSignUp" as const,
+  name,
+  email,
+  password: Redacted.make(password),
+});
+
 const b64url = (value: string) =>
   Buffer.from(value, "utf8").toString("base64url");
 
@@ -215,11 +226,18 @@ function makeFixture(
     | undefined;
   let seq = 0;
   let tokenSeq = 0;
+  let signUpSeq = 0;
   let usedBackup = false;
   let usedHandoff = false;
+  const signUps: Array<{
+    readonly name: string;
+    readonly email: string;
+    readonly password: string;
+  }> = [];
 
   const decodeBody = Schema.decodeUnknownSync(
     Schema.Struct({
+      name: Schema.optionalKey(Schema.String),
       email: Schema.optionalKey(Schema.String),
       password: Schema.optionalKey(Schema.String),
       code: Schema.optionalKey(Schema.String),
@@ -303,6 +321,35 @@ function makeFixture(
             redirect: false,
             token: `tok-${sid}`,
             user: { id: user.userId, email: user.email, name: "Reader" },
+          });
+        }
+
+        if (path === AUTH_PATHS.signUpEmail) {
+          const body = readBody(req);
+          const name = typeof body.name === "string" ? body.name : "";
+          const email = typeof body.email === "string" ? body.email : "";
+          const password =
+            typeof body.password === "string" ? body.password : "";
+          signUps.push({ name, email, password });
+          if (usersByEmail.has(email.toLowerCase())) {
+            return respond(
+              { code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" },
+              422,
+            );
+          }
+          signUpSeq += 1;
+          const user: FixtureUser = {
+            email,
+            userId: `signup_user_${signUpSeq}`,
+            readerId: `signup_reader_${signUpSeq}`,
+            isOwner: false,
+          };
+          usersByEmail.set(email.toLowerCase(), user);
+          usersById.set(user.userId, user);
+          const sid = issue(handle, url.origin, user, nowMs);
+          return respond({
+            token: `tok-${sid}`,
+            user: { id: user.userId, email, name },
           });
         }
 
@@ -506,6 +553,7 @@ function makeFixture(
     setClearCredentialsHook: (hook: typeof clearCredentialsHook) => {
       clearCredentialsHook = hook;
     },
+    signUps,
   };
 }
 
@@ -1415,6 +1463,72 @@ describe("AuthSession", () => {
               verifier: Redacted.make(HANDOFF_VERIFIER),
             }))._tag,
           ).toBe("Authenticated");
+        }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "validates sign-up locally, trims name and email, establishes the new account, and clears rejected attempts",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_700_000_000_000);
+        const server = yield* makeServer("https://read.example.org");
+        const handle = sessionHandleFor(server);
+        const fixture = makeFixture([server]);
+
+        yield* Effect.gen(function* () {
+          const auth = yield* AuthSession;
+
+          expect(
+            yield* Effect.flip(
+              auth.signIn(emailSignUp("   ", "new@example.org")),
+            ),
+          ).toEqual(new AuthCredentialsRejected({ reason: "sign_up_failed" }));
+          expect(
+            yield* Effect.flip(auth.signIn(emailSignUp("New", "   "))),
+          ).toEqual(new AuthCredentialsRejected({ reason: "invalid_email" }));
+          expect(
+            yield* Effect.flip(
+              auth.signIn(emailSignUp("New", "new@example.org", "short")),
+            ),
+          ).toEqual(
+            new AuthCredentialsRejected({ reason: "password_too_short" }),
+          );
+          expect(fixture.count(AUTH_PATHS.signUpEmail)).toBe(0);
+
+          const scope = yield* auth.signIn(
+            emailSignUp(" New Reader ", " new.reader@example.org "),
+          );
+          expect(scope._tag).toBe("Authenticated");
+          if (scope._tag === "Authenticated") {
+            expect(scope.scope.readerId).toBe("signup_reader_1");
+            expect(scope.scope.isOwner).toBe(false);
+          }
+          expect(fixture.signUps).toEqual([
+            {
+              name: "New Reader",
+              email: "new.reader@example.org",
+              password: PW,
+            },
+          ]);
+          expect((yield* auth.currentState)._tag).toBe("Authenticated");
+          expect((yield* auth.currentScope).readerId).toBe("signup_reader_1");
+          expect(fixture.offline(handle)).toMatchObject({
+            readerId: "signup_reader_1",
+            isOwner: false,
+          });
+
+          yield* auth.signOut;
+          expect(
+            yield* Effect.flip(
+              auth.signIn(
+                emailSignUp("Another Name", "NEW.READER@example.org"),
+              ),
+            ),
+          ).toEqual(new AuthCredentialsRejected({ reason: "email_taken" }));
+          expect((yield* auth.currentState)._tag).toBe("SignedOut");
+          expect(fixture.cookie(handle)).toBeUndefined();
+          expect(fixture.offline(handle)).toBeUndefined();
         }).pipe(Effect.provide(makeAuthLayer(server, fixture)));
       }).pipe(Effect.scoped),
   );

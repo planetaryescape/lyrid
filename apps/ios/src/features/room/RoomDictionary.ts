@@ -2,6 +2,7 @@ import type { Native } from "@effect/ui-native";
 import { Pressable } from "@effect/ui-native/kit";
 import { Effect, Schema } from "effect";
 import { AccountApi } from "../../account/AccountApi";
+import { DictionaryLookupSheet } from "../../dictionary/DictionaryLookupSheet";
 import { nativeButtons } from "../../ui/native";
 import {
   emptyState,
@@ -15,7 +16,6 @@ import {
   symbol,
   text,
   textButton,
-  title,
 } from "../../ui/pieces";
 import { theme } from "../../ui/theme";
 import { serif, type } from "../../ui/type";
@@ -777,102 +777,13 @@ export function renderDictionarySheets<M>(
       : null;
 
   if (model.dictSheet === "lookup") {
-    return sheet(h, {
-      title: "Look up a word",
-      onClose: actions.onCloseSheet,
-      children: [
-        field(h, {
-          id: "dictionary-lookup-input",
-          label: "English word",
-          value: model.dictLookupDraft,
-          placeholder: "Enter one English word",
-          onInput: actions.onLookupInput,
-        }),
-        filledButton(h, {
-          label: model.dictLookingUp ? "Looking up…" : "Look up",
-          onPress: actions.onLookupSubmit,
-          disabled:
-            model.dictLookingUp || model.dictLookupDraft.trim().length === 0,
-        }),
-        model.dictLookingUp && loading(h, "Checking English dictionary…"),
-        model.dictLookupError !== null &&
-          problem(h, model.dictLookupError, {
-            onPress: actions.onLookupSubmit,
-          }),
-        model.dictLookupResult !== null &&
-          h.view.style({ gap: 14 }).children(
-            hairline(h),
-            title(h, model.dictLookupResult.word, type.title2),
-            model.dictLookupResult.entries.length === 0 &&
-              text(
-                h,
-                `No English dictionary entry found for “${model.dictLookupResult.word}”.`,
-                type.body,
-                theme.muted,
-              ),
-            ...model.dictLookupResult.entries.map((entry, entryIndex) =>
-              h.view
-                .key(`entry-${entryIndex}`)
-                .style({ gap: 10 })
-                .children(
-                  entry.phonetic.length > 0 &&
-                    text(h, entry.phonetic, type.subheadline, theme.muted),
-                  ...entry.meanings.map((meaning, meaningIndex) =>
-                    h.view
-                      .key(`meaning-${entryIndex}-${meaningIndex}`)
-                      .style({ gap: 8 })
-                      .children(
-                        text(
-                          h,
-                          meaning.partOfSpeech,
-                          { ...type.subheadline, fontWeight: "500" },
-                          theme.soft,
-                        ),
-                        ...meaning.definitions.map((definition, defIndex) =>
-                          h.view
-                            .key(
-                              `def-${entryIndex}-${meaningIndex}-${defIndex}`,
-                            )
-                            .style({
-                              gap: 6,
-                              paddingBottom: 10,
-                              borderBottomWidth: 1,
-                              borderBottomColor: theme.separator,
-                            })
-                            .children(
-                              text(
-                                h,
-                                definition,
-                                {
-                                  fontFamily: serif,
-                                  fontSize: 17,
-                                  lineHeight: 24,
-                                },
-                                theme.ink,
-                              ),
-                              textButton(h, {
-                                label: "Save to dictionary",
-                                onPress: actions.onPrefillAddWord(
-                                  model.dictLookupResult !== null
-                                    ? model.dictLookupResult.word
-                                    : "",
-                                  definition,
-                                ),
-                              }),
-                            ),
-                        ),
-                      ),
-                  ),
-                  text(
-                    h,
-                    `From Free Dictionary API · ${entry.license.name}`,
-                    type.footnote,
-                    theme.muted,
-                  ),
-                ),
-            ),
-          ),
-      ],
+    return DictionaryLookupSheet(h, {
+      key: "dictionary-lookup-sheet",
+      props: { canSave: true },
+      onEmit: (event) =>
+        event._tag === "AddWord"
+          ? actions.onPrefillAddWord(event.word, event.sense)
+          : actions.onCloseSheet,
     });
   }
 

@@ -63,6 +63,7 @@ const Message = UiSchema.TaggedEnum({
   PassageOpened: { articleId: Schema.String },
   OpenFailed: { message: Schema.String },
   TimeChosen: { minutes: Minutes },
+  MinuteInvoked: { minutes: Minutes },
   AnyLength: {},
   QueryChanged: { query: Schema.String },
   Another: {},
@@ -639,14 +640,25 @@ const isLink = (query: string) => /^https?:\/\/\S+$/i.test(query.trim());
 
 const DeskView = Native.component({
   name: "DeskView",
-  props: Schema.Struct({ active: Schema.Boolean }),
+  props: Schema.Struct({
+    active: Schema.Boolean,
+    minutes: Schema.optionalKey(Minutes),
+  }),
   model: Model,
   message: Message,
   restore: false,
 }).make({
-  init: ($) => $.set(initialModel).run(Start.make({})),
-  onPropsChange: (props, previous) =>
-    props.active && !previous.active ? Message.Resumed() : undefined,
+  init: ($) =>
+    $.set({ ...initialModel, time: $.props.minutes ?? null }).run(
+      Start.make({}),
+    ),
+  onPropsChange: (props, previous) => {
+    if (props.active && !previous.active) return Message.Resumed();
+    if (props.minutes !== undefined && props.minutes !== previous.minutes) {
+      return Message.MinuteInvoked({ minutes: props.minutes });
+    }
+    return undefined;
+  },
   update: {
     Started: ($, { status }) => {
       if (status !== "signed_in") {
@@ -801,6 +813,16 @@ const DeskView = Native.component({
         return $.evolve({ time }).run(local($.model, { time }));
       }
       const { changes, command } = search($.model, { time });
+      return $.evolve(changes).run(command);
+    },
+    MinuteInvoked: ($, { minutes }) => {
+      if ($.model.time === minutes) return $;
+      if ($.model.status !== "signed_in") {
+        return $.evolve({ time: minutes }).run(
+          local($.model, { time: minutes }),
+        );
+      }
+      const { changes, command } = search($.model, { time: minutes });
       return $.evolve(changes).run(command);
     },
     AnyLength: ($) => {

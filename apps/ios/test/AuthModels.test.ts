@@ -25,6 +25,7 @@ import {
   fetchBetterAuthSession,
   fetchConvexToken,
   postEmailPasswordSignIn,
+  postEmailSignUp,
   postRedeemIosHandoff,
   postSignOut,
   postTwoFactorVerify,
@@ -433,6 +434,130 @@ describe("AuthModels and AuthTransport contracts", () => {
           }),
           disposition: "retryable_code",
         });
+      }),
+  );
+
+  it.effect(
+    "posts sign-up with name, email and password and maps Better Auth sign-up rejections",
+    () =>
+      Effect.gen(function* () {
+        const origin = yield* parseServerOrigin("https://join.example.org");
+        const server = yield* parseMobileServerConfig(
+          origin,
+          makeConfig(origin),
+        );
+        const handle = sessionHandleFor(server);
+        const sent: Array<{
+          readonly url: string;
+          readonly method: string;
+          readonly body: unknown;
+        }> = [];
+        const transport: PrivateAuthTransportInterface = {
+          ...stub({ token: "synthetic", user: {} }, 200),
+          send: (_h, request) =>
+            Effect.gen(function* () {
+              sent.push({
+                url: request.url,
+                method: request.method,
+                body:
+                  request.body._tag === "Uint8Array"
+                    ? JSON.parse(new TextDecoder().decode(request.body.body))
+                    : null,
+              });
+              return yield* Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ token: "synthetic" }), {
+                    status: 200,
+                    headers: { "content-type": "application/json" },
+                  }),
+                ),
+              );
+            }),
+        };
+        yield* postEmailSignUp(
+          transport,
+          server,
+          handle,
+          "Sam",
+          "sam@example.org",
+          Redacted.make("long-enough-password"),
+          NO_RETRY,
+        );
+        expect(sent).toEqual([
+          {
+            url: `${server.authBaseUrl}/sign-up/email`,
+            method: "POST",
+            body: {
+              name: "Sam",
+              email: "sam@example.org",
+              password: "long-enough-password",
+            },
+          },
+        ]);
+
+        const signUp = (body: unknown, status: number) =>
+          postEmailSignUp(
+            stub(body, status),
+            server,
+            handle,
+            "Sam",
+            "sam@example.org",
+            Redacted.make("long-enough-password"),
+            NO_RETRY,
+          );
+        const cases: ReadonlyArray<
+          readonly [
+            unknown,
+            number,
+            AuthCredentialsRejected | AuthProtocolError,
+          ]
+        > = [
+          [
+            { code: "SIGN_UP_CLOSED" },
+            403,
+            new AuthCredentialsRejected({ reason: "sign_up_closed" }),
+          ],
+          [
+            { code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" },
+            422,
+            new AuthCredentialsRejected({ reason: "email_taken" }),
+          ],
+          [
+            { code: "PASSWORD_TOO_LONG" },
+            422,
+            new AuthCredentialsRejected({ reason: "password_too_long" }),
+          ],
+          [
+            { code: "PASSWORD_TOO_SHORT" },
+            400,
+            new AuthCredentialsRejected({ reason: "password_too_short" }),
+          ],
+          [
+            { code: "INVALID_EMAIL" },
+            400,
+            new AuthCredentialsRejected({ reason: "invalid_email" }),
+          ],
+          [
+            { code: "TOO_MANY_REQUESTS" },
+            429,
+            new AuthCredentialsRejected({ reason: "sign_up_rate_limited" }),
+          ],
+          [
+            { code: "TOO_MANY_REQUESTS" },
+            400,
+            new AuthCredentialsRejected({ reason: "sign_up_rate_limited" }),
+          ],
+          [{}, 422, new AuthCredentialsRejected({ reason: "sign_up_failed" })],
+          [
+            { code: "OTHER" },
+            500,
+            new AuthProtocolError({ reason: "http_status", status: 500 }),
+          ],
+        ];
+        for (const [body, status, expected] of cases) {
+          expect(yield* Effect.flip(signUp(body, status))).toEqual(expected);
+        }
       }),
   );
 });

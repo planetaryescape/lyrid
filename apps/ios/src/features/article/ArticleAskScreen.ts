@@ -1,13 +1,8 @@
 import { Native } from "@effect/ui-native";
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  Pressable,
-} from "@effect/ui-native/kit";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Alert, Keyboard, Pressable } from "@effect/ui-native/kit";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
-import { AccountApi } from "../../account/AccountApi";
+import { AccountApi, AccountApiError } from "../../account/AccountApi";
 import { AccountSessionHost } from "../../app/AccountSessionHost";
 import { firstText } from "../../firstText";
 import { nativeButtons } from "../../ui/native";
@@ -28,9 +23,20 @@ import { serif, type } from "../../ui/type";
 import { answerView, plainAnswer } from "../ask/AnswerView";
 import {
   clipText,
-  postSiteEndpoint,
   splitParagraphs,
+  streamSiteEndpoint,
 } from "../ask/AskTransport";
+import {
+  condenseForLocalModel,
+  localReadingInstructions,
+  localSummaryQuestion,
+} from "../ask/LocalAnswers";
+import {
+  answerLocally,
+  LocalModelFailure,
+  localModelsAvailable,
+} from "../../localModels/LocalModels";
+import { deviceOnlyMessage, loadDeviceOnly } from "../settings/askPreferences";
 
 const Turn = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
@@ -140,11 +146,14 @@ const Message = UiSchema.TaggedEnum({
     summaryId: Schema.NullOr(Schema.String),
     summaryThesis: Schema.NullOr(Schema.String),
     summaryGist: Schema.NullOr(Schema.String),
+    deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
   },
   LoadFailed: { message: Schema.String },
   DraftChanged: { text: Schema.String },
   SubmitAsk: {},
   StopAsk: {},
+  AskProgress: { answerId: Schema.String, text: Schema.String },
   Asked: {
     answerId: Schema.String,
     thread: SavedThread,
@@ -160,6 +169,8 @@ const Message = UiSchema.TaggedEnum({
   ThreadMenu: { threadId: Schema.String, item: Schema.String },
   FollowUpChanged: { text: Schema.String },
   SubmitFollowUp: { threadId: Schema.String },
+  StopFollowUp: { threadId: Schema.String },
+  FollowUpProgress: { threadId: Schema.String, text: Schema.String },
   FollowedUp: {
     threadId: Schema.String,
     turns: Schema.Array(Turn),
@@ -183,6 +194,20 @@ const Message = UiSchema.TaggedEnum({
   SummariseFailed: { message: Schema.String },
 });
 
+const AskArticleResult = Schema.Union([
+  Message.cases.AskProgress,
+  Message.cases.Asked,
+  Message.cases.AskFailed,
+]);
+type AskArticleResult = typeof AskArticleResult.Type;
+
+const FollowUpResult = Schema.Union([
+  Message.cases.FollowUpProgress,
+  Message.cases.FollowedUp,
+  Message.cases.FollowUpFailed,
+]);
+type FollowUpResult = typeof FollowUpResult.Type;
+
 class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
   "ArticleAsk.load",
   {
@@ -200,6 +225,10 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
       (api) =>
         ({ articleId, thread }) =>
           Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            const localAvailable = deviceOnly
+              ? yield* localModelsAvailable
+              : false;
             const article = yield* api.query(
               "articles:getById",
               { articleId },
@@ -215,6 +244,8 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
                 summaryId: null,
                 summaryThesis: null,
                 summaryGist: null,
+                deviceOnly,
+                localAvailable,
               });
             }
             const isBook = article.bookUnitCount !== undefined;
@@ -275,6 +306,8 @@ class LoadArticleAsk extends Command.Service<LoadArticleAsk>()(
               summaryId: summary?._id ?? null,
               summaryThesis: summary?.thesis ?? null,
               summaryGist: summary?.gist ?? null,
+              deviceOnly,
+              localAvailable,
             });
           }).pipe(
             Effect.catch((error) =>
@@ -294,8 +327,9 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
     question: Schema.String,
     answerId: Schema.String,
   },
-  success: Schema.Union([Message.cases.Asked, Message.cases.AskFailed]),
+  success: AskArticleResult,
   mode: "switch",
+  stream: true,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -316,76 +350,150 @@ class AskArticle extends Command.Service<AskArticle>()("ArticleAsk.ask", {
         readonly question: string;
         readonly answerId: string;
       }) =>
-        Effect.gen(function* () {
-          const payload = {
-            mode: "article",
-            articleId,
-            ...(unitIndex !== null ? { unitIndex } : {}),
-            title: clipText(articleTitle, 500),
-            paragraphs,
-            selection: "",
-            paragraphIndex: null,
-            question,
-            length: "standard",
-            level: "balanced",
-            depth: "quick",
-            web: false,
-            history: [],
-          };
-          const reply = yield* postSiteEndpoint("/api/companion", payload);
-          const turns: Array<typeof Turn.Type> = [
-            { role: "assistant", content: reply.text },
-          ];
-          const saved = yield* api
-            .mutation(
-              "companionThreads:keep",
-              {
-                articleId,
-                answerId,
-                mode: "article",
-                selection: "",
-                question,
-                ...(unitIndex !== null ? { unitIndex } : {}),
-                turns,
-                ...(reply.model !== null ? { model: reply.model } : {}),
-              },
-              Schema.String,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: (id) => ({ id, saveProblem: null }),
-                onFailure: (error) => ({
-                  id: answerId,
-                  saveProblem: `Answered, but could not save this thread: ${error.message}`,
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            if (deviceOnly) {
+              return Stream.fromEffect(
+                Effect.gen(function* () {
+                  if (!(yield* localModelsAvailable)) {
+                    return Message.AskFailed({
+                      answerId,
+                      question,
+                      message: deviceOnlyMessage,
+                    });
+                  }
+                  const input =
+                    question +
+                    "\n\nPassage:\n" +
+                    condenseForLocalModel(paragraphs);
+                  return yield* answerLocally({
+                    instructions: localReadingInstructions,
+                    input,
+                  }).pipe(
+                    Effect.map((reply) => {
+                      const turns: Array<typeof Turn.Type> = [
+                        { role: "assistant", content: reply.text },
+                      ];
+                      return Message.Asked({
+                        answerId,
+                        thread: {
+                          _id: answerId,
+                          mode: "article",
+                          selection: "",
+                          question,
+                          ...(unitIndex !== null ? { unitIndex } : {}),
+                          turns,
+                          model: reply.source,
+                          answerId,
+                          updatedAt: Date.now(),
+                        },
+                        saveProblem: null,
+                      });
+                    }),
+                    Effect.catch((error: LocalModelFailure) =>
+                      Effect.succeed(
+                        Message.AskFailed({
+                          answerId,
+                          question,
+                          message: error.message,
+                        }),
+                      ),
+                    ),
+                  );
                 }),
-              }),
-            );
-          return Message.Asked({
-            answerId,
-            thread: {
-              _id: saved.id,
+              );
+            }
+            const payload = {
               mode: "article",
-              selection: "",
-              question,
+              articleId,
               ...(unitIndex !== null ? { unitIndex } : {}),
-              turns,
-              ...(reply.model !== null ? { model: reply.model } : {}),
-              answerId,
-              updatedAt: Date.now(),
-            },
-            saveProblem: saved.saveProblem,
-          });
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.AskFailed({
-                answerId,
-                question,
-                message: error.message,
-              }),
-            ),
-          ),
+              title: clipText(articleTitle, 500),
+              paragraphs,
+              selection: "",
+              paragraphIndex: null,
+              question,
+              length: "standard",
+              level: "balanced",
+              depth: "quick",
+              web: false,
+              history: [],
+            };
+            return streamSiteEndpoint("/api/companion", payload).pipe(
+              Stream.provideService(AccountSessionHost, host),
+              Stream.flatMap(
+                (update): Stream.Stream<AskArticleResult, never, never> => {
+                  if (update._tag === "Progress") {
+                    return Stream.succeed(
+                      Message.AskProgress({
+                        answerId,
+                        text: update.text,
+                      }),
+                    );
+                  }
+                  return Stream.fromEffect(
+                    Effect.gen(function* () {
+                      const turns: Array<typeof Turn.Type> = [
+                        { role: "assistant", content: update.text },
+                      ];
+                      const saved = yield* api
+                        .mutation(
+                          "companionThreads:keep",
+                          {
+                            articleId,
+                            answerId,
+                            mode: "article",
+                            selection: "",
+                            question,
+                            ...(unitIndex !== null ? { unitIndex } : {}),
+                            turns,
+                            ...(update.model !== null
+                              ? { model: update.model }
+                              : {}),
+                          },
+                          Schema.String,
+                        )
+                        .pipe(
+                          Effect.match({
+                            onSuccess: (id) => ({ id, saveProblem: null }),
+                            onFailure: (error) => ({
+                              id: answerId,
+                              saveProblem: `Answered, but could not save this thread: ${error.message}`,
+                            }),
+                          }),
+                        );
+                      return Message.Asked({
+                        answerId,
+                        thread: {
+                          _id: saved.id,
+                          mode: "article",
+                          selection: "",
+                          question,
+                          ...(unitIndex !== null ? { unitIndex } : {}),
+                          turns,
+                          ...(update.model !== null
+                            ? { model: update.model }
+                            : {}),
+                          answerId,
+                          updatedAt: Date.now(),
+                        },
+                        saveProblem: saved.saveProblem,
+                      });
+                    }),
+                  );
+                },
+              ),
+              Stream.catch((error: AccountApiError) =>
+                Stream.succeed(
+                  Message.AskFailed({
+                    answerId,
+                    question,
+                    message: error.message,
+                  }),
+                ),
+              ),
+            );
+          }),
         );
     }),
   );
@@ -402,10 +510,12 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
       question: Schema.String,
     },
     success: Schema.Union([
+      Message.cases.FollowUpProgress,
       Message.cases.FollowedUp,
       Message.cases.FollowUpFailed,
     ]),
     mode: "switch",
+    stream: true,
   },
 ) {
   static readonly layer = this.toLayer(
@@ -424,73 +534,147 @@ class FollowUpThread extends Command.Service<FollowUpThread>()(
         readonly paragraphs: ReadonlyArray<string>;
         readonly thread: typeof SavedThread.Type;
         readonly question: string;
-      }) =>
-        Effect.gen(function* () {
-          const nextHistory: Array<typeof Turn.Type> = [
-            ...thread.turns,
-            { role: "user", content: question },
-          ];
-          const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
-            role: turn.role,
-            content: clipText(turn.content, 12_000),
-          }));
-          const payload = {
-            mode: thread.mode,
-            articleId,
-            ...(thread.unitIndex !== undefined
-              ? { unitIndex: thread.unitIndex }
-              : {}),
-            title: clipText(articleTitle, 500),
-            paragraphs,
-            selection: clipText(thread.selection, 4000),
-            paragraphIndex: thread.paragraphIndex ?? null,
-            ...askedQuestion(thread, question),
-            length: "standard",
-            level: "balanced",
-            depth: "quick",
-            web: false,
-            history: trimmedHistory,
-          };
-          const reply = yield* postSiteEndpoint("/api/companion", payload);
-          const updatedTurns: Array<typeof Turn.Type> = [
-            ...nextHistory,
-            { role: "assistant", content: reply.text },
-          ];
-          const saveProblem = yield* api
-            .mutation(
-              "companionThreads:updateTurns",
-              {
-                threadId: thread._id,
-                turns: updatedTurns,
-                ...(reply.model !== null ? { model: reply.model } : {}),
-              },
-              Schema.Unknown,
-            )
-            .pipe(
-              Effect.match({
-                onSuccess: () => null,
-                onFailure: (error) =>
-                  `Answered, but could not save follow-up: ${error.message}`,
-              }),
+      }) => {
+        const nextHistory: Array<typeof Turn.Type> = [
+          ...thread.turns,
+          { role: "user", content: question },
+        ];
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const deviceOnly = yield* loadDeviceOnly;
+            if (deviceOnly) {
+              return Stream.fromEffect(
+                Effect.gen(function* () {
+                  if (!(yield* localModelsAvailable)) {
+                    return Message.FollowUpFailed({
+                      threadId: thread._id,
+                      question,
+                      message: deviceOnlyMessage,
+                    });
+                  }
+                  const prior = nextHistory
+                    .slice(-12)
+                    .map(
+                      (turn) => `${turn.role}: ${clipText(turn.content, 1200)}`,
+                    )
+                    .join("\n");
+                  const passage =
+                    thread.selection.trim().length > 0
+                      ? "Selection:\n" +
+                        clipText(thread.selection, 3000) +
+                        "\n\nPassage:\n" +
+                        condenseForLocalModel(paragraphs)
+                      : "Passage:\n" + condenseForLocalModel(paragraphs);
+                  const input =
+                    prior + "\n\n" + passage + "\n\nQuestion: " + question;
+                  return yield* answerLocally({
+                    instructions: localReadingInstructions,
+                    input,
+                  }).pipe(
+                    Effect.map((reply) => ({
+                      _tag: "FollowedUp" as const,
+                      threadId: thread._id,
+                      turns: [
+                        ...nextHistory,
+                        { role: "assistant" as const, content: reply.text },
+                      ],
+                      model: reply.source,
+                      saveProblem: null,
+                    })),
+                    Effect.catch((error: LocalModelFailure) =>
+                      Effect.succeed(
+                        Message.FollowUpFailed({
+                          threadId: thread._id,
+                          question,
+                          message: error.message,
+                        }),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            }
+            const trimmedHistory = nextHistory.slice(-30).map((turn) => ({
+              role: turn.role,
+              content: clipText(turn.content, 12_000),
+            }));
+            const payload = {
+              mode: thread.mode,
+              articleId,
+              ...(thread.unitIndex !== undefined
+                ? { unitIndex: thread.unitIndex }
+                : {}),
+              title: clipText(articleTitle, 500),
+              paragraphs,
+              selection: clipText(thread.selection, 4000),
+              paragraphIndex: thread.paragraphIndex ?? null,
+              ...askedQuestion(thread, question),
+              length: "standard",
+              level: "balanced",
+              depth: "quick",
+              web: false,
+              history: trimmedHistory,
+            };
+            return streamSiteEndpoint("/api/companion", payload).pipe(
+              Stream.provideService(AccountSessionHost, host),
+              Stream.flatMap(
+                (update): Stream.Stream<FollowUpResult, never, never> => {
+                  if (update._tag === "Progress") {
+                    return Stream.succeed(
+                      Message.FollowUpProgress({
+                        threadId: thread._id,
+                        text: update.text,
+                      }),
+                    );
+                  }
+                  return Stream.fromEffect(
+                    Effect.gen(function* () {
+                      const updatedTurns: Array<typeof Turn.Type> = [
+                        ...nextHistory,
+                        { role: "assistant", content: update.text },
+                      ];
+                      const saveProblem = yield* api
+                        .mutation(
+                          "companionThreads:updateTurns",
+                          {
+                            threadId: thread._id,
+                            turns: updatedTurns,
+                            ...(update.model !== null
+                              ? { model: update.model }
+                              : {}),
+                          },
+                          Schema.Unknown,
+                        )
+                        .pipe(
+                          Effect.match({
+                            onSuccess: () => null,
+                            onFailure: (error) =>
+                              `Answered, but could not save follow-up: ${error.message}`,
+                          }),
+                        );
+                      return Message.FollowedUp({
+                        threadId: thread._id,
+                        turns: updatedTurns,
+                        model: update.model,
+                        saveProblem,
+                      });
+                    }),
+                  );
+                },
+              ),
+              Stream.catch((error: AccountApiError) =>
+                Stream.succeed(
+                  Message.FollowUpFailed({
+                    threadId: thread._id,
+                    question,
+                    message: error.message,
+                  }),
+                ),
+              ),
             );
-          return Message.FollowedUp({
-            threadId: thread._id,
-            turns: updatedTurns,
-            model: reply.model,
-            saveProblem,
-          });
-        }).pipe(
-          Effect.provideService(AccountSessionHost, host),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.FollowUpFailed({
-                threadId: thread._id,
-                question,
-                message: error.message,
-              }),
-            ),
-          ),
+          }),
         );
+      };
     }),
   );
 }
@@ -555,6 +739,31 @@ class GenerateSummary extends Command.Service<GenerateSummary>()(
           readonly expectedSummaryId: string | null;
         }) =>
           Effect.gen(function* () {
+            if (yield* loadDeviceOnly) {
+              if (!(yield* localModelsAvailable)) {
+                return Message.SummariseFailed({ message: deviceOnlyMessage });
+              }
+              return yield* answerLocally({
+                instructions: localReadingInstructions,
+                input:
+                  localSummaryQuestion +
+                  "\n\nPassage:\n" +
+                  condenseForLocalModel(paragraphs),
+              }).pipe(
+                Effect.map((reply) =>
+                  Message.Summarised({
+                    summaryId: null,
+                    summaryThesis: null,
+                    summaryGist: reply.text,
+                  }),
+                ),
+                Effect.catch((error: LocalModelFailure) =>
+                  Effect.succeed(
+                    Message.SummariseFailed({ message: error.message }),
+                  ),
+                ),
+              );
+            }
             yield* api.action(
               "actions/summarize:generate",
               {
@@ -605,6 +814,8 @@ const ArticleAskView = Native.component({
   }),
   model: Schema.Struct({
     loading: Schema.Boolean,
+    deviceOnly: Schema.Boolean,
+    localAvailable: Schema.Boolean,
     loadProblem: Schema.NullOr(Schema.String),
     articleTitle: Schema.NullOr(Schema.String),
     isBook: Schema.Boolean,
@@ -616,10 +827,13 @@ const ArticleAskView = Native.component({
     asking: Schema.Boolean,
     activeAnswerId: Schema.NullOr(Schema.String),
     waitingQuestion: Schema.NullOr(Schema.String),
+    streamingAnswer: Schema.NullOr(Schema.String),
     askProblem: Schema.NullOr(Schema.String),
     lastFailedQuestion: Schema.NullOr(Schema.String),
     followUpDraft: Schema.String,
     followingUpId: Schema.NullOr(Schema.String),
+    followUpQuestion: Schema.NullOr(Schema.String),
+    streamingFollowUp: Schema.NullOr(Schema.String),
     followUpProblem: Schema.NullOr(Schema.String),
     deletingId: Schema.NullOr(Schema.String),
     deleteProblem: Schema.NullOr(Schema.String),
@@ -636,6 +850,8 @@ const ArticleAskView = Native.component({
   init: ($) =>
     $.set({
       loading: true,
+      deviceOnly: false,
+      localAvailable: false,
       loadProblem: null,
       articleTitle: null,
       isBook: false,
@@ -647,10 +863,13 @@ const ArticleAskView = Native.component({
       asking: false,
       activeAnswerId: null,
       waitingQuestion: null,
+      streamingAnswer: null,
       askProblem: null,
       lastFailedQuestion: null,
       followUpDraft: "",
       followingUpId: null,
+      followUpQuestion: null,
+      streamingFollowUp: null,
       followUpProblem: null,
       deletingId: null,
       deleteProblem: null,
@@ -688,10 +907,14 @@ const ArticleAskView = Native.component({
         summaryId,
         summaryThesis,
         summaryGist,
+        deviceOnly,
+        localAvailable,
       },
     ) =>
       $.evolve({
         loading: false,
+        deviceOnly,
+        localAvailable,
         loadProblem: null,
         articleTitle,
         isBook,
@@ -709,7 +932,13 @@ const ArticleAskView = Native.component({
       $.evolve({ loading: false, loadProblem: message }),
     DraftChanged: ($, { text: value }) => $.evolve({ draft: value }),
     SubmitAsk: ($) => {
-      if ($.model.asking || $.model.articleTitle === null) return $;
+      if (
+        $.model.asking ||
+        $.model.articleTitle === null ||
+        ($.model.deviceOnly && !$.model.localAvailable)
+      ) {
+        return $;
+      }
       const question = clipText($.model.draft.trim(), 2000);
       if (!question) return $;
       const answerId = `ios-${$.props.articleId}-${Date.now()}-${$.model.nextAnswer}`;
@@ -718,6 +947,7 @@ const ArticleAskView = Native.component({
         asking: true,
         activeAnswerId: answerId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextAnswer: $.model.nextAnswer + 1,
@@ -740,11 +970,16 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             draft:
               $.model.draft.trim().length > 0
                 ? $.model.draft
                 : ($.model.waitingQuestion ?? ""),
           }).run(Command.interrupt(AskArticle)),
+    AskProgress: ($, { answerId, text }) =>
+      answerId !== $.model.activeAnswerId || !$.model.asking
+        ? $
+        : $.evolve({ streamingAnswer: text }),
     Asked: ($, { answerId, thread, saveProblem }) =>
       answerId !== $.model.activeAnswerId
         ? $
@@ -752,6 +987,7 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: saveProblem,
             lastFailedQuestion: null,
             threads: [thread, ...$.model.threads],
@@ -766,12 +1002,19 @@ const ArticleAskView = Native.component({
             asking: false,
             activeAnswerId: null,
             waitingQuestion: null,
+            streamingAnswer: null,
             askProblem: message,
             lastFailedQuestion: question,
             draft: $.model.draft.trim().length > 0 ? $.model.draft : question,
           }),
     RetryAsk: ($) => {
-      if ($.model.asking || $.model.articleTitle === null) return $;
+      if (
+        $.model.asking ||
+        $.model.articleTitle === null ||
+        ($.model.deviceOnly && !$.model.localAvailable)
+      ) {
+        return $;
+      }
       const question = clipText(
         firstText($.model.draft.trim(), $.model.lastFailedQuestion).trim(),
         2000,
@@ -783,6 +1026,7 @@ const ArticleAskView = Native.component({
         asking: true,
         activeAnswerId: answerId,
         waitingQuestion: question,
+        streamingAnswer: null,
         askProblem: null,
         lastFailedQuestion: null,
         nextAnswer: $.model.nextAnswer + 1,
@@ -842,7 +1086,11 @@ const ArticleAskView = Native.component({
     },
     FollowUpChanged: ($, { text: value }) => $.evolve({ followUpDraft: value }),
     SubmitFollowUp: ($, { threadId }) => {
-      if ($.model.followingUpId !== null || $.model.articleTitle === null) {
+      if (
+        $.model.followingUpId !== null ||
+        $.model.articleTitle === null ||
+        ($.model.deviceOnly && !$.model.localAvailable)
+      ) {
         return $;
       }
       const thread = $.model.threads.find((item) => item._id === threadId);
@@ -858,6 +1106,8 @@ const ArticleAskView = Native.component({
       return $.evolve({
         followUpDraft: "",
         followingUpId: threadId,
+        followUpQuestion: question,
+        streamingFollowUp: null,
         followUpProblem: null,
       }).run(
         Keyboard.Dismiss.make().pipe(Command.asNoop),
@@ -870,9 +1120,28 @@ const ArticleAskView = Native.component({
         }),
       );
     },
+    StopFollowUp: ($, { threadId }) =>
+      $.model.followingUpId !== threadId
+        ? $
+        : $.evolve({
+            followingUpId: null,
+            followUpQuestion: null,
+            streamingFollowUp: null,
+            followUpProblem: null,
+            followUpDraft:
+              $.model.followUpDraft.trim().length > 0
+                ? $.model.followUpDraft
+                : ($.model.followUpQuestion ?? ""),
+          }).run(Command.interrupt(FollowUpThread)),
+    FollowUpProgress: ($, { threadId, text }) =>
+      threadId !== $.model.followingUpId
+        ? $
+        : $.evolve({ streamingFollowUp: text }),
     FollowedUp: ($, { threadId, turns, model, saveProblem }) =>
       $.evolve({
         followingUpId: null,
+        followUpQuestion: null,
+        streamingFollowUp: null,
         followUpProblem: saveProblem,
         threads: $.model.threads.map((item) =>
           item._id === threadId
@@ -888,6 +1157,8 @@ const ArticleAskView = Native.component({
     FollowUpFailed: ($, { question, message }) =>
       $.evolve({
         followingUpId: null,
+        followUpQuestion: null,
+        streamingFollowUp: null,
         followUpProblem: message,
         followUpDraft:
           $.model.followUpDraft.trim().length > 0
@@ -918,7 +1189,8 @@ const ArticleAskView = Native.component({
       if (
         $.model.summarising ||
         $.model.articleTitle === null ||
-        $.model.paragraphs.length === 0
+        $.model.paragraphs.length === 0 ||
+        ($.model.deviceOnly && !$.model.localAvailable)
       ) {
         return $;
       }
@@ -944,7 +1216,8 @@ const ArticleAskView = Native.component({
   },
   view: (h, model) => {
     const noun = model.isBook ? "book" : "article";
-    const canAsk = !model.asking && model.draft.trim().length > 0;
+    const local = !model.deviceOnly || model.localAvailable;
+    const canAsk = !model.asking && local && model.draft.trim().length > 0;
     return screen(h).children(
       topBar(h, {
         title: `Ask the ${noun}`,
@@ -967,82 +1240,86 @@ const ArticleAskView = Native.component({
           model.articleTitle !== null &&
           h.view.style({ gap: 20 }).children(
             h.view.style(cardStyle()).children(
-              h.view
-                .style({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                })
-                .children(
-                  h.input
-                    .prop("testID", "article-ask-input")
-                    .prop("accessibilityLabel", `Ask about this ${noun}`)
-                    .prop("placeholder", `Ask about the whole ${noun}`)
-                    .prop("placeholderTextColor", theme.muted)
-                    .prop("value", model.draft)
-                    .prop("multiline", true)
-                    .prop("editable", !model.asking)
-                    .prop("returnKeyType", "send")
-                    .style({
-                      flex: 1,
-                      minHeight: 40,
-                      maxHeight: 120,
-                      paddingVertical: 6,
-                      color: theme.ink,
-                      fontSize: 17,
-                    })
-                    .on("input", ({ value }) =>
-                      Message.DraftChanged({ text: value }),
-                    )
-                    .on("submit", () => Message.SubmitAsk()),
-                  h.view
-                    .style({
-                      width: 56,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    })
-                    .children(
-                      model.asking
-                        ? Pressable(h, {
-                            props: { pressedStyle: { opacity: 0.55 } },
-                            onPress: Message.StopAsk(),
-                          })
-                            .prop("accessible", true)
-                            .prop("role", "button")
-                            .prop("accessibilityLabel", "Stop")
-                            .style({
-                              minHeight: 44,
-                              paddingHorizontal: 8,
-                              justifyContent: "center",
+              model.deviceOnly &&
+                !model.localAvailable &&
+                problem(h, deviceOnlyMessage),
+              local &&
+                h.view
+                  .style({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                  })
+                  .children(
+                    h.input
+                      .prop("testID", "article-ask-input")
+                      .prop("accessibilityLabel", `Ask about this ${noun}`)
+                      .prop("placeholder", `Ask about the whole ${noun}`)
+                      .prop("placeholderTextColor", theme.muted)
+                      .prop("value", model.draft)
+                      .prop("multiline", true)
+                      .prop("editable", !model.asking)
+                      .prop("returnKeyType", "send")
+                      .style({
+                        flex: 1,
+                        minHeight: 40,
+                        maxHeight: 120,
+                        paddingVertical: 6,
+                        color: theme.ink,
+                        fontSize: 17,
+                      })
+                      .on("input", ({ value }) =>
+                        Message.DraftChanged({ text: value }),
+                      )
+                      .on("submit", () => Message.SubmitAsk()),
+                    h.view
+                      .style({
+                        width: 56,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      })
+                      .children(
+                        model.asking
+                          ? Pressable(h, {
+                              props: { pressedStyle: { opacity: 0.55 } },
+                              onPress: Message.StopAsk(),
                             })
-                            .children(
-                              text(h, "Stop", type.subheadline, theme.ink),
-                            )
-                        : Pressable(h, {
-                            props: {
-                              disabled: !canAsk,
-                              pressedStyle: { opacity: 0.55 },
-                            },
-                            onPress: Message.SubmitAsk(),
-                          })
-                            .prop("accessible", true)
-                            .prop("role", "button")
-                            .prop("accessibilityLabel", "Ask")
-                            .style({
-                              minHeight: 44,
-                              paddingHorizontal: 8,
-                              justifyContent: "center",
+                              .prop("accessible", true)
+                              .prop("role", "button")
+                              .prop("accessibilityLabel", "Stop")
+                              .style({
+                                minHeight: 44,
+                                paddingHorizontal: 8,
+                                justifyContent: "center",
+                              })
+                              .children(
+                                text(h, "Stop", type.subheadline, theme.ink),
+                              )
+                          : Pressable(h, {
+                              props: {
+                                disabled: !canAsk,
+                                pressedStyle: { opacity: 0.55 },
+                              },
+                              onPress: Message.SubmitAsk(),
                             })
-                            .children(
-                              text(
-                                h,
-                                "Ask",
-                                type.button,
-                                canAsk ? theme.ink : theme.muted,
+                              .prop("accessible", true)
+                              .prop("role", "button")
+                              .prop("accessibilityLabel", "Ask")
+                              .style({
+                                minHeight: 44,
+                                paddingHorizontal: 8,
+                                justifyContent: "center",
+                              })
+                              .children(
+                                text(
+                                  h,
+                                  "Ask",
+                                  type.button,
+                                  canAsk ? theme.ink : theme.muted,
+                                ),
                               ),
-                            ),
-                    ),
-                ),
+                      ),
+                  ),
               model.askProblem !== null &&
                 problem(
                   h,
@@ -1053,12 +1330,17 @@ const ArticleAskView = Native.component({
                 ),
             ),
             model.waitingQuestion !== null &&
-              h.view
-                .style(cardStyle())
-                .children(
-                  title(h, model.waitingQuestion, type.rowTitle),
-                  loading(h, `Reading this ${noun}…`),
-                ),
+              h.view.style(cardStyle()).children(
+                title(h, model.waitingQuestion, type.rowTitle),
+                model.streamingAnswer !== null &&
+                  model.streamingAnswer.trim().length > 0
+                  ? answerView(h, {
+                      id: "article-ask-streaming",
+                      text: model.streamingAnswer,
+                      lead: false,
+                    })
+                  : loading(h, `Reading this ${noun}…`),
+              ),
             !model.isBook &&
               h.view.style({ gap: 8 }).children(
                 title(h, "Summary", {
@@ -1084,6 +1366,7 @@ const ArticleAskView = Native.component({
                             lead: false,
                           }),
                         model.paragraphs.length > 0 &&
+                          local &&
                           textButton(h, {
                             label:
                               model.summaryGist === null ? "Summarise" : "Redo",
@@ -1222,75 +1505,121 @@ const ArticleAskView = Native.component({
                               theme.ink,
                             ).key(`${thread._id}-turn-${index}`),
                       ),
+                      busy &&
+                        model.streamingFollowUp !== null &&
+                        model.streamingFollowUp.trim().length > 0 &&
+                        h.view
+                          .style({
+                            paddingLeft: 14,
+                            borderLeftWidth: 2,
+                            borderColor: theme.rule,
+                          })
+                          .children(
+                            answerView(h, {
+                              id: `${thread._id}-streaming`,
+                              text: model.streamingFollowUp,
+                              lead: false,
+                            }),
+                          ),
                       hairline(h),
-                      h.view
-                        .style({
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 10,
-                        })
-                        .children(
-                          h.input
-                            .prop("testID", `followup-${thread._id}`)
-                            .prop("accessibilityLabel", "Ask a follow-up")
-                            .prop("placeholder", "Ask a follow-up")
-                            .prop("placeholderTextColor", theme.muted)
-                            .prop("value", model.followUpDraft)
-                            .prop("multiline", true)
-                            .prop("editable", !busy)
-                            .prop("returnKeyType", "send")
-                            .style({
-                              flex: 1,
-                              minHeight: 40,
-                              maxHeight: 100,
-                              paddingVertical: 6,
-                              color: theme.ink,
-                              fontSize: 17,
-                            })
-                            .on("input", ({ value }) =>
-                              Message.FollowUpChanged({ text: value }),
-                            )
-                            .on("submit", () =>
-                              Message.SubmitFollowUp({ threadId: thread._id }),
-                            ),
-                          h.view
-                            .style({
-                              width: 48,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            })
-                            .children(
-                              busy
-                                ? ActivityIndicator(h, {
-                                    props: { color: theme.muted },
-                                  })
-                                : Pressable(h, {
-                                    props: {
-                                      disabled: !canFollowUp,
-                                      pressedStyle: { opacity: 0.55 },
-                                    },
-                                    onPress: Message.SubmitFollowUp({
-                                      threadId: thread._id,
-                                    }),
-                                  })
-                                    .prop("accessible", true)
-                                    .prop("role", "button")
-                                    .prop("accessibilityLabel", "Ask follow-up")
-                                    .style({
-                                      minHeight: 44,
-                                      paddingHorizontal: 8,
-                                      justifyContent: "center",
+                      local &&
+                        h.view
+                          .style({
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 10,
+                          })
+                          .children(
+                            h.input
+                              .prop("testID", `followup-${thread._id}`)
+                              .prop("accessibilityLabel", "Ask a follow-up")
+                              .prop("placeholder", "Ask a follow-up")
+                              .prop("placeholderTextColor", theme.muted)
+                              .prop("value", model.followUpDraft)
+                              .prop("multiline", true)
+                              .prop("editable", !busy)
+                              .prop("returnKeyType", "send")
+                              .style({
+                                flex: 1,
+                                minHeight: 40,
+                                maxHeight: 100,
+                                paddingVertical: 6,
+                                color: theme.ink,
+                                fontSize: 17,
+                              })
+                              .on("input", ({ value }) =>
+                                Message.FollowUpChanged({ text: value }),
+                              )
+                              .on("submit", () =>
+                                Message.SubmitFollowUp({
+                                  threadId: thread._id,
+                                }),
+                              ),
+                            h.view
+                              .style({
+                                width: 48,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              })
+                              .children(
+                                busy
+                                  ? Pressable(h, {
+                                      props: {
+                                        pressedStyle: { opacity: 0.55 },
+                                      },
+                                      onPress: Message.StopFollowUp({
+                                        threadId: thread._id,
+                                      }),
                                     })
-                                    .children(
-                                      text(
-                                        h,
-                                        "Ask",
-                                        type.button,
-                                        canFollowUp ? theme.ink : theme.muted,
+                                      .prop("accessible", true)
+                                      .prop("role", "button")
+                                      .prop(
+                                        "accessibilityLabel",
+                                        "Stop follow-up",
+                                      )
+                                      .style({
+                                        minHeight: 44,
+                                        paddingHorizontal: 6,
+                                        justifyContent: "center",
+                                      })
+                                      .children(
+                                        text(
+                                          h,
+                                          "Stop",
+                                          type.subheadline,
+                                          theme.ink,
+                                        ),
+                                      )
+                                  : Pressable(h, {
+                                      props: {
+                                        disabled: !canFollowUp,
+                                        pressedStyle: { opacity: 0.55 },
+                                      },
+                                      onPress: Message.SubmitFollowUp({
+                                        threadId: thread._id,
+                                      }),
+                                    })
+                                      .prop("accessible", true)
+                                      .prop("role", "button")
+                                      .prop(
+                                        "accessibilityLabel",
+                                        "Ask follow-up",
+                                      )
+                                      .style({
+                                        minHeight: 44,
+                                        paddingHorizontal: 8,
+                                        justifyContent: "center",
+                                      })
+                                      .children(
+                                        text(
+                                          h,
+                                          "Ask",
+                                          type.button,
+                                          canFollowUp ? theme.ink : theme.muted,
+                                        ),
                                       ),
-                                    ),
-                            ),
-                        ),
+                              ),
+                          ),
                       model.followUpProblem !== null &&
                         problem(h, model.followUpProblem),
                     ),
