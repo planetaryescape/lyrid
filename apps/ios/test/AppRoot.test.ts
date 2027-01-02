@@ -433,7 +433,7 @@ it.effect(
         yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${serverA.serverOrigin}.`);
+          .toHaveText("Server ready.");
         expect(platform.authRequests).toEqual([]);
 
         yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
@@ -564,7 +564,7 @@ it.effect(
         yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${serverB.serverOrigin}.`);
+          .toHaveText("Server ready.");
         // Merely checking Server B must not close Server A yet.
         expect(platform.events).not.toContain(`cancelAuth:${stalledId}`);
 

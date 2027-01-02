@@ -1179,7 +1179,7 @@ it.live(
           yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
-            .toHaveText(`Server ready: ${localOrigin}.`);
+            .toHaveText("Server ready.");
           yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
@@ -1192,7 +1192,7 @@ it.live(
           yield* play.fire(Locator.testId("check-server"), "press");
           yield* play
             .expect(Locator.testId("server-status"))
-            .toHaveText(`Server ready: ${httpsOrigin}.`);
+            .toHaveText("Server ready.");
           yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         }).pipe(Effect.provide(uiLayer), Effect.scoped),
       );

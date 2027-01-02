@@ -62,9 +62,12 @@ import {
   StoreRevision,
 } from "./LibraryPersistence";
 import {
+  applyGuestMark,
   type GuestHighlightRejected,
+  removeGuestMark,
   setGuestParagraphHighlight,
 } from "./GuestHighlightEdit";
+import type { HighlightKind } from "../reader/HighlightPalette";
 
 const EVENT_BUFFER_CAPACITY = 64;
 const isStoreRevision = Schema.is(StoreRevision);
@@ -184,12 +187,16 @@ export interface ReadingLibraryInterface {
       readonly paragraphs: ReadonlyArray<string>;
     },
   ) => Effect.Effect<void, AddStoryError>;
-  /** Durably highlights or clears one guest paragraph without changing its note generation. */
+  /** Durably highlights or clears a guest paragraph or selection without changing its note generation. */
   readonly setHighlight: (input: {
     readonly storyId: StoryId;
     readonly paragraphIndex: number;
     readonly expectedGeneration: StoryGeneration;
     readonly on: boolean;
+    readonly kind?: HighlightKind;
+    readonly color?: string;
+    readonly start?: number;
+    readonly length?: number;
   }) => Effect.Effect<void, SaveNoteError | GuestHighlightRejected>;
   /** Bounded stream of privacy-safe library load and note-save events. */
   readonly changes: Stream.Stream<LibraryEvent>;
@@ -694,13 +701,36 @@ const runSetHighlight = Effect.fn("ReadingLibrary.setHighlight")(function* (
       if (entry.generation !== input.expectedGeneration) {
         return yield* new LibraryPersistenceError({ reason: "stale_commit" });
       }
-      const story = yield* Effect.fromResult(
-        setGuestParagraphHighlight(entry.story, {
-          start: input.paragraphIndex,
-          end: input.paragraphIndex,
-          on: input.on,
-        }),
-      );
+      const selectionEdit =
+        input.kind !== undefined &&
+        input.start !== undefined &&
+        input.length !== undefined;
+      let story: typeof entry.story;
+      if (selectionEdit) {
+        const markResult = input.on
+          ? applyGuestMark(entry.story, {
+              paragraphIndex: input.paragraphIndex,
+              start: input.start,
+              length: input.length,
+              kind: input.kind,
+              color: input.color ?? "",
+            })
+          : removeGuestMark(entry.story, {
+              paragraphIndex: input.paragraphIndex,
+              start: input.start,
+              length: input.length,
+              kind: input.kind,
+            });
+        story = yield* Effect.fromResult(markResult);
+      } else {
+        story = yield* Effect.fromResult(
+          setGuestParagraphHighlight(entry.story, {
+            start: input.paragraphIndex,
+            end: input.paragraphIndex,
+            on: input.on,
+          }),
+        );
+      }
       if (story === entry.story) return;
       const row = yield* encodeStoredStoryRow(story, entry.rank).pipe(
         Effect.mapError(corruptError),

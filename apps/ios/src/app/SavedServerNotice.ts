@@ -36,7 +36,7 @@ export const SavedServerNotice = Native.component({
   },
   view: (h) => {
     const { state } = h.props;
-    return h.view.style({ gap: 4, paddingHorizontal: 16 }).children(
+    return h.view.style({ gap: 4 }).children(
       h.text
         .prop("testID", "saved-server-status")
         .prop("role", state._tag === "ReadFailed" ? "alert" : "status")

@@ -14,7 +14,13 @@ import { serif, type } from "../../ui/type";
 import type { ArticleNote, Mark, Remark } from "./ArticleData";
 import type { ArticleBlock, TextBlock } from "./ArticleContent";
 import { Message } from "./ArticleMessage";
-import { marksOn, notesOn, remarkLabel, remarksOn } from "./ArticlePlace";
+import {
+  markOffset,
+  marksOn,
+  notesOn,
+  remarkLabel,
+  remarksOn,
+} from "./ArticlePlace";
 
 const decodeStoryId = Schema.decodeSync(StoryId);
 const decodeUuid = Schema.decodeSync(SwiftUuid);
@@ -29,13 +35,6 @@ function uuidFrom(value: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function offsetOf(line: string, quote: string, occurrence: number) {
-  let at = line.indexOf(quote);
-  for (let seen = 0; seen < occurrence && at >= 0; seen += 1)
-    at = line.indexOf(quote, at + quote.length);
-  return at < 0 ? line.indexOf(quote) : at;
-}
-
 function inks(
   block: TextBlock,
   marks: ReadonlyArray<Mark>,
@@ -44,7 +43,7 @@ function inks(
     id: decodeUuid(uuidFrom(mark._id)),
     paragraph: block.index,
     text: mark.text,
-    offset: offsetOf(block.text, mark.text, mark.occurrence ?? 0),
+    offset: markOffset(block.text, mark.text, mark.occurrence ?? 0),
     kind: mark.kind ?? "highlight",
     color: mark.color ?? (mark.kind === "underline" ? "cobalt" : "yellow"),
     imported: false,
@@ -167,6 +166,7 @@ export function blockRow(
     readonly notes: ReadonlyArray<ArticleNote>;
     readonly remarks: ReadonlyArray<Remark>;
     readonly appearance: ReadingAppearance;
+    readonly selectionClear: number;
     readonly line: number;
     readonly opening: boolean;
     readonly arrived: boolean;
@@ -189,6 +189,9 @@ export function blockRow(
       look: block.look,
       marks: inks(block, options.marks),
       ...style,
+      ...(options.selectionClear > 0
+        ? { clearSelection: options.selectionClear }
+        : {}),
       ...(options.opening
         ? {
             dropCap: appearance.dropCap,
@@ -198,8 +201,14 @@ export function blockRow(
       accessibilityHint: "Add a note, highlight or ask about this passage",
     },
     onOpenMargin: () => Message.Opened({ index: block.index }),
+    onSelectionChanged: ({ start, length }) =>
+      Message.SelectionChanged({
+        paragraphIndex: block.index,
+        start,
+        length,
+      }),
     onLinkActivated: ({ url }) => Message.Link({ url }),
-  });
+  }).prop("testID", `article-paragraph-${block.index}`);
   const look = block.look.block;
   const framed = () => {
     if (look._tag === "quote") {

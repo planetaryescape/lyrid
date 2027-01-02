@@ -18,13 +18,17 @@ import {
   serverActivationResultFields,
 } from "./ServerSelection";
 import { nativeButtons } from "../ui/native";
+import { pressCell } from "../features/settings/rows";
 import {
-  cell,
-  formScroll,
-  pressCell,
-  section,
-} from "../features/settings/rows";
-import { screen, text, title } from "../ui/pieces";
+  filledButton,
+  screen,
+  screenScroll,
+  symbol,
+  tabBarClearance,
+  text,
+  textButton,
+  title,
+} from "../ui/pieces";
 import { theme } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -222,11 +226,35 @@ export const ServerScreen = Native.component({
       model.status._tag === "Ready" ||
       model.status._tag === "Activating" ||
       model.status._tag === "ActivationFailed";
+    const activating = model.status._tag === "Activating";
+    const ready = model.status._tag === "Ready";
+    let statusColor: Native.Color = theme.muted;
+    if (isAlert) statusColor = theme.loud;
+    else if (ready) statusColor = theme.ink;
+    const status = Status.match(model.status, {
+      Idle: () => "You can keep reading on this device without a server.",
+      Checking: () => "Checking server…",
+      Cancelled: () => "Check cancelled. You can retry when ready.",
+      Failed: ({ reason }) => selectionFailureText[reason],
+      Ready: () => "Server ready.",
+      Activating: ({ server }) =>
+        `Opening sign-in for ${Redacted.value(server).serverOrigin}…`,
+      ActivationFailed: ({ reason }) => serverActivationFailureText[reason],
+    });
+    const primaryLabel = (() => {
+      if (activating) return "Opening sign-in…";
+      if (canContinueToSignIn) return "Continue to sign in";
+      if (model.status._tag === "Failed") return "Retry";
+      return "Check server";
+    })();
+    const primaryTestId = canContinueToSignIn
+      ? "continue-to-sign-in"
+      : "check-server";
 
     return screen(h).children(
       h.view
         .style({
-          minHeight: 56,
+          minHeight: 52,
           paddingHorizontal: 16,
           flexDirection: "row",
           alignItems: "center",
@@ -235,6 +263,7 @@ export const ServerScreen = Native.component({
           h.view.style({ width: 88 }).children(
             nativeButtons(h, {
               id: "back-from-server",
+              look: "plain",
               items: [{ id: "cancel", title: "Cancel", label: "Cancel" }],
               onPress: () => Message.Leave(),
             }),
@@ -244,120 +273,150 @@ export const ServerScreen = Native.component({
             .children(title(h, "Choose a server", type.headline)),
           h.view.style({ width: 88 }),
         ),
-      formScroll(h).children(
-        SavedServerNotice(h, {
-          key: "saved-server",
-          props: { state: model.savedServer },
-        }),
-        section(
-          h,
-          {
-            id: "address",
-            header: "Reader address",
-            footer:
-              "Enter the web address of a Lyrid server you trust. Sign in with your account on that server. Each server keeps its own library.",
-          },
-          [
-            h.view.children(
-              h.input
-                .prop("testID", "server-address")
-                .prop("accessibilityLabel", "Server address")
-                .prop("value", Redacted.value(model.address))
-                .prop("placeholder", "https://read.example.org")
-                .prop("placeholderTextColor", theme.muted)
-                .prop("keyboardType", "url")
-                .prop("autoCapitalize", "none")
-                .prop("autoCorrect", false)
-                .prop("editable", !isBusy)
-                .prop("maxLength", 2048)
-                .style({ minHeight: 52, color: theme.ink, fontSize: 17 })
-                .on("input", ({ value }) =>
-                  Message.AddressChanged({ address: Redacted.make(value) }),
-                ),
-            ),
-            cell(h).children(
-              text(
-                h,
-                Status.match(model.status, {
-                  Idle: () =>
-                    "You can keep reading on this device without a server.",
-                  Checking: () => "Checking server…",
-                  Cancelled: () => "Check cancelled. You can retry when ready.",
-                  Failed: ({ reason }) => selectionFailureText[reason],
-                  Ready: ({ server }) =>
-                    `Server ready: ${Redacted.value(server).serverOrigin}.`,
-                  Activating: ({ server }) =>
-                    `Opening sign-in for ${Redacted.value(server).serverOrigin}…`,
-                  ActivationFailed: ({ reason }) =>
-                    serverActivationFailureText[reason],
-                }),
-                type.subheadline,
-                isAlert ? theme.loud : theme.muted,
-              )
-                .prop("testID", "server-status")
-                .prop("role", isAlert ? "alert" : "status")
-                .prop("accessibilityLiveRegion", "polite"),
-            ),
-            pressCell(h, {
-              id: "check-server",
-              testID: "check-server",
-              title:
-                model.status._tag === "Failed" ? "Retry" : "Use this server",
-              disabled: isBusy,
-              onPress: Message.Check(),
-            }),
-            canContinueToSignIn &&
-              pressCell(h, {
-                id: "continue-to-sign-in",
-                testID: "continue-to-sign-in",
-                title:
-                  model.status._tag === "Activating"
-                    ? "Opening sign-in…"
-                    : "Continue to sign in",
-                disabled: model.status._tag === "Activating",
-                onPress: Message.ContinueToSignIn(),
-              }),
-            isBusy &&
-              pressCell(h, {
-                id: "cancel-server-check",
-                testID: "cancel-server-check",
-                title:
-                  model.status._tag === "Activating"
-                    ? "Cancel"
-                    : "Cancel check",
-                onPress: Message.Cancel(),
-              }),
-          ],
-        ),
-        section(h, { id: "hosted" }, [
-          pressCell(h, {
-            id: "use-hosted-server",
-            testID: "use-hosted-server",
-            title: `Use ${DEFAULT_SERVER_ORIGIN}`,
-            disabled: isBusy,
-            onPress: Message.Hosted(),
+      screenScroll(h)
+        .prop("contentContainerStyle", {
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: tabBarClearance,
+          gap: 18,
+        })
+        .children(
+          SavedServerNotice(h, {
+            key: "saved-server",
+            props: { state: model.savedServer },
           }),
-        ]),
-        model.activeAccount !== null &&
-          !canContinueToSignIn &&
-          h.view.style({ gap: 8 }).children(
+          h.view.style({ gap: 10 }).children(
             text(
               h,
-              `Current server: ${Redacted.value(model.activeAccount.serverOrigin)}`,
-              { ...type.footnote, paddingHorizontal: 16 },
-              theme.muted,
-            ).prop("testID", "active-server"),
-            section(h, { id: "current" }, [
-              pressCell(h, {
-                id: "open-current-sign-in",
-                testID: "open-current-sign-in",
-                title: "Open sign-in",
-                disabled: isBusy,
-                onPress: Message.OpenCurrentSignIn(),
-              }),
-            ]),
+              "Reader address",
+              { ...type.subheadline, paddingHorizontal: 4 },
+              theme.soft,
+            ).prop("role", "heading"),
+            h.view
+              .style({
+                backgroundColor: theme.surface,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: theme.rule,
+                paddingHorizontal: 16,
+              })
+              .children(
+                h.input
+                  .prop("testID", "server-address")
+                  .prop("accessibilityLabel", "Server address")
+                  .prop("value", Redacted.value(model.address))
+                  .prop("placeholder", "https://read.example.org")
+                  .prop("placeholderTextColor", theme.muted)
+                  .prop("keyboardType", "url")
+                  .prop("returnKeyType", "go")
+                  .prop("autoCapitalize", "none")
+                  .prop("autoCorrect", false)
+                  .prop("editable", !isBusy)
+                  .prop("maxLength", 2048)
+                  .style({ minHeight: 54, color: theme.ink, fontSize: 17 })
+                  .on("input", ({ value }) =>
+                    Message.AddressChanged({ address: Redacted.make(value) }),
+                  )
+                  .on("submit", () => Message.Check()),
+                h.view.style({ height: 1, backgroundColor: theme.separator }),
+                h.view
+                  .style({
+                    minHeight: 46,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                  })
+                  .children(
+                    (ready || isAlert) &&
+                      symbol(
+                        h,
+                        ready
+                          ? "checkmark.circle.fill"
+                          : "exclamationmark.circle.fill",
+                        {
+                          size: 16,
+                          color: isAlert ? theme.loud : theme.ink,
+                        },
+                      ),
+                    text(
+                      h,
+                      status,
+                      { ...type.subheadline, flex: 1 },
+                      statusColor,
+                    )
+                      .prop("testID", "server-status")
+                      .prop("role", isAlert ? "alert" : "status")
+                      .prop("accessibilityLiveRegion", "polite"),
+                  ),
+              ),
+            text(
+              h,
+              "Enter the web address of a Lyrid server you trust. Each server keeps its own library.",
+              { ...type.footnote, paddingHorizontal: 4 },
+              theme.pencil,
+            ),
           ),
-      ),
+          h.view.style({ gap: 8 }).children(
+            filledButton(h, {
+              label: primaryLabel,
+              disabled: isBusy,
+              onPress: canContinueToSignIn
+                ? Message.ContinueToSignIn()
+                : Message.Check(),
+            })
+              .prop("testID", primaryTestId)
+              .style({ alignSelf: "stretch" }),
+            isBusy &&
+              textButton(h, {
+                label: activating ? "Cancel" : "Cancel check",
+                onPress: Message.Cancel(),
+              })
+                .prop("testID", "cancel-server-check")
+                .style({ alignSelf: "center" }),
+          ),
+          h.view
+            .style({
+              backgroundColor: theme.surface,
+              borderRadius: 18,
+              paddingHorizontal: 16,
+            })
+            .children(
+              pressCell(h, {
+                id: "use-hosted-server",
+                testID: "use-hosted-server",
+                title: "Use hosted server",
+                detail: DEFAULT_SERVER_ORIGIN,
+                symbol: "globe",
+                disabled: isBusy,
+                onPress: Message.Hosted(),
+              }),
+            ),
+          model.activeAccount !== null &&
+            !canContinueToSignIn &&
+            h.view.style({ gap: 8 }).children(
+              text(
+                h,
+                `Current server: ${Redacted.value(model.activeAccount.serverOrigin)}`,
+                { ...type.footnote, paddingHorizontal: 4 },
+                theme.muted,
+              ).prop("testID", "active-server"),
+              h.view
+                .style({
+                  backgroundColor: theme.surface,
+                  borderRadius: 18,
+                  paddingHorizontal: 16,
+                })
+                .children(
+                  pressCell(h, {
+                    id: "open-current-sign-in",
+                    testID: "open-current-sign-in",
+                    title: "Open sign-in",
+                    disabled: isBusy,
+                    onPress: Message.OpenCurrentSignIn(),
+                  }),
+                ),
+            ),
+        ),
     );
   },
 });

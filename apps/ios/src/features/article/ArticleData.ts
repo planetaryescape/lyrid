@@ -86,14 +86,20 @@ export type LoadedArticle = typeof LoadedArticle.Type;
 export const Change = Schema.Union([
   Schema.TaggedStruct("Mark", {
     kind: MarkKind,
+    color: Schema.optionalKey(Schema.String),
     passages: Schema.Array(
       Schema.Struct({
         text: Schema.String,
         paragraphIndex: Schema.Finite,
+        occurrence: Schema.optionalKey(Schema.Finite),
       }),
     ),
   }),
   Schema.TaggedStruct("Clear", { highlightIds: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("Recolor", {
+    color: Schema.String,
+    highlightIds: Schema.Array(Schema.String),
+  }),
   Schema.TaggedStruct("Note", {
     selectedText: Schema.String,
     words: Schema.String,

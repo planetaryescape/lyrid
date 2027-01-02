@@ -8,6 +8,7 @@ import {
 import { StoreRevision } from "../library/LibraryPersistence";
 import { ReadingLibrary } from "../library/ReadingLibrary";
 import { NonNegativeInt, StoryId } from "../story/SwiftPrimitives";
+import { HighlightKind } from "./HighlightPalette";
 
 /** Debounce interval matching the Swift reference `Autosave` modifier (700 ms). */
 export const MARGIN_NOTE_AUTOSAVE_DELAY = Duration.millis(700);
@@ -277,6 +278,10 @@ export class SetParagraphHighlight extends Command.Service<SetParagraphHighlight
       paragraphIndex: NonNegativeInt,
       expectedGeneration: StoryGeneration,
       on: Schema.Boolean,
+      kind: Schema.optionalKey(HighlightKind),
+      color: Schema.optionalKey(Schema.String),
+      start: Schema.optionalKey(NonNegativeInt),
+      length: Schema.optionalKey(NonNegativeInt),
     },
     success: HighlightResult,
     mode: "queue",

@@ -153,7 +153,7 @@ it.effect(
         expect(yield* Ref.get(origins)).toEqual([origin]);
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${origin}.`);
+          .toHaveText("Server ready.");
         expect(yield* host.currentBinding).toEqual(Option.none());
         expect(router.location().url).toBe("/");
 
@@ -197,7 +197,7 @@ it.effect(
         yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${localOrigin}.`);
+          .toHaveText("Server ready.");
         yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
@@ -453,7 +453,7 @@ it.effect(
         yield* play.fire(Locator.testId("check-server"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${origin}.`);
+          .toHaveText("Server ready.");
         expect(play.root.get(Locator.testId("server-status")).props?.role).toBe(
           "status",
         );
@@ -467,7 +467,7 @@ it.effect(
         yield* play.fire(Locator.testId("cancel-server-check"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${origin}.`);
+          .toHaveText("Server ready.");
         yield* Deferred.succeed(lateGate, undefined);
         yield* TestHost.settle;
         expect(router.location().url).toBe("/");
@@ -480,7 +480,7 @@ it.effect(
         yield* TestHost.settle;
         yield* play
           .expect(Locator.testId("server-status"))
-          .toHaveText(`Server ready: ${origin}.`);
+          .toHaveText("Server ready.");
         device.setAppState("active");
         yield* TestHost.settle;
         expect(router.location().url).toBe("/");
@@ -509,7 +509,6 @@ it.effect(
 
         // 5) Retrying Continue to sign in after ActivationFailed succeeds and pushes /sign-in.
         yield* Ref.set(mode, "fail");
-        yield* play.fire(Locator.testId("check-server"), "press");
         yield* play.fire(Locator.testId("continue-to-sign-in"), "press");
         yield* play
           .expect(Locator.testId("server-status"))
